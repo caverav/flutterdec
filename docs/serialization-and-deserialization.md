@@ -513,9 +513,9 @@ It's necessary to know where exactly this stream offset is by the moment `ReadRo
 
 `OFFSET_TO_OBJECT_STORE = sizeof(int32_t) + sizeof(int64_t) + sizeof(int64_t) + (SNAPSHOT_HASH_LEN) + (SNAPSHOT_FEATURES_LEN + 1) + sizeof(ULEB128) + sizeof(ULEB128) + sizeof(ULEB128) + sizeof(ULEB128) + sizeof(ULEB128) + CLUSTERS_LEN ;`
 
-`OFFSET_TO_ROOT_LIBRARY_REF_ID = OFFSET_TO_OBJECT_STORE + K * sizeof(ULEB128)`;
+`OFFSET_TO_ROOT_LIBRARY_REF_ID = OFFSET_TO_OBJECT_STORE + sum_of(ULEB128_obj_store_entries_size)`;
 
-where `K` is the number of fields declared *before* `root_library_` in the `ObjectStore` class definition. (All these values will make sense after the third part). By the `ULEB128` type is variable-size, so `sizeof(ULEB128)` is just a simplification.
+where `K` is the number of fields declared *before* `root_library_` in the `ObjectStore` class definition. (All these values will make sense after the third part). By the way, `ULEB128` type is variable-size, which is why I use `sum_of`.
 
 You might be asking yourself what the `ULEB128` type is, and for those readers who do not know, let us quickly explain it. `LEB128` is an encoding that is meant to pack numbers in the least amount of bytes as possible. For example, let us call N the number of objects in a cluster could most of the times be codified as a canonical unsigned char or an unsigned short, but we cannot make the assumption that that will be the case for *every* N. Still, if we, unsure of the size, choose an unsigned long 64 bits in size so that we might cover all cases, it would be a total waste that most numbers will end up not using 6+ most significative bytes, as they will be null. To avoid this, we encode integers using `LEB128` (`ULEB128` for unsigned integers) by doing the following:
 
