@@ -75,8 +75,8 @@ In turn, when compiled, this looks like the following binary output:
 
 ```
 04 00 00 D2
-E0 RR RR RR 01 01 RR RR RR F9
-7E P0 01 01 11 01 PP PP PP A9
+E0 | RRRR RR01 | 01RR RRRR | F9
+7E | P001 0111 | 01PP PPPP | A9
 C0 03 3F D6
 ```
 
@@ -87,14 +87,14 @@ Where R and P are placeholders for the actual value of the constants, and should
 When the compiler can determine the interface or abstract type during compilation time, but it cannot further know the exact runtime type, it resorts to a dispatch-table call instruction emission. Take for example a function such as this:
 
 ```dart
-function call_draw(Shape shape)
+void call_draw(Shape shape)
 {
 	// [...]
 	shape.draw();
 }
 ```
 
-This function can have multiple call-sites, each potentially being capable of passing one or more subtypes as the real runtime type. In an scenario like this, it is impossible to devirtualize a call, thus an indirect jump through the dispatch table is needed. The compiler will emit instructions that record an identifier (the name of the function) and use it to determine, during runtime, the dispatch-table index using the runtime type's identifier as well, as a composite selector. Let us see the instruction patterns:
+This function can have multiple call-sites, each potentially being capable of passing one or more subtypes as the real runtime type. In an scenario like this, it is impossible to devirtualize a call, thus an indirect jump through the dispatch table is needed. The compiler will emit instructions that record an identifier (offset) and use it to determine during runtime the dispatch-table index, using it together with the runtime type's (class ID) identifier as well, as a composite selector. Let us see the instruction patterns:
 
 `flow_graph_compiler_arm64.cc`
 
