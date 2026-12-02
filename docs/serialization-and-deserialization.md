@@ -665,8 +665,8 @@ object N -> ref_id = 50
 When it's `N`'s turn to be read from the clustered stream, the `Fill` step will:
 
 1. Read `size = stream.ReadUnsigned()` and set `refs_[counter = 50].size = size`.
-2. Read `ref_id = stream.ReadRef()` and set `refs_[counter = 50].A = refs_[ref_id = 56]`.
-3. Read another `ref_id = stream.ReadRef()` and set `refs_[counter = 50].B = refs_[ref_id = 67]`.
+2. Read `ref_id = stream.ReadRefId()` and set `refs_[counter = 50].A = refs_[ref_id = 56]`.
+3. Read another `ref_id = stream.ReadRefId()` and set `refs_[counter = 50].B = refs_[ref_id = 67]`.
 
 Remember, the `counter` is simply the number of a local counter variable that changes in increments of one for every object that gets deserialized. In this case, `N` was the `50 - num_base_objects`th object written down to the stream (in both `WriteAlloc` and `WriteFill`) and thus, it is also the `50 - num_base_objects`th object to be read from the stream (in both `ReadAlloc` and `ReadFill`.
 
