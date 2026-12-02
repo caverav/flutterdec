@@ -699,7 +699,7 @@ The end of the `Fill` steps results in an array of pointers to heap-allocated me
   }
 ```
 
-1. For every `klass##DeserializationCluster` class, the `start_index_` and `stop_index_` unsigned values are determined during `ReadAlloc`. These are the `refid`s of the first and last objects of type `klass`.
+1. For every `klass##DeserializationCluster` class, the `start_index_` and `stop_index_` unsigned values are determined during `ReadAlloc`. These are the `refid`s of the first and last (`stop_index_ - 1`) objects of type `klass`.
 2.  The `refs_` array is indexed to recover the pointer to the current `Array` object we are currently filling.
 3.  The length is read from the clustered stream.
 4. Every object has a `tags_` field containing metadata for it, it is initialized here.
