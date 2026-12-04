@@ -20,14 +20,14 @@ impl<'a> FuncEmitter<'a> {
                                 let has_continue = (i + 2..loop_end)
                                     .any(|idx| self.lines[idx].trim() == "continue;");
                                 if !has_continue {
-                                    for idx in i + 2..loop_end {
-                                        let t = self.lines[idx].trim();
+                                    for line in &self.lines[i + 2..loop_end] {
+                                        let t = line.trim();
                                         if t == format!("{var} = false;")
                                             || t == format!("{var} = true;")
                                         {
                                             continue;
                                         }
-                                        out.push(Self::dedent_once(&self.lines[idx]));
+                                        out.push(Self::dedent_once(line));
                                     }
                                     i = loop_end + 1;
                                     changed = true;
@@ -46,19 +46,17 @@ impl<'a> FuncEmitter<'a> {
                         let mut last_non_empty = None;
                         let mut break_at_top_level = false;
 
-                        for idx in i + 1..j {
-                            let t = self.lines[idx].trim();
+                        for (offset, line) in self.lines[i + 1..j].iter().enumerate() {
+                            let t = line.trim();
                             if !t.is_empty() {
-                                last_non_empty = Some(idx);
+                                last_non_empty = Some(i + 1 + offset);
                                 if t == "continue;" {
                                     has_continue = true;
                                     continue_count += 1;
                                 }
                             }
-                            rel_depth +=
-                                self.lines[idx].chars().filter(|&c| c == '{').count() as i32;
-                            rel_depth -=
-                                self.lines[idx].chars().filter(|&c| c == '}').count() as i32;
+                            rel_depth += line.chars().filter(|&c| c == '{').count() as i32;
+                            rel_depth -= line.chars().filter(|&c| c == '}').count() as i32;
                         }
 
                         if let Some(last_idx) = last_non_empty {
@@ -66,13 +64,11 @@ impl<'a> FuncEmitter<'a> {
                                 self.lines[last_idx].trim() == "break;" && rel_depth == 1;
                             if self.lines[last_idx].trim() == "break;" {
                                 let mut depth_at_break = 1i32;
-                                for idx in i + 1..last_idx {
+                                for line in &self.lines[i + 1..last_idx] {
                                     depth_at_break +=
-                                        self.lines[idx].chars().filter(|&c| c == '{').count()
-                                            as i32;
+                                        line.chars().filter(|&c| c == '{').count() as i32;
                                     depth_at_break -=
-                                        self.lines[idx].chars().filter(|&c| c == '}').count()
-                                            as i32;
+                                        line.chars().filter(|&c| c == '}').count() as i32;
                                 }
                                 break_at_top_level = depth_at_break == 1;
                             }
@@ -81,8 +77,8 @@ impl<'a> FuncEmitter<'a> {
                         if !has_continue
                             && Self::block_terminates_at_top_level(&self.lines, i + 1, j)
                         {
-                            for idx in i + 1..j {
-                                out.push(Self::dedent_once(&self.lines[idx]));
+                            for line in &self.lines[i + 1..j] {
+                                out.push(Self::dedent_once(line));
                             }
                             i = j + 1;
                             changed = true;
@@ -90,12 +86,12 @@ impl<'a> FuncEmitter<'a> {
                         }
 
                         if break_at_top_level && !has_continue {
-                            for idx in i + 1..j {
-                                if Some(idx) == last_non_empty && self.lines[idx].trim() == "break;"
+                            for (offset, line) in self.lines[i + 1..j].iter().enumerate() {
+                                if Some(i + 1 + offset) == last_non_empty && line.trim() == "break;"
                                 {
                                     continue;
                                 }
-                                out.push(Self::dedent_once(&self.lines[idx]));
+                                out.push(Self::dedent_once(line));
                             }
                             i = j + 1;
                             changed = true;
@@ -110,12 +106,12 @@ impl<'a> FuncEmitter<'a> {
                             out.push(format!("{}bool {} = true;", " ".repeat(indent), retry_var));
                             out.push(format!("{}while ({}) {{", " ".repeat(indent), retry_var));
 
-                            for idx in i + 1..j {
-                                if Some(idx) == last_non_empty && self.lines[idx].trim() == "break;"
+                            for (offset, line) in self.lines[i + 1..j].iter().enumerate() {
+                                if Some(i + 1 + offset) == last_non_empty && line.trim() == "break;"
                                 {
                                     continue;
                                 }
-                                out.push(self.lines[idx].clone());
+                                out.push(line.clone());
                             }
                             out.push(format!("{}{} = false;", " ".repeat(indent + 2), retry_var));
 
@@ -377,13 +373,10 @@ impl<'a> FuncEmitter<'a> {
 
                     if let Some(outer_cond) = Self::if_condition(cur_trim) {
                         if let Some(outer_end) = Self::find_block_end(&self.lines, i) {
-                            let mut inner_start = None;
-                            for idx in i + 1..outer_end {
-                                if !self.lines[idx].trim().is_empty() {
-                                    inner_start = Some(idx);
-                                    break;
-                                }
-                            }
+                            let inner_start = self.lines[i + 1..outer_end]
+                                .iter()
+                                .position(|line| !line.trim().is_empty())
+                                .map(|offset| i + 1 + offset);
 
                             if let Some(inner_start) = inner_start {
                                 let inner_trim = self.lines[inner_start].trim();
@@ -397,11 +390,14 @@ impl<'a> FuncEmitter<'a> {
                                     {
                                         if inner_end < outer_end {
                                             let mut only_inner = true;
-                                            for idx in i + 1..outer_end {
+                                            for (offset, line) in
+                                                self.lines[i + 1..outer_end].iter().enumerate()
+                                            {
+                                                let idx = i + 1 + offset;
                                                 if idx >= inner_start && idx <= inner_end {
                                                     continue;
                                                 }
-                                                if !self.lines[idx].trim().is_empty() {
+                                                if !line.trim().is_empty() {
                                                     only_inner = false;
                                                     break;
                                                 }
@@ -417,10 +413,10 @@ impl<'a> FuncEmitter<'a> {
                                                         outer_cond,
                                                         inner_cond
                                                     ));
-                                                    for idx in inner_start + 1..inner_end {
-                                                        out.push(Self::dedent_once(
-                                                            &self.lines[idx],
-                                                        ));
+                                                    for line in
+                                                        &self.lines[inner_start + 1..inner_end]
+                                                    {
+                                                        out.push(Self::dedent_once(line));
                                                     }
                                                     out.push(self.lines[outer_end].clone());
                                                     i = outer_end + 1;
@@ -480,9 +476,7 @@ impl<'a> FuncEmitter<'a> {
                                         if let Some(second_end) =
                                             Self::find_block_end(&self.lines, scan)
                                         {
-                                            for idx in i..scan {
-                                                out.push(self.lines[idx].clone());
-                                            }
+                                            out.extend(self.lines[i..scan].iter().cloned());
 
                                             let mut second_else = second_end + 1;
                                             while second_else < self.lines.len()
@@ -496,10 +490,10 @@ impl<'a> FuncEmitter<'a> {
                                                 if let Some(second_else_end) =
                                                     Self::find_block_end(&self.lines, second_else)
                                                 {
-                                                    for idx in second_else + 1..second_else_end {
-                                                        out.push(Self::dedent_once(
-                                                            &self.lines[idx],
-                                                        ));
+                                                    for line in
+                                                        &self.lines[second_else + 1..second_else_end]
+                                                    {
+                                                        out.push(Self::dedent_once(line));
                                                     }
                                                     i = second_else_end + 1;
                                                 } else {
@@ -563,11 +557,9 @@ impl<'a> FuncEmitter<'a> {
                             if let Some(else_end) = Self::find_block_end(&self.lines, else_start) {
                                 if Self::block_terminates_at_top_level(&self.lines, i + 1, then_end)
                                 {
-                                    for idx in i..=then_end {
-                                        out.push(self.lines[idx].clone());
-                                    }
-                                    for idx in else_start + 1..else_end {
-                                        out.push(Self::dedent_once(&self.lines[idx]));
+                                    out.extend(self.lines[i..=then_end].iter().cloned());
+                                    for line in &self.lines[else_start + 1..else_end] {
+                                        out.push(Self::dedent_once(line));
                                     }
                                     i = else_end + 1;
                                     changed = true;
@@ -633,12 +625,11 @@ impl<'a> FuncEmitter<'a> {
                         if k < self.lines.len() && self.lines[k].trim() == "else {" {
                             let mut depth = 0i32;
                             let mut m = None;
-                            for idx in k..self.lines.len() {
-                                let line = &self.lines[idx];
+                            for (offset, line) in self.lines[k..].iter().enumerate() {
                                 depth += line.chars().filter(|&c| c == '{').count() as i32;
                                 depth -= line.chars().filter(|&c| c == '}').count() as i32;
                                 if depth == 0 {
-                                    m = Some(idx);
+                                    m = Some(k + offset);
                                     break;
                                 }
                             }

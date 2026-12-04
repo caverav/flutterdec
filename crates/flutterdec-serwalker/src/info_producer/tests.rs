@@ -1,7 +1,7 @@
 use super::*;
+use crate::cluster::_StringCluster;
 use crate::cluster::{
     FunctionCluster, LibraryCluster, ObjectPoolCluster, PatchClassCluster, TypeCluster,
-    _StringCluster,
 };
 use crate::info_producer::{
     finish_model, observed_regions, produce_model_object_info, produce_model_object_pool,
@@ -10,9 +10,9 @@ use crate::profile_reader::profile_json_dictionary::{
     CODE, FOR_EACH, GLOBAL_OBJECT_POOL, HANDLER, OBJECT_STORE, READ_ALLOC, READ_FILL,
 };
 use crate::program_roots::structs::{DispatchTable, FieldTable, ObjectStore};
+use crate::raw_object::_String;
 use crate::raw_object::{
     Class, Function, Library, ObjectPool, ObjectPoolEntry, ObjectPoolEntryValue, PatchClass, Type,
-    _String,
 };
 use flutterdec_adapter::model::{
     Capabilities, CapabilityLevel, ClassId, FunctionId, InputRegionName, LibraryId,
