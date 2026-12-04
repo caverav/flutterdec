@@ -75,6 +75,18 @@ pub fn produce_functions_info(
                 function.code_index
             );
 
+            let payload_start = snapshot.instruction_table.pc_offset_at(table_index)?;
+            if code.has_monomorphic_entrypoint {
+                let va = instructions
+                    .image_va
+                    .checked_add(payload_start)
+                    .ok_or_else(|| anyhow::anyhow!("Switchable-call-miss address overflow"))?;
+                entries_for_function.push(CodeEntryPoint {
+                    kind: CodeEntryPointKind::SwitchableCallMiss,
+                    va,
+                });
+            }
+
             for (kind, offset) in [
                 (CodeEntryPointKind::Entry, code.entry_point),
                 (
@@ -96,7 +108,6 @@ pub fn produce_functions_info(
                 }
             }
 
-            let payload_start = snapshot.instruction_table.pc_offset_at(table_index)?;
             (payload_start, code.instructions_length_)
         };
 

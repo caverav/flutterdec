@@ -495,6 +495,7 @@ pub struct CodeEntryPoint {
 #[serde(rename_all = "snake_case")]
 pub enum CodeEntryPointKind {
     Entry,
+    SwitchableCallMiss,
     Monomorphic,
     Unchecked,
     MonomorphicUnchecked,
@@ -908,7 +909,7 @@ pub fn schema() -> Value {
     );
     let entry_point = object(
         json!({
-            "kind": { "type": "string", "enum": ["entry", "monomorphic", "unchecked", "monomorphic_unchecked"] },
+            "kind": { "type": "string", "enum": ["entry", "switchable_call_miss", "monomorphic", "unchecked", "monomorphic_unchecked"] },
             "va": u64_schema(),
         }),
         vec!["kind", "va"],
