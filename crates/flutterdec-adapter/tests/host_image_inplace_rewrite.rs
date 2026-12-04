@@ -189,7 +189,7 @@ struct Report {
 }
 
 fn write_executable(path: &Path, body: &str) {
-    fs::write(path, body).expect("write adapter");
+    fs::write(path, support::python_script(body)).expect("write adapter");
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod adapter");
 }
 
