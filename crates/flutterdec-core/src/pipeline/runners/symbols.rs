@@ -327,12 +327,12 @@ pub(super) fn build_pool_semantic_hints(
     if !pool_is_addressable(model) {
         return out;
     }
-    let (function_meta, ambiguous_function_entries) = build_function_metadata_lookup(model);
+    let (function_meta, ambiguous_function_targets) = build_function_metadata_lookup(model);
     for e in &model.object_pool.entries {
         let fallback = e.target_va.and_then(|va| function_meta.get(&va)).cloned();
         let ambiguous_target = e
             .target_va
-            .is_some_and(|va| ambiguous_function_entries.contains(&va));
+            .is_some_and(|va| ambiguous_function_targets.contains(&va));
         let hint = e
             .target_va
             .and_then(|va| hints.iter().find(|h| h.target_va == Some(va)));
@@ -479,20 +479,27 @@ fn build_function_metadata_lookup(
             model.owner_library_uri(f).map(str::to_string),
         );
         let Some(code) = model.code(f.code_id) else { continue };
-        for entry in &code.entry_points {
-            if ambiguous.contains(&entry.va) {
+        // Model-name hints target body starts, even when those starts are not
+        // callable entries. Include them in ambiguity checks, but only publish
+        // function metadata at explicitly recorded callable entries.
+        let targets = std::iter::once((code.range.start_va, false))
+            .chain(code.entry_points.iter().map(|entry| (entry.va, true)));
+        for (va, is_callable_entry) in targets {
+            if ambiguous.contains(&va) {
                 continue;
             }
             // Equal display names do not identify a declaration. Repeated entry
             // kinds for one FunctionId are fine; another declaration is ambiguous,
             // whether it references the same CodeId or a different overlapping body.
-            let declaration = declarations.entry(entry.va).or_insert(f.id);
+            let declaration = declarations.entry(va).or_insert(f.id);
             if *declaration != f.id {
-                out.remove(&entry.va);
-                ambiguous.insert(entry.va);
+                out.remove(&va);
+                ambiguous.insert(va);
                 continue;
             }
-            out.entry(entry.va).or_insert_with(|| meta.clone());
+            if is_callable_entry {
+                out.entry(va).or_insert_with(|| meta.clone());
+            }
         }
     }
     (out, ambiguous)
