@@ -198,7 +198,7 @@ fn a_record_written_for_another_protocol_or_model_major_is_refused() {
             err,
             HostError::UnsupportedMajors {
                 record_protocol: 2,
-                record_model: 4
+                record_model: 5
             }
         ),
         "wrong refusal: {err}"

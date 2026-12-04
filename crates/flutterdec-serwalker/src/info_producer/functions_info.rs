@@ -1,10 +1,11 @@
 use crate::cluster::{CodeCluster, FunctionCluster};
 use crate::constants::ClassKind;
 use crate::info_producer::utils::{find_object_by_id, find_string_by_id};
-use crate::raw_object::{Class, Code, PatchClass};
+use crate::raw_object::{Class, Code as RawCode, PatchClass};
 use crate::snapshot::{DataSnapshot, InstructionsSnapshot};
 use flutterdec_adapter::model::{
-    ClassId, CodeRange, Function, FunctionId, Name, ProgramModel, Provenance,
+    ClassId, Code, CodeEntryPoint, CodeEntryPointKind, CodeId, CodeRange, Function, FunctionId,
+    Name, ProgramModel, Provenance,
 };
 use serde_json::json;
 use std::collections::HashSet;
@@ -22,6 +23,8 @@ pub fn produce_functions_info(
 
     let first_entry_with_code = snapshot.instruction_table.first_entry_with_code();
     let instruction_table_len = snapshot.instruction_table.len();
+    let mut code_entries: std::collections::BTreeMap<CodeId, Vec<CodeEntryPoint>> =
+        std::collections::BTreeMap::new();
     for (index, function) in function_cluster.objs.iter().enumerate() {
         if function.code_index == 0 {
             continue;
@@ -31,6 +34,7 @@ pub fn produce_functions_info(
             .map_err(|_| anyhow::anyhow!("Function code index does not fit in usize"))?;
 
         // discarded code case
+        let mut entries_for_function = Vec::new();
         let (entry_offset, instructions_length) = if table_index < first_entry_with_code {
             let entry_offset = snapshot.instruction_table.pc_offset_at(table_index)?;
             anyhow::ensure!(
@@ -58,7 +62,7 @@ pub fn produce_functions_info(
                 .first_ref_id
                 .checked_add(cluster_index)
                 .ok_or_else(|| anyhow::anyhow!("Code reference ID overflow"))?;
-            let code = find_object_by_id::<Code>(snapshot, code_ref_id)?;
+            let code = find_object_by_id::<RawCode>(snapshot, code_ref_id)?;
 
             // deferred code case
             if table_index >= instruction_table_len {
@@ -70,6 +74,27 @@ pub fn produce_functions_info(
                 "Code object for Function code index {} has an unresolved entry point",
                 function.code_index
             );
+
+            for (kind, offset) in [
+                (CodeEntryPointKind::Entry, code.entry_point),
+                (
+                    CodeEntryPointKind::Monomorphic,
+                    code.monomorphic_entry_point,
+                ),
+                (CodeEntryPointKind::Unchecked, code.unchecked_entry_point),
+                (
+                    CodeEntryPointKind::MonomorphicUnchecked,
+                    code.monomorphic_unchecked_entry_point,
+                ),
+            ] {
+                if offset != u64::MAX {
+                    let va = instructions
+                        .image_va
+                        .checked_add(offset)
+                        .ok_or_else(|| anyhow::anyhow!("Code entry-point address overflow"))?;
+                    entries_for_function.push(CodeEntryPoint { kind, va });
+                }
+            }
 
             let payload_start = snapshot.instruction_table.pc_offset_at(table_index)?;
             (payload_start, code.instructions_length_)
@@ -112,6 +137,19 @@ pub fn produce_functions_info(
             .image_va
             .checked_add(entry_offset)
             .ok_or_else(|| anyhow::anyhow!("Function entry virtual address overflow"))?;
+        if entries_for_function.is_empty() {
+            entries_for_function.push(CodeEntryPoint {
+                kind: CodeEntryPointKind::Entry,
+                va: entry_va,
+            });
+        }
+        let code_id = CodeId(function.code_index);
+        let body_entries = code_entries.entry(code_id).or_default();
+        for point in entries_for_function {
+            if !body_entries.contains(&point) {
+                body_entries.push(point);
+            }
+        }
 
         /* for code objects we can return three ranges:
             let P = payload_start = instruction_table(first_entry_with_code + code_cluster_index).pc_offset
@@ -126,6 +164,7 @@ pub fn produce_functions_info(
             id: FunctionId(id),
             name: func_name,
             owner: func_owner_class,
+            code_id,
             code: CodeRange {
                 start_va: entry_va,
                 size: instructions_length,
@@ -137,5 +176,16 @@ pub fn produce_functions_info(
     }
 
     model.functions = functions_info;
+    let mut codes = std::collections::BTreeMap::new();
+    for function in &model.functions {
+        codes.entry(function.code_id).or_insert_with(|| Code {
+            id: function.code_id,
+            range: function.code,
+            code_section_va: function.code_section_va,
+            provenance: function.provenance,
+            entry_points: code_entries.remove(&function.code_id).unwrap_or_default(),
+        });
+    }
+    model.codes = codes.into_values().collect();
     Ok(())
 }

@@ -122,6 +122,87 @@
       },
       "type": "array"
     },
+    "codes": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "code_section_va": {
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "entry_points": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "entry",
+                    "monomorphic",
+                    "unchecked",
+                    "monomorphic_unchecked"
+                  ],
+                  "type": "string"
+                },
+                "va": {
+                  "maximum": 18446744073709551615,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "va"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "id": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "provenance": {
+            "enum": [
+              "exact",
+              "derived",
+              "heuristic"
+            ],
+            "type": "string"
+          },
+          "range": {
+            "additionalProperties": false,
+            "properties": {
+              "size": {
+                "maximum": 18446744073709551615,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "start_va": {
+                "maximum": 18446744073709551615,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "start_va",
+              "size"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "range",
+          "code_section_va",
+          "provenance",
+          "entry_points"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
     "compatibility": {
       "oneOf": [
         {
@@ -229,6 +310,11 @@
             ],
             "type": "object"
           },
+          "code_id": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          },
           "code_section_va": {
             "maximum": 18446744073709551615,
             "minimum": 0,
@@ -298,6 +384,7 @@
           "id",
           "name",
           "owner",
+          "code_id",
           "code",
           "code_section_va",
           "provenance"
@@ -496,7 +583,7 @@
       "type": "array"
     },
     "model_version": {
-      "const": 4,
+      "const": 5,
       "type": "integer"
     },
     "object_pool": {
@@ -650,9 +737,10 @@
     "libraries",
     "classes",
     "functions",
+    "codes",
     "object_pool",
     "diagnostics"
   ],
-  "title": "flutterdec ProgramModel v4",
+  "title": "flutterdec ProgramModel v5",
   "type": "object"
 }
