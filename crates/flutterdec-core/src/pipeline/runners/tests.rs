@@ -69,6 +69,47 @@
         assert!(ambiguous.contains(&0x2010));
     }
 
+    #[test]
+    fn one_callable_entry_shared_by_distinct_bodies_is_order_independently_ambiguous() {
+        let mut model = test_model(
+            vec![],
+            vec![],
+            vec![
+                fun(0, named("firstBody"), None, 0x1010, 0x40),
+                fun(1, named("secondBody"), None, 0x1020, 0x40),
+            ],
+            hardware_pool(vec![]),
+        );
+        for code in &mut model.codes {
+            code.entry_points = vec![CodeEntryPoint {
+                kind: CodeEntryPointKind::Monomorphic,
+                va: 0x1030,
+            }];
+        }
+        let mut names = std::collections::HashMap::new();
+        let mut qualities = std::collections::HashMap::new();
+        let mut ambiguous = ambiguous_model_symbol_addresses(&model);
+
+        for function in model.functions.iter().rev() {
+            let code = model.code(function.code_id).unwrap();
+            insert_unambiguous_model_symbol(
+                &mut names,
+                &mut qualities,
+                &mut ambiguous,
+                0x1030,
+                code.range.start_va,
+                function.name_text().unwrap().to_string(),
+                SymbolNameQuality::Exact,
+            );
+        }
+
+        for address in [0x1010, 0x1020, 0x1030] {
+            assert!(ambiguous.contains(&address));
+            assert!(!names.contains_key(&address));
+            assert!(!qualities.contains_key(&address));
+        }
+    }
+
     const ARM64_POOL_GEOMETRY: PoolGeometry = PoolGeometry {
         entries_offset: 0x10,
         word_size: 8,
@@ -2306,14 +2347,17 @@
                 fun(0, named("didChangeMetrics"), Some(0), 0x1234, 16),
                 unknown_declaration,
             ],
-            hardware_pool(vec![pool_selector(7, "didChangeMetrics", 0x1238)]),
+            hardware_pool(vec![pool_selector(7, "didChangeMetrics", 0x1234)]),
         );
         model.codes[0].entry_points.push(CodeEntryPoint {
             kind: CodeEntryPointKind::Monomorphic,
             va: 0x1238,
         });
 
-        let semantic = build_pool_semantic_hints(&model, &program_hints(vec![]));
+        let mut hints = ProgramHints::default();
+        collect_model_name_hints(&model, &mut hints);
+
+        let semantic = build_pool_semantic_hints(&model, &hints);
         let hint = semantic.get(&7).expect("selector should retain its evidence");
         assert_eq!(hint.selector.as_deref(), Some("didChangeMetrics"));
         assert_eq!(hint.owner_class, None);

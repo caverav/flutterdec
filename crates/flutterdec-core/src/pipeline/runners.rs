@@ -1174,6 +1174,31 @@ struct TargetSelectionStats {
     matched_count: usize,
 }
 
+fn ambiguous_model_symbol_addresses(model: &ProgramModel) -> std::collections::HashSet<u64> {
+    let mut body_starts_by_entry: std::collections::HashMap<u64, std::collections::HashSet<u64>> =
+        std::collections::HashMap::new();
+    for function in &model.functions {
+        let Some(code) = model.code(function.code_id) else {
+            continue;
+        };
+        for entry in &code.entry_points {
+            body_starts_by_entry
+                .entry(entry.va)
+                .or_default()
+                .insert(code.range.start_va);
+        }
+    }
+
+    let mut ambiguous = std::collections::HashSet::new();
+    for (entry_va, body_starts) in body_starts_by_entry {
+        if body_starts.len() > 1 {
+            ambiguous.insert(entry_va);
+            ambiguous.extend(body_starts);
+        }
+    }
+    ambiguous
+}
+
 fn insert_unambiguous_model_symbol(
     names: &mut std::collections::HashMap<u64, String>,
     qualities: &mut std::collections::HashMap<u64, SymbolNameQuality>,
@@ -1183,9 +1208,12 @@ fn insert_unambiguous_model_symbol(
     candidate: String,
     quality: SymbolNameQuality,
 ) {
-    if ambiguous.contains(&va) {
+    if ambiguous.contains(&va) || ambiguous.contains(&body_start) {
+        names.remove(&va);
         names.remove(&body_start);
+        qualities.remove(&va);
         qualities.remove(&body_start);
+        ambiguous.insert(va);
         ambiguous.insert(body_start);
         return;
     }

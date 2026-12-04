@@ -555,7 +555,12 @@ fn build_target_va_bootflow_categories(
             .or_default()
             .insert(hint.kind.category());
     }
+    let callable_entry_bodies = callable_entry_body_index(model, model.functions.iter());
     for (target_va, selector) in pool_code_selectors(model) {
+        let target_va = callable_entry_bodies
+            .get(&target_va)
+            .copied()
+            .unwrap_or(target_va);
         let lower = selector.trim().to_ascii_lowercase();
         let categories = out.entry(target_va).or_default();
         if is_main_like_name(&lower) {
@@ -2299,6 +2304,25 @@ mod tests {
             selected.contains(&0x5200) || selected.contains(&0x5204),
             "a main bootflow candidate should also be seeded: {selected:?}"
         );
+    }
+
+    #[test]
+    fn pool_selector_bootflow_category_uses_callable_body_start() {
+        let mut model = test_model(
+            vec![],
+            vec![],
+            vec![fun(0, None, None, 0x6000, 32)],
+            hardware_pool(vec![pool_selector(0, "main", 0x6008)]),
+        );
+        model.codes[0].entry_points.push(CodeEntryPoint {
+            kind: CodeEntryPointKind::Monomorphic,
+            va: 0x6008,
+        });
+
+        let categories = build_target_va_bootflow_categories(&model, &ProgramHints::default());
+
+        assert!(categories.get(&0x6000).unwrap().contains("main"));
+        assert!(!categories.contains_key(&0x6008));
     }
 
     #[test]

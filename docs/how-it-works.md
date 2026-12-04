@@ -250,8 +250,8 @@ SnapshotBundle {
 ### ProgramModel v5
 
 Produced by the adapter. v5 is the only accepted contract: `ProgramModel::from_json`
-rejects a document carrying `schema_version` as a legacy v2/v3/v4 model, and there is no
-migration path. Fields:
+rejects `model_version: 4` as unsupported and rejects documents carrying `schema_version`
+as legacy models; there is no migration path. Fields:
 
 - `model_version` (always 5)
 - `producer` (id, version, artifact SHA-256, host-assigned trust)
