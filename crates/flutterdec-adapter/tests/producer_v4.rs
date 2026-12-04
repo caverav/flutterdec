@@ -117,6 +117,12 @@ fn empty_snapshot() -> Snapshot {
 }
 
 fn set_executable(path: &Path) {
+    if let Ok(text) = fs::read_to_string(path) {
+        let rewritten = support::python_script(&text);
+        if rewritten != text {
+            fs::write(path, rewritten).expect("pin Python fixture interpreter");
+        }
+    }
     let mut perms = fs::metadata(path).expect("metadata").permissions();
     perms.set_mode(0o755);
     fs::set_permissions(path, perms).expect("chmod");
