@@ -157,7 +157,7 @@ fn llir_from_disasm(d: &FunctionDisassembly) -> Vec<LlirInstr> {
                     op = IROp::Branch;
                     target = ins.op_str.clone();
                 }
-                "b" => {
+                "b" | "br" => {
                     op = IROp::Jump;
                     target = ins.op_str.clone();
                 }
@@ -513,6 +513,30 @@ mod tests {
                 .iter()
                 .any(|b| b.instrs.iter().any(|i| i.op == IROp::RuntimeCheck)),
             "only a THR field load is the guard"
+        );
+    }
+
+    /// A register tail call is a terminator even though its target cannot be
+    /// recovered statically. Treating it as ordinary fall-through glues the
+    /// next block onto code the machine cannot reach that way.
+    #[test]
+    fn a_register_branch_is_a_jump_without_fallthrough() {
+        let d = FunctionDisassembly {
+            function_id: 11,
+            function_name: Some("tail".to_string()),
+            owner_class: None,
+            entry_va: 0x3000,
+            size: 8,
+            instructions: vec![ins(0x3000, "br", "x4"), ins(0x3004, "ret", "")],
+        };
+
+        let ir = build_function_ir(&d);
+        assert_eq!(ir.blocks.len(), 2);
+        assert_eq!(ir.blocks[0].instrs[0].op, IROp::Jump);
+        assert!(
+            ir.blocks[0].succs.is_empty(),
+            "br x4 invented a fall-through edge: {:?}",
+            ir.blocks[0].succs
         );
     }
 

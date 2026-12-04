@@ -109,7 +109,8 @@ fn is_frame_prologue(word: u32) -> bool {
     let rn = (word >> 5) & 0x1F;
     let rt2 = (word >> 10) & 0x1F;
     let is_store_pair_64 = (word >> 30) & 0x3 == 0b10;
-    is_store_pair_64 && rt == 29 && rt2 == 30 && rn == 31
+    let is_store = (word >> 22) & 1 == 0;
+    is_store_pair_64 && is_store && rt == 29 && rt2 == 30 && rn == 31
 }
 
 /// Code ranges from frame prologues and call targets.
