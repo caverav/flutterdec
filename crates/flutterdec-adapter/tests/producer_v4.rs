@@ -116,6 +116,15 @@ fn empty_snapshot() -> Snapshot {
     }
 }
 
+/// Pin a fake backend to the real interpreter.
+///
+/// The producer spawns a fake backend by path, so no registry record publishes
+/// it and `Authorized::install_named` never gets to rewrite its shebang.
+fn pin_interpreter(path: &Path) {
+    let script = fs::read_to_string(path).expect("read fake backend");
+    fs::write(path, support::python_script(&script)).expect("pin fake backend interpreter");
+}
+
 fn set_executable(path: &Path) {
     let mut perms = fs::metadata(path).expect("metadata").permissions();
     perms.set_mode(0o755);
@@ -273,6 +282,39 @@ fn a_snapshot_with_nothing_in_it_yields_unavailable_domains_and_no_invented_reco
         model.capabilities.pool_index_space,
         CapabilityLevel::Unavailable
     );
+}
+
+/// Every other case pins the producer to the real interpreter, so none of them
+/// runs the `#!/usr/bin/env python3` line the producer ships with. This one
+/// does, wherever `python3` on `PATH` is the interpreter and not a shim.
+#[test]
+fn the_shipped_producer_runs_under_its_own_shebang() {
+    let source = repo_root().join("adapters/python/adapter_template.py");
+    let shipped = fs::read_to_string(&source).expect("read producer");
+    assert!(
+        shipped.starts_with(support::PATH_SHEBANG),
+        "the producer no longer starts with the line the fixtures replace"
+    );
+    if !support::path_python_is_the_interpreter() {
+        eprintln!("skipped: `python3` on PATH is a shim, not the interpreter");
+        return;
+    }
+
+    let identity = support::identity();
+    let installed = support::Authorized::install_verbatim(&source, &identity);
+    assert_eq!(
+        fs::read(&installed.exec).expect("read published producer"),
+        shipped.as_bytes(),
+        "the published producer is not the shipped one"
+    );
+    let run = run(
+        &installed,
+        &identity,
+        &empty_snapshot(),
+        RequestedBackend::Fixed(BackendId::Internal),
+    )
+    .expect("the shipped producer runs under its own shebang");
+    assert_eq!(run.resolved_backend, BackendId::Internal);
 }
 
 #[test]
@@ -576,6 +618,7 @@ asm.mkdir(parents=True, exist_ok=True)
 "#,
     )
     .expect("write fake blutter");
+    pin_interpreter(&fake);
     set_executable(&fake);
 
     // The runner is pointed at through the adapter's own environment rather than
@@ -714,6 +757,7 @@ else:
         ),
     )
     .expect("write fake r2flutter");
+    pin_interpreter(&fake);
     set_executable(&fake);
 
     // `FLUTTERDEC_R2FLUTTER_CMD` outranks `_BIN` and `PATH` in the producer's

@@ -340,6 +340,23 @@ impl Authorized {
         identity: &SnapshotIdentity,
         file_name: Option<&str>,
     ) -> Self {
+        Self::publish(source, identity, file_name, true)
+    }
+
+    /// Publish the source bytes as they are, shebang included.
+    ///
+    /// Every other install pins a script to the real interpreter. This one is
+    /// for the test that runs the line the producer actually ships with.
+    pub fn install_verbatim(source: &std::path::Path, identity: &SnapshotIdentity) -> Self {
+        Self::publish(source, identity, None, false)
+    }
+
+    fn publish(
+        source: &std::path::Path,
+        identity: &SnapshotIdentity,
+        file_name: Option<&str>,
+        pin_interpreter: bool,
+    ) -> Self {
         use flutterdec_loader::registry::*;
         use std::fs;
         use std::os::unix::fs::PermissionsExt;
@@ -360,6 +377,14 @@ impl Authorized {
         let relative = format!("artifacts/{name}");
         let exec = store_root.join(&relative);
         fs::copy(source, &exec).expect("publish adapter artifact");
+        // A script artifact runs under the real interpreter, not under
+        // whatever `python3` is first in `PATH`. A compiled artifact is not
+        // UTF-8 and is published as it is.
+        if pin_interpreter {
+            if let Ok(text) = fs::read_to_string(&exec) {
+                fs::write(&exec, python_script(&text)).expect("pin Python adapter interpreter");
+            }
+        }
         fs::set_permissions(&exec, fs::Permissions::from_mode(0o755)).expect("chmod");
         let bytes = fs::read(&exec).expect("read adapter artifact");
 
@@ -499,4 +524,70 @@ impl Authorized {
 
 pub fn hex_digest(bytes: &[u8]) -> String {
     Sha256Digest::of(bytes).as_str().to_string()
+}
+
+/// The real Python executable behind `python3`, rather than any environment
+/// manager shim that happens to be first in `PATH`.
+pub fn python_interpreter() -> &'static str {
+    use std::sync::OnceLock;
+
+    static PYTHON: OnceLock<String> = OnceLock::new();
+    PYTHON.get_or_init(|| {
+        let output = std::process::Command::new("python3")
+            .args(["-c", "import sys; print(sys.executable)"])
+            .output()
+            .expect("run python3 to resolve its executable");
+        assert!(
+            output.status.success(),
+            "python3 could not resolve its executable: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let path = String::from_utf8(output.stdout)
+            .expect("python3 executable path is UTF-8")
+            .trim()
+            .to_string();
+        assert!(
+            !path.is_empty() && !path.chars().any(char::is_whitespace),
+            "python3 executable path cannot be used in a shebang: {path:?}"
+        );
+        path
+    })
+}
+
+/// The line a Python script ships with, which resolves `python3` through `PATH`.
+pub const PATH_SHEBANG: &str = "#!/usr/bin/env python3\n";
+
+/// A Python fixture whose interpreter does not depend on the caller's `PATH`.
+///
+/// Only the conventional `PATH_SHEBANG` line is replaced. Anything else is
+/// returned as it is, so a file that is not a Python script stays one.
+pub fn python_script(script: &str) -> String {
+    match script.strip_prefix(PATH_SHEBANG) {
+        Some(body) => format!("#!{}\n{}", python_interpreter(), body),
+        None => script.to_string(),
+    }
+}
+
+/// Whether the `python3` that `PATH` resolves to is the interpreter itself.
+///
+/// It is not when a version manager shim or the macOS developer-tools stub is
+/// first in `PATH`: those start the interpreter with an environment of their
+/// own, so a script that runs through them is not a hermetic fixture.
+pub fn path_python_is_the_interpreter() -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    let Some(found) = std::env::split_paths(&path)
+        .map(|dir| dir.join("python3"))
+        .find(|candidate| candidate.is_file())
+    else {
+        return false;
+    };
+    match (
+        std::fs::canonicalize(found),
+        std::fs::canonicalize(python_interpreter()),
+    ) {
+        (Ok(found), Ok(real)) => found == real,
+        _ => false,
+    }
 }
