@@ -464,9 +464,6 @@ fn build_function_metadata_lookup(model: &ProgramModel) -> HashMap<u64, Function
             model.owner_name(f).map(str::to_string),
             model.owner_library_uri(f).map(str::to_string),
         );
-        if meta.0.is_none() && meta.1.is_none() && meta.2.is_none() {
-            continue;
-        }
         let Some(code) = model.code(f.code_id) else { continue };
         for entry in &code.entry_points {
             if ambiguous.contains(&entry.va) {

@@ -593,8 +593,39 @@ fn pool_code_selectors(model: &ProgramModel) -> Vec<(u64, &str)> {
         .collect()
 }
 
+fn callable_entry_body_index<'a>(
+    model: &ProgramModel,
+    functions: impl IntoIterator<Item = &'a Function>,
+) -> HashMap<u64, u64> {
+    let mut out = HashMap::new();
+    let mut ambiguous = HashSet::new();
+    for function in functions {
+        let Some(code) = model.code(function.code_id) else {
+            continue;
+        };
+        for entry in &code.entry_points {
+            if ambiguous.contains(&entry.va) {
+                continue;
+            }
+            match out.get(&entry.va) {
+                Some(body_start) if *body_start != code.range.start_va => {
+                    out.remove(&entry.va);
+                    ambiguous.insert(entry.va);
+                }
+                Some(_) => {}
+                None => {
+                    out.insert(entry.va, code.range.start_va);
+                }
+            }
+        }
+    }
+    out
+}
+
 fn build_target_va_priority_hints(model: &ProgramModel, hints: &ProgramHints) -> HashMap<u64, i32> {
     let mut out: HashMap<u64, i32> = HashMap::new();
+    let callable_entry_bodies = callable_entry_body_index(model, model.functions.iter());
+    let priority_va = |va| callable_entry_bodies.get(&va).copied().unwrap_or(va);
     let mut bump = |va: u64, score: i32| {
         if score <= 0 {
             return;
@@ -622,13 +653,13 @@ fn build_target_va_priority_hints(model: &ProgramModel, hints: &ProgramHints) ->
             .as_deref()
             .map(deep_link_signal_score)
             .unwrap_or(0);
-        bump(target_va, score);
+        bump(priority_va(target_va), score);
     }
 
     for (target_va, value) in pool_code_selectors(model) {
         let mut score = pool_selector_signal_score(value);
         score += deep_link_signal_score(value);
-        bump(target_va, score);
+        bump(priority_va(target_va), score);
     }
     out
 }
@@ -768,7 +799,7 @@ fn collect_direct_call_targets(
     func: &Function,
     iso_instr: &[u8],
     iso_base_va: u64,
-    known_entries: &HashSet<u64>,
+    callable_entry_bodies: &HashMap<u64, u64>,
 ) -> Vec<u64> {
     if func.code.start_va < iso_base_va {
         return Vec::new();
@@ -795,8 +826,10 @@ fn collect_direct_call_targets(
         ]);
         let pc = func.code.start_va + off as u64;
         if let Some(target) = decode_bl_target(pc, word) {
-            if known_entries.contains(&target) && seen.insert(target) {
-                out.push(target);
+            if let Some(body_start) = callable_entry_bodies.get(&target) {
+                if seen.insert(*body_start) {
+                    out.push(*body_start);
+                }
             }
         }
         off += 4;
@@ -805,18 +838,20 @@ fn collect_direct_call_targets(
 }
 
 fn build_call_adjacency(
+    model: &ProgramModel,
     candidates: &[&Function],
     iso_instr: &[u8],
     iso_base_va: u64,
 ) -> HashMap<u64, Vec<u64>> {
-    let known_entries: HashSet<u64> = candidates.iter().map(|f| f.code.start_va).collect();
-    if known_entries.is_empty() {
+    let callable_entry_bodies = callable_entry_body_index(model, candidates.iter().copied());
+    if callable_entry_bodies.is_empty() {
         return HashMap::new();
     }
 
     let mut adjacency: HashMap<u64, Vec<u64>> = HashMap::new();
     for f in candidates {
-        let callees = collect_direct_call_targets(f, iso_instr, iso_base_va, &known_entries);
+        let callees =
+            collect_direct_call_targets(f, iso_instr, iso_base_va, &callable_entry_bodies);
         if !callees.is_empty() {
             adjacency.insert(f.code.start_va, callees);
         }
@@ -1199,7 +1234,7 @@ fn rank_candidates<'a>(
     }
     let (frontier_scores, call_out_degree) = if max_functions.is_some() {
         let funcs = candidates.iter().map(|(_, f)| *f).collect::<Vec<_>>();
-        let adjacency = build_call_adjacency(&funcs, iso_instr, iso_base_va);
+        let adjacency = build_call_adjacency(model, &funcs, iso_instr, iso_base_va);
         let out_degree = adjacency
             .iter()
             .map(|(entry, callees)| (*entry, callees.len()))
@@ -1545,10 +1580,10 @@ pub fn disassemble_program_with_priorities(
 mod tests {
     use super::*;
     use flutterdec_adapter::model::{
-        Capabilities, CapabilityLevel, Class, ClassId, CodeRange, CompatibilityBinding, Function,
-        FunctionId, InputRegion, InputRegionName, Library, LibraryId, Name, ObjectPool,
-        ObservedInput, PoolEntry, PoolEntryKind, PoolIndexSpace, Producer, ProducerTrust,
-        Provenance, MODEL_VERSION,
+        Capabilities, CapabilityLevel, Class, ClassId, Code, CodeEntryPoint, CodeEntryPointKind,
+        CodeRange, CompatibilityBinding, Function, FunctionId, InputRegion, InputRegionName,
+        Library, LibraryId, Name, ObjectPool, ObservedInput, PoolEntry, PoolEntryKind,
+        PoolIndexSpace, Producer, ProducerTrust, Provenance, MODEL_VERSION,
     };
     use flutterdec_adapter::primitives::Sha256Digest;
     use flutterdec_loader::identity::{SnapshotIdentity, SnapshotKind, TargetArch};
@@ -1691,6 +1726,26 @@ mod tests {
         object_pool: ObjectPool,
     ) -> ProgramModel {
         let digest = Sha256Digest::of(b"disasm fixture");
+        let codes = functions
+            .iter()
+            .map(|function| {
+                (
+                    function.code_id,
+                    Code {
+                        id: function.code_id,
+                        range: function.code,
+                        code_section_va: function.code_section_va,
+                        provenance: function.provenance,
+                        entry_points: vec![CodeEntryPoint {
+                            kind: CodeEntryPointKind::Entry,
+                            va: function.code.start_va,
+                        }],
+                    },
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+            .into_values()
+            .collect();
         ProgramModel {
             model_version: MODEL_VERSION,
             producer: Producer {
@@ -1732,7 +1787,7 @@ mod tests {
             libraries,
             classes,
             functions,
-            codes: Vec::new(),
+            codes,
             object_pool,
             diagnostics: Vec::new(),
             extensions: Default::default(),
@@ -1998,24 +2053,52 @@ mod tests {
 
     #[test]
     fn prioritizes_pool_target_va_with_deeplink_selector_when_limited() {
-        let model = test_model(
+        let mut model = test_model(
             vec![lib(0, "package:app/main.dart")],
             vec![cls(0, "AppRoot", Some(0))],
             vec![
                 fun(0, None, Some(0), 0x4000, 4),
-                fun(1, None, Some(0), 0x4004, 4),
+                fun(1, None, Some(0), 0x4004, 16),
             ],
             ordinal_pool(vec![
-                pool_selector(0, "onNewIntent", 0x4004),
+                pool_selector(0, "onNewIntent", 0x4008),
                 pool_string(1, "x"),
             ]),
         );
+        model.codes[1].entry_points.push(CodeEntryPoint {
+            kind: CodeEntryPointKind::Monomorphic,
+            va: 0x4008,
+        });
         let hints = program_hints(vec![]);
         let bytes = vec![0xc0, 0x03, 0x5f, 0xd6, 0xc0, 0x03, 0x5f, 0xd6];
         let d = disassemble_program(&model, &hints, &bytes, 0x4000, None, Some(1));
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].entry_va, 0x4004);
         assert_eq!(d[0].function_name, None);
+    }
+
+    #[test]
+    fn direct_calls_to_callable_entry_points_count_toward_body_adjacency() {
+        let mut model = test_model(
+            vec![],
+            vec![],
+            vec![
+                fun(0, None, None, 0x1000, 4),
+                fun(1, None, None, 0x1010, 16),
+            ],
+            ordinal_pool(vec![]),
+        );
+        model.codes[1].entry_points.push(CodeEntryPoint {
+            kind: CodeEntryPointKind::Monomorphic,
+            va: 0x1018,
+        });
+        let bl_to_monomorphic_entry = 0x9400_0000u32 | ((0x18u32 >> 2) & 0x03ff_ffff);
+        let bytes = [bl_to_monomorphic_entry.to_le_bytes(), [0; 4]].concat();
+        let candidates = model.functions.iter().collect::<Vec<_>>();
+
+        let adjacency = build_call_adjacency(&model, &candidates, &bytes, 0x1000);
+
+        assert_eq!(adjacency.get(&0x1000), Some(&vec![0x1010]));
     }
 
     #[test]

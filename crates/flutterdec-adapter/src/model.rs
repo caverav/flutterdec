@@ -732,8 +732,14 @@ impl ProgramModel {
         self.functions.iter().find(|f| f.id == id)
     }
 
+    /// Find a code body by id. `codes` is canonically ordered by id, so this
+    /// remains logarithmic even when the model contains tens of thousands of
+    /// function declarations.
     pub fn code(&self, id: CodeId) -> Option<&Code> {
-        self.codes.iter().find(|c| c.id == id)
+        self.codes
+            .binary_search_by_key(&id, |code| code.id)
+            .ok()
+            .map(|index| &self.codes[index])
     }
 
     /// The URI of the library a class belongs to, when both are known.

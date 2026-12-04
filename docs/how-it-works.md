@@ -645,7 +645,7 @@ rejected, and `ordinal` with geometry is rejected. `report.json.pool_metadata` r
 
 Validation in Rust enforces, before any model reaches core analysis:
 
-- `model_version` is 4; a `schema_version` field is a legacy model and is rejected
+- `model_version` is 5; a `schema_version` field is a legacy model and is rejected
 - identity, producer, compatibility, and the region table match what the host selected
 - no duplicate ids or pool indexes, no dangling references, no superclass cycles
 - canonical ascending order for every collection, so equal models serialize equal

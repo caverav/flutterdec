@@ -1179,17 +1179,23 @@ fn insert_unambiguous_model_symbol(
     qualities: &mut std::collections::HashMap<u64, SymbolNameQuality>,
     ambiguous: &mut std::collections::HashSet<u64>,
     va: u64,
+    body_start: u64,
     candidate: String,
     quality: SymbolNameQuality,
 ) {
     if ambiguous.contains(&va) {
+        names.remove(&body_start);
+        qualities.remove(&body_start);
+        ambiguous.insert(body_start);
         return;
     }
     match names.get(&va) {
         Some(existing) if existing != &candidate => {
-            names.remove(&va);
-            qualities.remove(&va);
-            ambiguous.insert(va);
+            for ambiguous_va in [va, body_start] {
+                names.remove(&ambiguous_va);
+                qualities.remove(&ambiguous_va);
+                ambiguous.insert(ambiguous_va);
+            }
         }
         Some(_) => {
             let current = qualities
@@ -1504,6 +1510,9 @@ pub fn run_decompile(
     };
 
     for f in &disasm {
+        if ambiguous_model_entries.contains(&f.entry_va) {
+            continue;
+        }
         let Some(name) = f.function_name.clone() else {
             symbol_quality
                 .entry(f.entry_va)

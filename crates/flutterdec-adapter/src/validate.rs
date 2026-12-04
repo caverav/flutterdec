@@ -140,6 +140,15 @@ pub enum ValidationError {
         function: u32,
         code: u32,
     },
+    CodeBodyOutsideExecutableRegions {
+        code: u32,
+        start_va: u64,
+        size: u64,
+    },
+    CodeBodySectionMismatch {
+        code: u32,
+        code_section_va: u64,
+    },
     InvalidCodeEntryPoint {
         code: u32,
         va: u64,
@@ -277,6 +286,8 @@ impl fmt::Display for ValidationError {
             ),
             Self::MissingCodeReference { function, code } => write!(f, "function {} references missing code body {}", function, code),
             Self::CodeBodyMismatch { function, code } => write!(f, "function {} disagrees with code body {}", function, code),
+            Self::CodeBodyOutsideExecutableRegions { code, start_va, size } => write!(f, "code body {} range {:#x}+{:#x} is not contained in an executable input region", code, start_va, size),
+            Self::CodeBodySectionMismatch { code, code_section_va } => write!(f, "code body {} declares section base {:#x}, which does not contain the body", code, code_section_va),
             Self::InvalidCodeEntryPoint { code, va } => write!(f, "code body {} has entry point {:#x} outside its range", code, va),
             Self::SuperClassCycle { class } => {
                 write!(f, "class {} is in a superclass cycle", class)
@@ -947,6 +958,25 @@ fn check_addresses(model: &ProgramModel) -> Check {
             });
         }
         let end = code.range.end_va().expect("checked above");
+        let contained =
+            |region: &&InputRegion| region.contains_range(code.range.start_va, code.range.size);
+        if !executable.iter().any(contained) {
+            return Err(ValidationError::CodeBodyOutsideExecutableRegions {
+                code: code.id.0,
+                start_va: code.range.start_va,
+                size: code.range.size,
+            });
+        }
+        let declared_section_contains_body = executable
+            .iter()
+            .filter(|region| region.virtual_address == Some(code.code_section_va))
+            .any(contained);
+        if !declared_section_contains_body {
+            return Err(ValidationError::CodeBodySectionMismatch {
+                code: code.id.0,
+                code_section_va: code.code_section_va,
+            });
+        }
         for entry in &code.entry_points {
             if entry.va < code.range.start_va || entry.va >= end {
                 return Err(ValidationError::InvalidCodeEntryPoint {
