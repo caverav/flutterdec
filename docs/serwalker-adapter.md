@@ -100,7 +100,7 @@ export SERWALKER_TEST_PROFILE="$PWD/data/serwalker_profiles/profile_80a49c71_com
 
 cargo test -p flutterdec-serwalker --test protocol_adapter -- --ignored
 cargo test -p flutterdec-serwalker --lib \
-  v4_real_snapshot_round_trips_and_passes_host_validation -- --ignored
+  v5_real_snapshot_round_trips_and_passes_host_validation -- --ignored
 ```
 
 The `Real Snapshot` CI job runs the same fixture on Linux. The download script
@@ -118,7 +118,7 @@ as a legacy core layout.
 
 The executable accepts `--request` and `--result`, plus the host's optional
 `--input-path` and `--libapp-path` arguments. It verifies input sizes/digests and the
-isolate header identity, checks the profile digest, and emits ProgramModel v4 with
+isolate header identity, checks the profile digest, and emits ProgramModel v5 with
 the host's producer and compatibility binding. A successful result names
 `resolved_backend: "serwalker"`; errors produce no heuristic model.
 

@@ -535,7 +535,7 @@ pathlib.Path(request["output"]).write_text(json.dumps({
 }))
 pathlib.Path(args.result).write_text(json.dumps({
     "protocol_major": 1,
-    "model_major": 4,
+    "model_major": 5,
     "status": "ok",
     "model": request["output"],
     "error": None,
@@ -557,7 +557,7 @@ pathlib.Path(args.result).write_text(json.dumps({
         &empty_snapshot(),
         RequestedBackend::Fixed(BackendId::Internal),
     )
-    .expect_err("a v3 document is not a v4 model");
+    .expect_err("a v3 document is not a v5 model");
     assert!(
         err.contains("legacy schema_version 3"),
         "the rejection should name the contract mismatch: {err}"

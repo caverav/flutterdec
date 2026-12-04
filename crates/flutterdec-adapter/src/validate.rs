@@ -112,6 +112,7 @@ pub enum ValidationError {
     DuplicateLibraryId(u32),
     DuplicateClassId(u32),
     DuplicateFunctionId(u32),
+    DuplicateCodeId(u32),
     DuplicatePoolIndex(u64),
 
     /// Records not in canonical ascending order.
@@ -131,6 +132,18 @@ pub enum ValidationError {
         function: u32,
         owner: u32,
     },
+    MissingCodeReference {
+        function: u32,
+        code: u32,
+    },
+    CodeBodyMismatch {
+        function: u32,
+        code: u32,
+    },
+    InvalidCodeEntryPoint {
+        code: u32,
+        va: u64,
+    },
     /// A superclass chain that returns to a class it already visited.
     SuperClassCycle {
         class: u32,
@@ -147,6 +160,9 @@ pub enum ValidationError {
     /// A code range of zero length, which is not a range.
     EmptyCodeRange {
         function: u32,
+    },
+    EmptyCodeBody {
+        code: u32,
     },
     /// A range or address whose arithmetic overflows `u64`.
     AddressOverflow {
@@ -237,6 +253,7 @@ impl fmt::Display for ValidationError {
             Self::DuplicateLibraryId(id) => write!(f, "duplicate library id {}", id),
             Self::DuplicateClassId(id) => write!(f, "duplicate class id {}", id),
             Self::DuplicateFunctionId(id) => write!(f, "duplicate function id {}", id),
+            Self::DuplicateCodeId(id) => write!(f, "duplicate code id {}", id),
             Self::DuplicatePoolIndex(i) => write!(f, "duplicate object pool index {}", i),
             Self::NoncanonicalOrder { collection } => write!(
                 f,
@@ -258,6 +275,9 @@ impl fmt::Display for ValidationError {
                 "function {} references owner class {}, which the model does not define",
                 function, owner
             ),
+            Self::MissingCodeReference { function, code } => write!(f, "function {} references missing code body {}", function, code),
+            Self::CodeBodyMismatch { function, code } => write!(f, "function {} disagrees with code body {}", function, code),
+            Self::InvalidCodeEntryPoint { code, va } => write!(f, "code body {} has entry point {:#x} outside its range", code, va),
             Self::SuperClassCycle { class } => {
                 write!(f, "class {} is in a superclass cycle", class)
             }
@@ -274,6 +294,7 @@ impl fmt::Display for ValidationError {
             Self::EmptyCodeRange { function } => {
                 write!(f, "function {} has a zero-length code range", function)
             }
+            Self::EmptyCodeBody { code } => write!(f, "code body {} has a zero-length range", code),
             Self::AddressOverflow { context, id } => {
                 write!(f, "{} {} overflows the address space", context, id)
             }
@@ -598,6 +619,12 @@ fn check_identity_and_order(model: &ProgramModel) -> Check {
             return Err(ValidationError::DuplicateFunctionId(function.id.0));
         }
     }
+    let mut code_ids = BTreeSet::new();
+    for code in &model.codes {
+        if !code_ids.insert(code.id) {
+            return Err(ValidationError::DuplicateCodeId(code.id.0));
+        }
+    }
     let mut indexes = BTreeSet::new();
     for entry in &model.object_pool.entries {
         if !indexes.insert(entry.index) {
@@ -620,6 +647,11 @@ fn check_identity_and_order(model: &ProgramModel) -> Check {
     if model.functions.windows(2).any(|w| w[0].id > w[1].id) {
         return Err(ValidationError::NoncanonicalOrder {
             collection: "functions",
+        });
+    }
+    if model.codes.windows(2).any(|w| w[0].id > w[1].id) {
+        return Err(ValidationError::NoncanonicalOrder {
+            collection: "codes",
         });
     }
     if model
@@ -655,6 +687,21 @@ fn check_references(model: &ProgramModel) -> Check {
         }
     }
     for function in &model.functions {
+        let Some(code) = model.code(function.code_id) else {
+            return Err(ValidationError::MissingCodeReference {
+                function: function.id.0,
+                code: function.code_id.0,
+            });
+        };
+        if function.code != code.range
+            || function.code_section_va != code.code_section_va
+            || function.provenance != code.provenance
+        {
+            return Err(ValidationError::CodeBodyMismatch {
+                function: function.id.0,
+                code: code.id.0,
+            });
+        }
         if let Some(owner) = function.owner {
             if model.class(owner).is_none() {
                 return Err(ValidationError::MissingOwnerReference {
@@ -889,6 +936,26 @@ fn check_geometry(model: &ProgramModel) -> Check {
 fn check_addresses(model: &ProgramModel) -> Check {
     let executable: Vec<&InputRegion> = model.input.executable_regions().collect();
 
+    for code in &model.codes {
+        if code.range.size == 0 {
+            return Err(ValidationError::EmptyCodeBody { code: code.id.0 });
+        }
+        if code.range.end_va().is_none() {
+            return Err(ValidationError::AddressOverflow {
+                context: "code body range",
+                id: u64::from(code.id.0),
+            });
+        }
+        let end = code.range.end_va().expect("checked above");
+        for entry in &code.entry_points {
+            if entry.va < code.range.start_va || entry.va >= end {
+                return Err(ValidationError::InvalidCodeEntryPoint {
+                    code: code.id.0,
+                    va: entry.va,
+                });
+            }
+        }
+    }
     for function in &model.functions {
         if function.code.size == 0 {
             return Err(ValidationError::EmptyCodeRange {

@@ -270,7 +270,7 @@ pub enum HostError {
         size: u64,
         limit: u64,
     },
-    /// A document the child wrote is not protocol v1 or not model v4.
+    /// A document the child wrote is not protocol v1 or not model v5.
     MalformedDocument {
         document: String,
         detail: String,

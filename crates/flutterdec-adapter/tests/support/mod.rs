@@ -1,4 +1,4 @@
-//! Fixture builders shared by the v4 model and protocol test suites.
+//! Fixture builders shared by the v5 model and protocol test suites.
 //!
 //! Everything here goes through the crate's public API only, and every test
 //! that consumes a fixture serializes it and parses the bytes back, so the
@@ -10,10 +10,11 @@
 #![allow(dead_code)]
 
 use flutterdec_adapter::model::{
-    Capabilities, CapabilityLevel, Class, ClassId, CodeRange, CompatibilityBinding, Diagnostic,
-    DiagnosticCode, DiagnosticSeverity, Function, FunctionId, InputRegion, InputRegionName,
-    Library, LibraryId, Name, ObjectPool, ObservedInput, PoolEntry, PoolEntryKind, PoolGeometry,
-    PoolIndexSpace, Producer, ProducerTrust, ProgramModel, Provenance, MODEL_VERSION,
+    Capabilities, CapabilityLevel, Class, ClassId, Code, CodeEntryPoint, CodeEntryPointKind,
+    CodeId, CodeRange, CompatibilityBinding, Diagnostic, DiagnosticCode, DiagnosticSeverity,
+    Function, FunctionId, InputRegion, InputRegionName, Library, LibraryId, Name, ObjectPool,
+    ObservedInput, PoolEntry, PoolEntryKind, PoolGeometry, PoolIndexSpace, Producer, ProducerTrust,
+    ProgramModel, Provenance, MODEL_VERSION,
 };
 use flutterdec_adapter::primitives::Sha256Digest;
 use flutterdec_adapter::validate::HostSelectedContext;
@@ -156,6 +157,7 @@ pub fn maximal_model() -> ProgramModel {
                 id: FunctionId(1),
                 name: Some(Name::exact("build")),
                 owner: Some(ClassId(2)),
+                code_id: CodeId(1),
                 code: CodeRange {
                     start_va: ISO_INSTR_VA,
                     size: 0x40,
@@ -169,12 +171,41 @@ pub fn maximal_model() -> ProgramModel {
                 id: FunctionId(2),
                 name: None,
                 owner: None,
+                code_id: CodeId(2),
                 code: CodeRange {
                     start_va: VM_INSTR_VA,
                     size: 0x20,
                 },
                 code_section_va: VM_INSTR_VA,
                 provenance: Provenance::Heuristic,
+            },
+        ],
+        codes: vec![
+            Code {
+                id: CodeId(1),
+                range: CodeRange {
+                    start_va: ISO_INSTR_VA,
+                    size: 0x40,
+                },
+                code_section_va: ISO_INSTR_VA,
+                provenance: Provenance::Exact,
+                entry_points: vec![CodeEntryPoint {
+                    kind: CodeEntryPointKind::Entry,
+                    va: ISO_INSTR_VA,
+                }],
+            },
+            Code {
+                id: CodeId(2),
+                range: CodeRange {
+                    start_va: VM_INSTR_VA,
+                    size: 0x20,
+                },
+                code_section_va: VM_INSTR_VA,
+                provenance: Provenance::Heuristic,
+                entry_points: vec![CodeEntryPoint {
+                    kind: CodeEntryPointKind::Entry,
+                    va: VM_INSTR_VA,
+                }],
             },
         ],
         object_pool: ObjectPool {
@@ -429,7 +460,7 @@ impl Authorized {
             },
             trust_tier: TrustTier::Verified,
             protocol_major: 1,
-            model_major: 4,
+            model_major: 5,
         };
         record.validate().expect("the fixture record is valid");
         write_ledger(&store_root, &record);

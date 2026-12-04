@@ -65,7 +65,7 @@ impl SymbolQualityCounts {
     }
 }
 
-/// Map a v4 name's provenance onto the symbol-quality lattice.
+/// Map a v5 name's provenance onto the symbol-quality lattice.
 ///
 /// v3 carried a free-text `name_kind` that a producer could set to `"exact"`
 /// for a guess. Provenance is a closed enum the model's own validation checks,
@@ -457,6 +457,7 @@ type FunctionMetadata = (Option<String>, Option<String>, Option<String>);
 
 fn build_function_metadata_lookup(model: &ProgramModel) -> HashMap<u64, FunctionMetadata> {
     let mut out = HashMap::new();
+    let mut ambiguous = HashSet::new();
     for f in &model.functions {
         let meta = (
             f.name_text().map(str::to_string),
@@ -466,7 +467,20 @@ fn build_function_metadata_lookup(model: &ProgramModel) -> HashMap<u64, Function
         if meta.0.is_none() && meta.1.is_none() && meta.2.is_none() {
             continue;
         }
-        out.entry(f.code.start_va).or_insert(meta);
+        let Some(code) = model.code(f.code_id) else { continue };
+        for entry in &code.entry_points {
+            if ambiguous.contains(&entry.va) {
+                continue;
+            }
+            match out.get(&entry.va) {
+                Some(existing) if existing != &meta => {
+                    out.remove(&entry.va);
+                    ambiguous.insert(entry.va);
+                }
+                Some(_) => {}
+                None => { out.insert(entry.va, meta.clone()); }
+            }
+        }
     }
     out
 }

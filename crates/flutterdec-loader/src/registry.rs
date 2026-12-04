@@ -504,9 +504,9 @@ impl CompatibilityRegistry {
             )));
         }
         if let Some(record) = exact.into_iter().next() {
-            if record.protocol_major != 1 || record.model_major != 4 {
+            if record.protocol_major != 1 || record.model_major != 5 {
                 return Err(RegistryError::InvalidRecord(format!(
-                    "record protocol/model majors are {}/{} rather than 1/4",
+                    "record protocol/model majors are {}/{} rather than 1/5",
                     record.protocol_major, record.model_major
                 )));
             }
@@ -758,7 +758,7 @@ mod tests {
             },
             trust_tier: TrustTier::Verified,
             protocol_major: 1,
-            model_major: 4,
+            model_major: 5,
         }
     }
 

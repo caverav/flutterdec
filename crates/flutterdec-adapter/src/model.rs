@@ -1,12 +1,13 @@
-//! ProgramModel v4: the only model contract the host accepts.
+//! ProgramModel v5: the only model contract the host accepts.
 //!
-//! v2 and v3 were shaped so that "recovered nothing" and "recovered everything"
+//! v2 through v4 were shaped so that "recovered nothing" and "recovered everything"
 //! serialized the same way. Every name was a required `String`, every reference
 //! was a display string matched by equality, and there was no place to say how
 //! well anything was known, so an adapter that could not read a snapshot still
 //! had to emit *something* and the core could not tell what it was looking at.
 //!
-//! v4 fixes that structurally rather than by convention:
+//! v5 fixes that structurally rather than by convention and models callable entry
+//! points separately from shared code bodies:
 //!
 //! * Unknown is representable. Names are `Option`, so an unnamed function is a
 //!   function with no name rather than a function named `main`.
@@ -30,8 +31,8 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// The only accepted model version. v2 and v3 are rejected, not migrated.
-pub const MODEL_VERSION: u32 = 4;
+/// The only accepted model version. v2 through v4 are rejected, not migrated.
+pub const MODEL_VERSION: u32 = 5;
 
 /// How well a single recovered fact is known.
 ///
@@ -389,6 +390,7 @@ id_newtype!(
 );
 id_newtype!(ClassId, "Model-local class id.");
 id_newtype!(FunctionId, "Model-local function id.");
+id_newtype!(CodeId, "Model-local shared code body id.");
 
 /// A recovered name, with how it was recovered.
 ///
@@ -471,6 +473,7 @@ pub struct Function {
     pub name: Option<Name>,
     /// `None` when the owning class was not recovered, or the function has none.
     pub owner: Option<ClassId>,
+    pub code_id: CodeId,
     pub code: CodeRange,
     /// Start address of the executable region the code lives in. Redundant with
     /// the region table by design: a mismatch means the producer and the host
@@ -478,6 +481,34 @@ pub struct Function {
     pub code_section_va: u64,
     /// Provenance of the code range, independently of the name's.
     pub provenance: Provenance,
+}
+
+/// A callable address belonging to a machine-code body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodeEntryPoint {
+    pub kind: CodeEntryPointKind,
+    pub va: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeEntryPointKind {
+    Entry,
+    Monomorphic,
+    Unchecked,
+    MonomorphicUnchecked,
+}
+
+/// Shared machine code, distinct from the declarations that refer to it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Code {
+    pub id: CodeId,
+    pub range: CodeRange,
+    pub code_section_va: u64,
+    pub provenance: Provenance,
+    pub entry_points: Vec<CodeEntryPoint>,
 }
 
 /// What a pool entry's `index` counts.
@@ -615,13 +646,14 @@ pub struct ProgramModel {
     pub libraries: Vec<Library>,
     pub classes: Vec<Class>,
     pub functions: Vec<Function>,
+    pub codes: Vec<Code>,
     pub object_pool: ObjectPool,
     pub diagnostics: Vec<Diagnostic>,
     #[serde(default)]
     pub extensions: Extensions,
 }
 
-/// Why a document is not a v4 model.
+/// Why a document is not a v5 model.
 #[derive(Debug)]
 pub enum ModelParseError {
     /// Not JSON, or not a JSON object.
@@ -655,7 +687,7 @@ impl fmt::Display for ModelParseError {
                 "adapter output has no model_version field; expected {}",
                 MODEL_VERSION
             ),
-            Self::Malformed(err) => write!(f, "adapter output is not a valid v4 model: {}", err),
+            Self::Malformed(err) => write!(f, "adapter output is not a valid v5 model: {}", err),
         }
     }
 }
@@ -663,9 +695,9 @@ impl fmt::Display for ModelParseError {
 impl std::error::Error for ModelParseError {}
 
 impl ProgramModel {
-    /// Parse fresh JSON as a v4 model.
+    /// Parse fresh JSON as a v5 model.
     ///
-    /// The version is read before the document is deserialized so that a v2/v3
+    /// The version is read before the document is deserialized so that a v2–v4
     /// document is rejected as the wrong contract rather than as a pile of
     /// missing-field errors, which is the difference between an operator
     /// knowing to regenerate it and an operator guessing.
@@ -698,6 +730,10 @@ impl ProgramModel {
 
     pub fn function(&self, id: FunctionId) -> Option<&Function> {
         self.functions.iter().find(|f| f.id == id)
+    }
+
+    pub fn code(&self, id: CodeId) -> Option<&Code> {
+        self.codes.iter().find(|c| c.id == id)
     }
 
     /// The URI of the library a class belongs to, when both are known.
@@ -849,6 +885,7 @@ pub fn schema() -> Value {
             "id": { "type": "integer", "minimum": 0, "maximum": 4294967295u32 },
             "name": { "oneOf": [name, { "type": "null" }] },
             "owner": { "type": ["integer", "null"], "minimum": 0, "maximum": 4294967295u32 },
+            "code_id": { "type": "integer", "minimum": 0, "maximum": 4294967295u32 },
             "code": code_range,
             "code_section_va": u64_schema(),
             "provenance": provenance_enum(),
@@ -857,9 +894,33 @@ pub fn schema() -> Value {
             "id",
             "name",
             "owner",
+            "code_id",
             "code",
             "code_section_va",
             "provenance",
+        ],
+    );
+    let entry_point = object(
+        json!({
+            "kind": { "type": "string", "enum": ["entry", "monomorphic", "unchecked", "monomorphic_unchecked"] },
+            "va": u64_schema(),
+        }),
+        vec!["kind", "va"],
+    );
+    let code = object(
+        json!({
+            "id": { "type": "integer", "minimum": 0, "maximum": 4294967295u32 },
+            "range": code_range,
+            "code_section_va": u64_schema(),
+            "provenance": provenance_enum(),
+            "entry_points": { "type": "array", "items": entry_point },
+        }),
+        vec![
+            "id",
+            "range",
+            "code_section_va",
+            "provenance",
+            "entry_points",
         ],
     );
     let geometry = object(
@@ -971,6 +1032,7 @@ pub fn schema() -> Value {
             "libraries": { "type": "array", "items": library },
             "classes": { "type": "array", "items": class },
             "functions": { "type": "array", "items": function },
+            "codes": { "type": "array", "items": code },
             "object_pool": object_pool,
             "diagnostics": { "type": "array", "items": diagnostic },
             "extensions": {
@@ -988,6 +1050,7 @@ pub fn schema() -> Value {
             "libraries",
             "classes",
             "functions",
+            "codes",
             "object_pool",
             "diagnostics",
         ],
@@ -997,6 +1060,6 @@ pub fn schema() -> Value {
         "$schema".to_string(),
         json!("https://json-schema.org/draft/2020-12/schema"),
     );
-    map.insert("title".to_string(), json!("flutterdec ProgramModel v4"));
+    map.insert("title".to_string(), json!("flutterdec ProgramModel v5"));
     root
 }

@@ -15,9 +15,9 @@ use crate::raw_object::{
     Class, Function, Library, ObjectPool, ObjectPoolEntry, ObjectPoolEntryValue, PatchClass, Type,
 };
 use flutterdec_adapter::model::{
-    Capabilities, CapabilityLevel, ClassId, FunctionId, InputRegionName, LibraryId,
-    ObjectPool as ModelObjectPool, ObservedInput, PoolEntryKind, PoolIndexSpace, Producer,
-    ProducerTrust, ProgramModel, MODEL_VERSION,
+    Capabilities, CapabilityLevel, ClassId, CodeEntryPointKind, CodeId, FunctionId,
+    InputRegionName, LibraryId, ObjectPool as ModelObjectPool, ObservedInput, PoolEntryKind,
+    PoolIndexSpace, Producer, ProducerTrust, ProgramModel, MODEL_VERSION,
 };
 use flutterdec_adapter::primitives::Sha256Digest;
 use flutterdec_adapter::validate::{validate, HostSelectedContext};
@@ -55,6 +55,7 @@ fn empty_model() -> ProgramModel {
         libraries: Vec::new(),
         classes: Vec::new(),
         functions: Vec::new(),
+        codes: Vec::new(),
         object_pool: ModelObjectPool::unavailable(),
         diagnostics: Vec::new(),
         extensions: Default::default(),
@@ -298,6 +299,19 @@ fn v4_relationships_use_object_ids_instead_of_display_name_matches() {
     assert_eq!(model.functions[0].code.start_va, 0x1010);
     assert_eq!(model.functions[0].code.size, 16);
     assert_eq!(model.functions[0].name_text(), Some("run"));
+    assert_eq!(model.functions[0].code_id, CodeId(1));
+    assert_eq!(model.functions[1].code_id, CodeId(1));
+    assert_eq!(model.codes.len(), 1);
+    assert!(
+        model
+            .code(CodeId(1))
+            .unwrap()
+            .entry_points
+            .iter()
+            .any(|point| { point.kind == CodeEntryPointKind::Monomorphic && point.va == 0x1010 }),
+        "{:?}",
+        model.code(CodeId(1)).unwrap().entry_points
+    );
     validate_model(&model);
 }
 
@@ -724,7 +738,7 @@ fn v4_supplied_profile_is_used_without_an_independent_filename_lookup() {
 
 #[test]
 #[ignore = "requires SERWALKER_TEST_LIBAPP and SERWALKER_TEST_PROFILE"]
-fn v4_real_snapshot_round_trips_and_passes_host_validation() {
+fn v5_real_snapshot_round_trips_and_passes_host_validation() {
     use flutterdec_adapter::model::CompatibilityBinding;
     use flutterdec_adapter::registry::CompatibilityRecord;
     use flutterdec_adapter::{AdapterInput, HostAuthorization, Limits};
@@ -747,7 +761,7 @@ fn v4_real_snapshot_round_trips_and_passes_host_validation() {
         "artifact": {"id": "serwalker-test", "variants": [{"host_os": "linux", "host_arch": "x86_64",
             "path": "serwalker-test", "size": 14, "sha256": artifact_digest, "provenance": "test"}]},
         "evidence": {"source": "test", "provenance": "test"},
-        "trust_tier": "experimental", "protocol_major": 1, "model_major": 4
+        "trust_tier": "experimental", "protocol_major": 1, "model_major": 5
     })).unwrap();
     let input = AdapterInput {
         identity: &bundle.identity,

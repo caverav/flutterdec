@@ -2,9 +2,10 @@
 
 use anyhow::{bail, Context, Result};
 use flutterdec_adapter::model::{
-    Capabilities, CapabilityLevel, CodeRange, CompatibilityBinding, Diagnostic, DiagnosticCode,
-    DiagnosticSeverity, Domain, Function, FunctionId, InputRegion, InputRegionName, ObjectPool,
-    ObservedInput, Producer, ProducerTrust, ProgramModel, Provenance,
+    Capabilities, CapabilityLevel, Code, CodeEntryPoint, CodeEntryPointKind, CodeId, CodeRange,
+    CompatibilityBinding, Diagnostic, DiagnosticCode, DiagnosticSeverity, Domain, Function,
+    FunctionId, InputRegion, InputRegionName, ObjectPool, ObservedInput, Producer, ProducerTrust,
+    ProgramModel, Provenance,
 };
 use flutterdec_adapter::primitives::Sha256Digest;
 use flutterdec_adapter::protocol::{BackendId, FallbackReason, RequestedBackend};
