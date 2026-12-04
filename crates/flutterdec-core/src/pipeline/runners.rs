@@ -1148,15 +1148,50 @@ struct TargetSelectionStats {
     matched_count: usize,
 }
 
+fn insert_unambiguous_model_symbol(
+    names: &mut std::collections::HashMap<u64, String>,
+    qualities: &mut std::collections::HashMap<u64, SymbolNameQuality>,
+    ambiguous: &mut std::collections::HashSet<u64>,
+    va: u64,
+    candidate: String,
+    quality: SymbolNameQuality,
+) {
+    if ambiguous.contains(&va) {
+        return;
+    }
+    match names.get(&va) {
+        Some(existing) if existing != &candidate => {
+            names.remove(&va);
+            qualities.remove(&va);
+            ambiguous.insert(va);
+        }
+        Some(_) => {
+            let current = qualities
+                .entry(va)
+                .or_insert(SymbolNameQuality::Placeholder);
+            if quality > *current {
+                *current = quality;
+            }
+        }
+        None => {
+            names.insert(va, candidate);
+            qualities.insert(va, quality);
+        }
+    }
+}
+
 fn function_matches_target(
+    model: &ProgramModel,
     func: &flutterdec_adapter::model::Function,
     target: FunctionTarget,
 ) -> bool {
+    let code = model.code(func.code_id);
+    let has_entry = |va: u64| code.is_some_and(|code| code.entry_points.iter().any(|entry| entry.va == va));
     let id = u64::from(func.id.0);
     match target {
         FunctionTarget::FunctionId(want) => id == want,
-        FunctionTarget::EntryVa(entry_va) => func.code.start_va == entry_va,
-        FunctionTarget::Any(value) => id == value || func.code.start_va == value,
+        FunctionTarget::EntryVa(entry_va) => has_entry(entry_va),
+        FunctionTarget::Any(value) => id == value || has_entry(value),
     }
 }
 
@@ -1176,7 +1211,7 @@ fn apply_target_function_filter(
     let mut selected_functions = scoped_model
         .functions
         .iter()
-        .filter(|func| function_matches_target(func, target))
+        .filter(|func| function_matches_target(full_model, func, target))
         .cloned()
         .collect::<Vec<_>>();
     let mut scope_overridden = false;
@@ -1185,7 +1220,7 @@ fn apply_target_function_filter(
         selected_functions = full_model
             .functions
             .iter()
-            .filter(|func| function_matches_target(func, target))
+            .filter(|func| function_matches_target(full_model, func, target))
             .cloned()
             .collect::<Vec<_>>();
         scope_overridden = !selected_functions.is_empty();
@@ -1432,12 +1467,15 @@ pub fn run_decompile(
         HashMap::new()
     };
 
+    let mut ambiguous_model_entries = std::collections::HashSet::new();
     for f in &selected_model.functions {
         // A function with no recovered name contributes no symbol. It gets an
         // address-derived label at emit time instead, so nothing downstream can
         // mistake `fn_0x1000` for something the snapshot said.
         let Some(model_name) = f.name_text() else {
-            symbol_quality.insert(f.code.start_va, SymbolNameQuality::Placeholder);
+            symbol_quality
+                .entry(f.code.start_va)
+                .or_insert(SymbolNameQuality::Placeholder);
             continue;
         };
         let model_quality = f
@@ -1456,8 +1494,18 @@ pub fn run_decompile(
         } else {
             (model_name.to_string(), model_quality)
         };
-        symbol_names.insert(f.code.start_va, resolved);
-        symbol_quality.insert(f.code.start_va, resolved_quality);
+        if let Some(code) = selected_model.code(f.code_id) {
+            for entry in &code.entry_points {
+                insert_unambiguous_model_symbol(
+                    &mut symbol_names,
+                    &mut symbol_quality,
+                    &mut ambiguous_model_entries,
+                    entry.va,
+                    resolved.clone(),
+                    resolved_quality,
+                );
+            }
+        }
     }
     for f in &disasm {
         let Some(name) = f.function_name.clone() else {

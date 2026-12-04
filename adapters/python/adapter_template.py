@@ -2,7 +2,7 @@
 """Checked-in reference producer for the flutterdec adapter boundary.
 
 One invocation reads an adapter protocol v1 request, runs exactly one backend,
-and writes a ProgramModel v4 plus a protocol v1 result. There is no v2/v3 path.
+and writes a ProgramModel v5 plus a protocol v1 result. There is no v2-v4 path.
 
 The rule every backend here follows is that an unrecovered fact is absent, not
 invented. A function whose name was not recovered has no name; a class whose
@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 PROTOCOL_MAJOR = 1
-MODEL_VERSION = 4
+MODEL_VERSION = 5
 
 VM_DATA = "vm_data"
 ISOLATE_DATA = "isolate_data"
@@ -199,7 +199,7 @@ def _write_result(
 
 
 # --------------------------------------------------------------------------
-# model v4 assembly
+# model v5 assembly
 # --------------------------------------------------------------------------
 
 
@@ -223,7 +223,7 @@ def _build_model(
     object_pool: dict,
     diagnostics: List[dict],
 ) -> dict:
-    """Assemble a v4 model and add the diagnostic every unavailable domain owes.
+    """Assemble a v5 model and add the diagnostic every unavailable domain owes.
 
     Validation rejects an unavailable domain with nothing said about it, which
     is deliberate: silence is indistinguishable from a producer that forgot to
@@ -239,6 +239,17 @@ def _build_model(
                     subject=domain,
                 )
             )
+    codes = []
+    for function in sorted(functions, key=lambda v: v["id"]):
+        function["code_id"] = function["id"]
+        start = int(function["code"]["start_va"])
+        codes.append({
+            "id": function["code_id"],
+            "range": function["code"],
+            "code_section_va": int(function["code_section_va"]),
+            "provenance": function["provenance"],
+            "entry_points": [{"kind": "entry", "va": start}],
+        })
     return {
         "model_version": MODEL_VERSION,
         "producer": request["producer"],
@@ -251,6 +262,7 @@ def _build_model(
         "libraries": sorted(libraries, key=lambda v: v["id"]),
         "classes": sorted(classes, key=lambda v: v["id"]),
         "functions": sorted(functions, key=lambda v: v["id"]),
+        "codes": codes,
         "object_pool": object_pool,
         "diagnostics": diagnostics,
         "extensions": {},
@@ -941,7 +953,7 @@ _R2F_IT_METHOD_RE = re.compile(r"^method\.(?:(?P<owner>.+)\.)?(?P<name>[^.]+)$")
 
 def _r2flutter_functions(instruction_table: dict, iso_va: int, iso_size: int,
                          class_ids: Dict[str, int]) -> Tuple[List[dict], int]:
-    """Map the AOT instruction table onto v4 functions.
+    """Map the AOT instruction table onto v5 functions.
 
     Entry addresses and names come out of the snapshot, so a name that is there
     is `exact`. Sizes are not serialized: the gap to the next entry is the usual
@@ -988,7 +1000,7 @@ def _r2flutter_super_name(value) -> Optional[str]:
     r2flutter emits `super` as an object that may carry `ref`, `type_ref` and
     `name`. Only `name` is a recovered name: r2flutter fills it in itself when
     the reference resolves, so a bare `ref`/`type_ref` means its own lookup
-    failed. v4 reports that as no superclass rather than inventing `Object`.
+    failed. v5 reports that as no superclass rather than inventing `Object`.
     """
     if isinstance(value, str):
         return _sanitize_class_name(value)
@@ -1000,7 +1012,7 @@ def _r2flutter_super_name(value) -> Optional[str]:
 
 
 def _r2flutter_classes(classes: List[dict]) -> Tuple[List[dict], Dict[str, int]]:
-    """Project r2flutter classes onto v4 classes.
+    """Project r2flutter classes onto v5 classes.
 
     r2flutter does not attribute classes to libraries, so `library` stays null
     rather than pointing at a URI recovered from somewhere else entirely.
