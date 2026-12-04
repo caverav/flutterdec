@@ -547,15 +547,19 @@ fn build_target_va_bootflow_categories(
     hints: &ProgramHints,
 ) -> HashMap<u64, HashSet<&'static str>> {
     let mut out: HashMap<u64, HashSet<&'static str>> = HashMap::new();
+    let callable_entry_bodies = callable_entry_body_index(model, model.functions.iter());
     for hint in hints.iter() {
         let Some(target_va) = hint.target_va else {
             continue;
         };
+        let target_va = callable_entry_bodies
+            .get(&target_va)
+            .copied()
+            .unwrap_or(target_va);
         out.entry(target_va)
             .or_default()
             .insert(hint.kind.category());
     }
-    let callable_entry_bodies = callable_entry_body_index(model, model.functions.iter());
     for (target_va, selector) in pool_code_selectors(model) {
         let target_va = callable_entry_bodies
             .get(&target_va)
@@ -2304,6 +2308,92 @@ mod tests {
             selected.contains(&0x5200) || selected.contains(&0x5204),
             "a main bootflow candidate should also be seeded: {selected:?}"
         );
+    }
+
+    #[test]
+    fn interior_hint_reserves_bootflow_category_in_capped_selection() {
+        let mut model = test_model(
+            vec![lib(0, "package:app/router.dart")],
+            vec![cls(0, "RouterHost", Some(0))],
+            vec![
+                fun(0, None, Some(0), 0x6000, 16),
+                fun(1, None, Some(0), 0x6010, 4),
+                fun(2, None, Some(0), 0x6014, 4),
+            ],
+            ordinal_pool(vec![]),
+        );
+        model.codes[0].entry_points.push(CodeEntryPoint {
+            kind: CodeEntryPointKind::Monomorphic,
+            va: 0x6008,
+        });
+        let hints = program_hints(vec![
+            hint(
+                HintKind::BootMain,
+                HintOrigin::ModelNamePattern,
+                "main",
+                Some(0x6010),
+                None,
+                None,
+            ),
+            hint(
+                HintKind::BootMain,
+                HintOrigin::ModelNamePattern,
+                "main",
+                Some(0x6014),
+                None,
+                None,
+            ),
+            hint(
+                HintKind::DeepLinkHandler,
+                HintOrigin::ModelNamePattern,
+                "onNewIntent",
+                Some(0x6008),
+                None,
+                None,
+            ),
+            hint(
+                HintKind::BootRunApp,
+                HintOrigin::ModelNamePattern,
+                "runApp",
+                Some(0x9000),
+                None,
+                None,
+            ),
+        ]);
+        let bytes = [0xc0, 0x03, 0x5f, 0xd6].repeat(6);
+
+        let (without_seeding, _) = disassemble_program_with_priorities_and_package_hints(
+            &model,
+            &hints,
+            &bytes,
+            0x6000,
+            None,
+            Some(2),
+            &[],
+            false,
+        );
+        assert_eq!(
+            without_seeding
+                .iter()
+                .map(|f| f.entry_va)
+                .collect::<HashSet<_>>(),
+            HashSet::from([0x6010, 0x6014])
+        );
+
+        let selected = disassemble_program(&model, &hints, &bytes, 0x6000, None, Some(2));
+        let addresses = selected.iter().map(|f| f.entry_va).collect::<HashSet<_>>();
+        assert_eq!(selected.len(), 2);
+        assert!(
+            addresses.contains(&0x6000),
+            "interior-entry deeplink must retain its category seed: {addresses:?}"
+        );
+        assert!(addresses.contains(&0x6010) || addresses.contains(&0x6014));
+
+        let categories = build_target_va_bootflow_categories(&model, &hints);
+        assert!(categories[&0x6000].contains("deeplink"));
+        assert!(!categories.contains_key(&0x6008));
+        assert!(categories[&0x6010].contains("main"));
+        assert!(categories[&0x9000].contains("runapp"));
     }
 
     #[test]
