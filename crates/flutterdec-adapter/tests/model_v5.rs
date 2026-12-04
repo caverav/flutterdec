@@ -8,8 +8,8 @@
 mod support;
 
 use flutterdec_adapter::model::{
-    schema, CapabilityLevel, ClassId, CodeId, Diagnostic, Domain, ModelParseError, ProgramModel,
-    MODEL_VERSION,
+    schema, CapabilityLevel, ClassId, Code, CodeEntryPoint, CodeEntryPointKind, CodeId, CodeRange,
+    Diagnostic, Domain, ModelParseError, ProgramModel, Provenance, MODEL_VERSION,
 };
 use flutterdec_adapter::validate::{validate, ValidationError};
 use serde_json::{json, Value};
@@ -145,6 +145,10 @@ fn multiple_function_declarations_may_share_one_code_body() {
     assert_eq!(parsed.functions[0].code_id, CodeId(1));
     assert_eq!(parsed.functions[1].code_id, CodeId(1));
     assert_eq!(parsed.codes.len(), 1);
+    assert_eq!(
+        parsed.code(CodeId(1)).unwrap().range.start_va,
+        shared.range.start_va
+    );
 }
 
 /// A range that ends exactly on a region boundary is inside the region. The
@@ -972,7 +976,7 @@ fn code_ranges_must_be_contained_by_an_executable_region() {
     });
     assert!(matches!(
         expect_validation_error(&bytes),
-        ValidationError::CodeRangeOutsideExecutableRegions { function: 1, .. }
+        ValidationError::CodeBodyOutsideExecutableRegions { code: 1, .. }
     ));
 
     // An address in no region at all.
@@ -983,7 +987,7 @@ fn code_ranges_must_be_contained_by_an_executable_region() {
     });
     assert!(matches!(
         expect_validation_error(&bytes),
-        ValidationError::CodeRangeOutsideExecutableRegions { function: 1, .. }
+        ValidationError::CodeBodyOutsideExecutableRegions { code: 1, .. }
     ));
 
     // A section base that is not the base of the region the code is in: the
@@ -994,11 +998,52 @@ fn code_ranges_must_be_contained_by_an_executable_region() {
     });
     assert_eq!(
         expect_validation_error(&bytes),
-        ValidationError::CodeSectionMismatch {
-            function: 1,
+        ValidationError::CodeBodySectionMismatch {
+            code: 1,
             code_section_va: VM_INSTR_VA
         }
     );
+}
+
+#[test]
+fn unreferenced_code_bodies_still_obey_executable_region_and_section_checks() {
+    let mut model = maximal_model();
+    model.codes.push(Code {
+        id: CodeId(99),
+        range: CodeRange {
+            start_va: 0xdead_0000,
+            size: 4,
+        },
+        code_section_va: 0xdead_0000,
+        provenance: Provenance::Exact,
+        entry_points: vec![CodeEntryPoint {
+            kind: CodeEntryPointKind::Entry,
+            va: 0xdead_0000,
+        }],
+    });
+    assert!(matches!(
+        validate(&model, &host()),
+        Err(ValidationError::CodeBodyOutsideExecutableRegions { code: 99, .. })
+    ));
+
+    model.codes.pop();
+    model.codes.push(Code {
+        id: CodeId(99),
+        range: CodeRange {
+            start_va: ISO_INSTR_VA + 0x80,
+            size: 4,
+        },
+        code_section_va: VM_INSTR_VA,
+        provenance: Provenance::Exact,
+        entry_points: vec![CodeEntryPoint {
+            kind: CodeEntryPointKind::Entry,
+            va: ISO_INSTR_VA + 0x80,
+        }],
+    });
+    assert!(matches!(
+        validate(&model, &host()),
+        Err(ValidationError::CodeBodySectionMismatch { code: 99, .. })
+    ));
 }
 
 #[test]

@@ -26,6 +26,7 @@
             &mut qualities,
             &mut ambiguous,
             0x1018,
+            0x1010,
             "firstDeclaration".to_string(),
             SymbolNameQuality::Exact,
         );
@@ -34,6 +35,7 @@
             &mut qualities,
             &mut ambiguous,
             0x1018,
+            0x1010,
             "secondDeclaration".to_string(),
             SymbolNameQuality::Exact,
         );
@@ -42,13 +44,29 @@
             &mut qualities,
             &mut ambiguous,
             0x1018,
+            0x1010,
             "thirdDeclaration".to_string(),
+            SymbolNameQuality::Exact,
+        );
+        insert_unambiguous_model_symbol(
+            &mut names,
+            &mut qualities,
+            &mut ambiguous,
+            0x1018,
+            0x2010,
+            "fourthDeclaration".to_string(),
             SymbolNameQuality::Exact,
         );
 
         assert!(!names.contains_key(&0x1018));
         assert!(!qualities.contains_key(&0x1018));
         assert!(ambiguous.contains(&0x1018));
+        assert!(!names.contains_key(&0x1010));
+        assert!(!qualities.contains_key(&0x1010));
+        assert!(ambiguous.contains(&0x1010));
+        assert!(!names.contains_key(&0x2010));
+        assert!(!qualities.contains_key(&0x2010));
+        assert!(ambiguous.contains(&0x2010));
     }
 
     const ARM64_POOL_GEOMETRY: PoolGeometry = PoolGeometry {
@@ -2275,6 +2293,31 @@
             Some("package:flutter/src/widgets/binding.dart")
         );
         assert_eq!(h.target_va, Some(0x1234));
+    }
+
+    #[test]
+    fn shared_code_with_an_unrecovered_declaration_has_no_unique_owner_hint() {
+        let mut unknown_declaration = fun(1, None, None, 0x1234, 16);
+        unknown_declaration.code_id = CodeId(0);
+        let mut model = test_model(
+            vec![lib(0, "package:flutter/src/widgets/binding.dart")],
+            vec![cls(0, "WidgetsBindingObserver", Some(0))],
+            vec![
+                fun(0, named("didChangeMetrics"), Some(0), 0x1234, 16),
+                unknown_declaration,
+            ],
+            hardware_pool(vec![pool_selector(7, "didChangeMetrics", 0x1238)]),
+        );
+        model.codes[0].entry_points.push(CodeEntryPoint {
+            kind: CodeEntryPointKind::Monomorphic,
+            va: 0x1238,
+        });
+
+        let semantic = build_pool_semantic_hints(&model, &program_hints(vec![]));
+        let hint = semantic.get(&7).expect("selector should retain its evidence");
+        assert_eq!(hint.selector.as_deref(), Some("didChangeMetrics"));
+        assert_eq!(hint.owner_class, None);
+        assert_eq!(hint.library_uri, None);
     }
 
     /// An ordinal pool index is a position in the producer's list. Joining

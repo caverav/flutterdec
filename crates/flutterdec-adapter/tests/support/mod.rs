@@ -274,6 +274,7 @@ pub fn unavailable_model() -> ProgramModel {
     model.libraries.clear();
     model.classes.clear();
     model.functions.clear();
+    model.codes.clear();
     model.object_pool = ObjectPool::unavailable();
     model.diagnostics = flutterdec_adapter::model::Domain::ALL
         .iter()
