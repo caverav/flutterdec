@@ -2380,6 +2380,55 @@
     }
 
     #[test]
+    fn shared_body_start_without_a_callable_entry_cannot_regain_owner_from_hints() {
+        for shared in [true, false] {
+            for reverse in [false, true] {
+                let mut second = fun(1, named("main"), Some(1), 0x1010, 0x40);
+                second.code_id = CodeId(0);
+                let mut functions = vec![fun(0, named("main"), Some(0), 0x1010, 0x40)];
+                if shared {
+                    functions.push(second);
+                }
+                if reverse {
+                    functions.reverse();
+                }
+                let mut model = test_model(
+                    vec![lib(0, "package:one/main.dart"), lib(1, "package:two/main.dart")],
+                    vec![cls(0, "FirstOwner", Some(0)), cls(1, "SecondOwner", Some(1))],
+                    functions,
+                    hardware_pool(vec![
+                        pool_selector(7, "poolSelector", 0x1010),
+                        pool_selector(8, "poolSelector", 0x1028),
+                    ]),
+                );
+                model.codes[0].entry_points = vec![CodeEntryPoint {
+                    kind: CodeEntryPointKind::Monomorphic,
+                    va: 0x1028,
+                }];
+                let mut hints = ProgramHints::default();
+                collect_model_name_hints(&model, &mut hints);
+                assert!(hints.iter().any(|hint| hint.target_va == Some(0x1010) && hint.owner_class.is_some() && hint.library_uri.is_some()));
+
+                let semantic = build_pool_semantic_hints(&model, &hints);
+                for index in [7, 8] {
+                    let hint = semantic.get(&index).unwrap();
+                    assert_eq!(hint.selector.as_deref(), Some("poolSelector"));
+                    assert_eq!(hint.owner_class.as_deref(), if shared { None } else { Some("FirstOwner") }, "shared={shared}, reverse={reverse}, index={index}");
+                    assert_eq!(hint.library_uri.as_deref(), if shared { None } else { Some("package:one/main.dart") });
+                }
+
+                // A body start is checked for ambiguity without inventing a callable entry.
+                let without_hints = build_pool_semantic_hints(&model, &ProgramHints::default());
+                assert_eq!(without_hints[&7].owner_class, None);
+                assert_eq!(without_hints[&7].library_uri, None);
+                assert!(apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1010)).is_err());
+                let (_, stats) = apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1028)).unwrap();
+                assert_eq!(stats.matched_count, if shared { 2 } else { 1 });
+            }
+        }
+    }
+
+    #[test]
     fn unique_declaration_retains_metadata_and_selection_at_interior_entry() {
         let mut model = test_model(
             vec![lib(0, "package:app/binding.dart")],
