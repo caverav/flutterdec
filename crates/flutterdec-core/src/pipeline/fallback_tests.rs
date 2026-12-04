@@ -14,6 +14,8 @@ use flutterdec_loader::identity::{
 const PROLOGUE: u32 = 0xA9BF_7BFD;
 /// `stp x29, x30, [sp, #16]`
 const PROLOGUE_OFFSET: u32 = 0xA901_7BFD;
+/// `ldp x29, x30, [sp], #16`
+const EPILOGUE_POST_INDEX: u32 = 0xA8C1_7BFD;
 const RET: u32 = 0xD65F_03C0;
 const NOP: u32 = 0xD503_201F;
 
@@ -62,6 +64,20 @@ fn bundle_with(instr: Vec<u8>, base_va: u64) -> SnapshotBundle {
             HashSource::Header,
         ),
     }
+}
+
+#[test]
+fn a_frame_epilogue_is_not_a_function_start() {
+    assert!(is_frame_prologue(PROLOGUE));
+    assert!(is_frame_prologue(PROLOGUE_OFFSET));
+    assert!(!is_frame_prologue(EPILOGUE_POST_INDEX));
+
+    let words = [PROLOGUE, NOP, EPILOGUE_POST_INDEX, RET];
+    assert_eq!(
+        starts(&recover_code_candidates(&stream(&words), 0x1000)),
+        vec![0x1000],
+        "the frame epilogue was split into a false function start"
+    );
 }
 
 #[test]

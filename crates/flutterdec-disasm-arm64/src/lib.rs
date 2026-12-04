@@ -263,33 +263,8 @@ fn decode_function(
     let mut instructions = Vec::new();
     let mut pool = PoolRefResolver::new(pool_geometry);
 
-    if let Some(cs) = cs {
-        if let Ok(insns) = cs.disasm_all(code, func.code.start_va) {
-            for ins in insns.iter() {
-                let bytes = ins.bytes();
-                let word = if bytes.len() >= 4 {
-                    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
-                } else {
-                    0
-                };
-                let mnemonic = ins.mnemonic().unwrap_or("word").to_string();
-                let op_str = ins.op_str().unwrap_or("").to_string();
-                let annotation = annotation_for(&mnemonic, &op_str, &mut pool);
-                instructions.push(AsmInstruction {
-                    va: ins.address(),
-                    word,
-                    mnemonic,
-                    op_str,
-                    annotation,
-                });
-            }
-        }
-    }
-
-    // Fallback if capstone is unavailable or disassembly failed.
-    if instructions.is_empty() {
-        let mut off = 0usize;
-        while off + 4 <= size {
+    let push_raw_word =
+        |instructions: &mut Vec<AsmInstruction>, pool: &mut PoolRefResolver, off: usize| {
             let word = u32::from_le_bytes([
                 iso_instr[rel + off],
                 iso_instr[rel + off + 1],
@@ -297,6 +272,7 @@ fn decode_function(
                 iso_instr[rel + off + 3],
             ]);
             let pc = func.code.start_va + off as u64;
+            pool.reset();
             instructions.push(AsmInstruction {
                 va: pc,
                 word,
@@ -304,6 +280,55 @@ fn decode_function(
                 op_str: format!("0x{word:08x}"),
                 annotation: String::new(),
             });
+        };
+
+    if let Some(cs) = cs {
+        // Capstone stops at the first byte sequence it cannot decode instead of
+        // skipping it. ARM64 instructions are fixed-width words, so resume at the
+        // next word and preserve undecoded data explicitly rather than silently
+        // dropping the rest of the function.
+        let mut off = 0usize;
+        while off + 4 <= size {
+            let pc = func.code.start_va + off as u64;
+            match cs.disasm_all(&code[off..], pc) {
+                Ok(insns) if insns.iter().next().is_some() => {
+                    let mut consumed = 0usize;
+                    for ins in insns.iter() {
+                        let bytes = ins.bytes();
+                        let word = if bytes.len() >= 4 {
+                            u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+                        } else {
+                            0
+                        };
+                        let mnemonic = ins.mnemonic().unwrap_or("word").to_string();
+                        let op_str = ins.op_str().unwrap_or("").to_string();
+                        let annotation = annotation_for(&mnemonic, &op_str, &mut pool);
+                        instructions.push(AsmInstruction {
+                            va: ins.address(),
+                            word,
+                            mnemonic,
+                            op_str,
+                            annotation,
+                        });
+                        consumed = (ins.address() + bytes.len() as u64).saturating_sub(pc) as usize;
+                    }
+                    if consumed == 0 {
+                        push_raw_word(&mut instructions, &mut pool, off);
+                        off += 4;
+                    } else {
+                        off += consumed;
+                    }
+                }
+                _ => {
+                    push_raw_word(&mut instructions, &mut pool, off);
+                    off += 4;
+                }
+            }
+        }
+    } else {
+        let mut off = 0usize;
+        while off + 4 <= size {
+            push_raw_word(&mut instructions, &mut pool, off);
             off += 4;
         }
     }
@@ -1771,6 +1796,23 @@ mod tests {
         entries_offset: 0x10,
         word_size: 8,
     };
+
+    #[test]
+    fn an_invalid_word_does_not_discard_surrounding_code() {
+        let out = annotations_for_words(
+            &[pool_words::RET, 0xFFFF_FFFF, pool_words::RET],
+            Some(ARM64_POOL_GEOMETRY),
+        );
+
+        assert_eq!(
+            out.len(),
+            3,
+            "disassembly stopped at the invalid word: {out:?}"
+        );
+        assert_eq!(out[0].0.trim_end(), "ret");
+        assert_eq!(out[1].0, "word 0xffffffff");
+        assert_eq!(out[2].0.trim_end(), "ret");
+    }
 
     #[test]
     fn direct_pool_load_resolves_displacement_to_entry_index() {
