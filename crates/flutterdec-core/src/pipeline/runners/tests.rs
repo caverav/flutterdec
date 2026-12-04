@@ -2337,6 +2337,82 @@
     }
 
     #[test]
+    fn homonymous_declarations_do_not_give_shared_entries_a_unique_owner() {
+        for shared_body in [true, false] {
+            for same_owner in [true, false] {
+                for reverse in [false, true] {
+                    let mut second = fun(1, named("main"), Some(if same_owner { 0 } else { 1 }), 0x1010, 0x40);
+                    if shared_body {
+                        second.code_id = CodeId(0);
+                    }
+                    let mut model = test_model(
+                        vec![lib(0, "package:app/binding.dart")],
+                        vec![cls(0, "Observer", Some(0)), cls(1, "Observer", Some(0))],
+                        vec![fun(0, named("main"), Some(0), 0x1010, 0x40), second],
+                        hardware_pool(vec![
+                            pool_selector(7, "poolSelector", 0x1010),
+                            pool_selector(8, "poolSelector", 0x1028),
+                        ]),
+                    );
+                    for code in &mut model.codes {
+                        code.entry_points.push(CodeEntryPoint {
+                            kind: CodeEntryPointKind::Monomorphic,
+                            va: 0x1028,
+                        });
+                    }
+                    if reverse {
+                        model.functions.reverse();
+                    }
+                    let mut hints = ProgramHints::default();
+                    collect_model_name_hints(&model, &mut hints);
+                    assert!(hints.iter().any(|hint| hint.target_va == Some(0x1010) && hint.owner_class.is_some()));
+
+                    let semantic = build_pool_semantic_hints(&model, &hints);
+                    for index in [7, 8] {
+                        let hint = semantic.get(&index).expect("pool selector remains available");
+                        assert_eq!(hint.selector.as_deref(), Some("poolSelector"));
+                        assert_eq!(hint.owner_class, None, "shared_body={shared_body}, same_owner={same_owner}, reverse={reverse}, index={index}");
+                        assert_eq!(hint.library_uri, None);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unique_declaration_retains_metadata_and_selection_at_interior_entry() {
+        let mut model = test_model(
+            vec![lib(0, "package:app/binding.dart")],
+            vec![cls(0, "Observer", Some(0))],
+            vec![fun(7, named("didChangeMetrics"), Some(0), 0x1010, 0x40)],
+            hardware_pool(vec![PoolEntry {
+                index: 7,
+                kind: PoolEntryKind::Code,
+                value: None,
+                target_va: Some(0x1028),
+                provenance: Provenance::Exact,
+                confidence: None,
+            }]),
+        );
+        // Multiple entry kinds at one address still refer to a single declaration.
+        for kind in [CodeEntryPointKind::Monomorphic, CodeEntryPointKind::Unchecked] {
+            model.codes[0].entry_points.push(CodeEntryPoint { kind, va: 0x1028 });
+        }
+
+        let semantic = build_pool_semantic_hints(&model, &ProgramHints::default());
+        let hint = semantic.get(&7).unwrap();
+        assert_eq!(hint.selector.as_deref(), Some("didChangeMetrics"));
+        assert_eq!(hint.owner_class.as_deref(), Some("Observer"));
+        assert_eq!(hint.library_uri.as_deref(), Some("package:app/binding.dart"));
+
+        let (selected, stats) = apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1028)).unwrap();
+        assert_eq!(stats.matched_count, 1);
+        assert_eq!(selected.functions[0].id, FunctionId(7));
+        assert_eq!(selected.functions[0].code.start_va, 0x1010);
+        assert_eq!(selected.functions[0].code.size, 0x40);
+    }
+
+    #[test]
     fn shared_code_with_an_unrecovered_declaration_has_no_unique_owner_hint() {
         let mut unknown_declaration = fun(1, None, None, 0x1234, 16);
         unknown_declaration.code_id = CodeId(0);

@@ -470,6 +470,7 @@ fn build_function_metadata_lookup(
     model: &ProgramModel,
 ) -> (HashMap<u64, FunctionMetadata>, HashSet<u64>) {
     let mut out = HashMap::new();
+    let mut declarations = HashMap::new();
     let mut ambiguous = HashSet::new();
     for f in &model.functions {
         let meta = (
@@ -482,14 +483,16 @@ fn build_function_metadata_lookup(
             if ambiguous.contains(&entry.va) {
                 continue;
             }
-            match out.get(&entry.va) {
-                Some(existing) if existing != &meta => {
-                    out.remove(&entry.va);
-                    ambiguous.insert(entry.va);
-                }
-                Some(_) => {}
-                None => { out.insert(entry.va, meta.clone()); }
+            // Equal display names do not identify a declaration. Repeated entry
+            // kinds for one FunctionId are fine; another declaration is ambiguous,
+            // whether it references the same CodeId or a different overlapping body.
+            let declaration = declarations.entry(entry.va).or_insert(f.id);
+            if *declaration != f.id {
+                out.remove(&entry.va);
+                ambiguous.insert(entry.va);
+                continue;
             }
+            out.entry(entry.va).or_insert_with(|| meta.clone());
         }
     }
     (out, ambiguous)
