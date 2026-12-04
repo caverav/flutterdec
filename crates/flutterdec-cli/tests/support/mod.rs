@@ -564,18 +564,37 @@ pub fn synthetic_libapp(hash: &str, features: &str) -> Vec<u8> {
     out
 }
 
-/// The interpreter this test process can see, as an absolute path.
+/// The real Python executable behind `python3`, as an absolute path.
 ///
 /// The CLI runs with `PATH=/usr/bin:/bin`, and the adapter host passes that
 /// `PATH` through, so a `/usr/bin/env` shebang would resolve against a
-/// deliberately bare search path. Baking the interpreter in keeps the fixture
-/// independent of what the packaged prefix happens to have on `PATH`.
-pub fn interpreter() -> PathBuf {
-    let path = std::env::var_os("PATH").expect("PATH");
-    std::env::split_paths(&path)
-        .map(|dir| dir.join("python3"))
-        .find(|candidate| candidate.is_file())
-        .expect("a python3 on the test process PATH")
+/// deliberately bare search path. Resolving `sys.executable` keeps the fixture
+/// independent both of that bare path and of environment managers whose
+/// `python3` shim is not a reliable shebang interpreter.
+pub fn interpreter() -> &'static Path {
+    use std::sync::OnceLock;
+
+    static PYTHON: OnceLock<PathBuf> = OnceLock::new();
+    PYTHON.get_or_init(|| {
+        let output = Command::new("python3")
+            .args(["-c", "import sys; print(sys.executable)"])
+            .output()
+            .expect("run python3 to resolve its executable");
+        assert!(
+            output.status.success(),
+            "python3 could not resolve its executable: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let path = String::from_utf8(output.stdout)
+            .expect("python3 executable path is UTF-8")
+            .trim()
+            .to_string();
+        assert!(
+            !path.is_empty() && !path.chars().any(char::is_whitespace),
+            "python3 executable path cannot be used in a shebang: {path:?}"
+        );
+        PathBuf::from(path)
+    })
 }
 
 /// A packaged producer that answers correctly and recovers nothing.
