@@ -30,7 +30,7 @@ use serde_json::json;
 fn empty_model() -> ProgramModel {
     let regions = [AdapterRegionInput {
         region: InputRegionName::IsolateInstructions,
-        bytes: &[0; 32],
+        bytes: &[0; 64],
         virtual_address: Some(0x1000),
     }];
     ProgramModel {
@@ -78,6 +78,12 @@ fn validate_model(model: &ProgramModel) {
 }
 
 fn fixture() -> (DataSnapshot, InstructionsSnapshot) {
+    fixture_with_monomorphic_entrypoint(false)
+}
+
+fn fixture_with_monomorphic_entrypoint(
+    has_monomorphic_entrypoint: bool,
+) -> (DataSnapshot, InstructionsSnapshot) {
     let mut profile = DataProfile::default();
     for kind in [
         ClassKind::_String,
@@ -181,7 +187,13 @@ fn fixture() -> (DataSnapshot, InstructionsSnapshot) {
     }));
     insert(ClassKind::Type, Box::new(types));
     let mut code = CodeCluster::default();
-    let mut code_bytes = Stream::new(&[0x81, 0x81, 0x80]);
+    let payload_info = if has_monomorphic_entrypoint {
+        0x81
+    } else {
+        0x80
+    };
+    let code_bytes_data = [0x81, 0x81, payload_info];
+    let mut code_bytes = Stream::new(&code_bytes_data);
     code.read_alloc(&mut 70, &mut code_bytes, &snapshot.data_profile)
         .unwrap();
     code.read_fill(&mut code_bytes, &snapshot.data_profile)
@@ -259,8 +271,12 @@ fn fixture() -> (DataSnapshot, InstructionsSnapshot) {
     }
     snapshot.instruction_table = parse_instr_table_from_rodata(&mut Stream::new(&table)).unwrap();
     snapshot.resolve_entrypoints().unwrap();
-    let mut instructions =
-        parse_instr_snapshot(&mut Stream::new(&32u64.to_le_bytes()), &mut snapshot).unwrap();
+    let instruction_image_size: u64 = if has_monomorphic_entrypoint { 48 } else { 32 };
+    let mut instructions = parse_instr_snapshot(
+        &mut Stream::new(&instruction_image_size.to_le_bytes()),
+        &mut snapshot,
+    )
+    .unwrap();
     instructions.image_va = 0x1000;
     (snapshot, instructions)
 }
@@ -311,6 +327,24 @@ fn v4_relationships_use_object_ids_instead_of_display_name_matches() {
             .any(|point| { point.kind == CodeEntryPointKind::Monomorphic && point.va == 0x1010 }),
         "{:?}",
         model.code(CodeId(1)).unwrap().entry_points
+    );
+    validate_model(&model);
+}
+
+#[test]
+fn monomorphic_code_includes_switchable_call_miss_entry_point() {
+    let (snapshot, instructions) = fixture_with_monomorphic_entrypoint(true);
+    let mut model = empty_model();
+    produce_model_object_info(&mut model, &snapshot, &instructions).unwrap();
+    finish_model(&mut model);
+
+    let code = model.code(CodeId(1)).unwrap();
+    assert!(
+        code.entry_points.iter().any(|point| {
+            point.kind == CodeEntryPointKind::SwitchableCallMiss && point.va == code.range.start_va
+        }),
+        "switchable-call-miss entry should be the body payload start: {:?}",
+        code.entry_points
     );
     validate_model(&model);
 }

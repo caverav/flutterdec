@@ -138,6 +138,7 @@
                 "kind": {
                   "enum": [
                     "entry",
+                    "switchable_call_miss",
                     "monomorphic",
                     "unchecked",
                     "monomorphic_unchecked"

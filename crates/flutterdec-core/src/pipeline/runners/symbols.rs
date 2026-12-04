@@ -327,9 +327,12 @@ pub(super) fn build_pool_semantic_hints(
     if !pool_is_addressable(model) {
         return out;
     }
-    let function_meta = build_function_metadata_lookup(model);
+    let (function_meta, ambiguous_function_entries) = build_function_metadata_lookup(model);
     for e in &model.object_pool.entries {
         let fallback = e.target_va.and_then(|va| function_meta.get(&va)).cloned();
+        let ambiguous_target = e
+            .target_va
+            .is_some_and(|va| ambiguous_function_entries.contains(&va));
         let hint = e
             .target_va
             .and_then(|va| hints.iter().find(|h| h.target_va == Some(va)));
@@ -354,12 +357,20 @@ pub(super) fn build_pool_semantic_hints(
         let owner_class = fallback
             .as_ref()
             .and_then(|(_, owner, _)| owner.clone())
-            .or_else(|| hint.and_then(|h| h.owner_class.clone()))
+            .or_else(|| {
+                (!ambiguous_target)
+                    .then(|| hint.and_then(|h| h.owner_class.clone()))
+                    .flatten()
+            })
             .filter(|v| !v.is_empty() && v.len() <= 128);
         let library_uri = fallback
             .as_ref()
             .and_then(|(_, _, lib)| lib.clone())
-            .or_else(|| hint.and_then(|h| h.library_uri.clone()))
+            .or_else(|| {
+                (!ambiguous_target)
+                    .then(|| hint.and_then(|h| h.library_uri.clone()))
+                    .flatten()
+            })
             .filter(|v| !v.is_empty() && v.len() <= 256);
         let target_va = e.target_va;
 
@@ -455,7 +466,9 @@ pub(super) fn build_pool_target_symbols(
 /// still contributes its name.
 type FunctionMetadata = (Option<String>, Option<String>, Option<String>);
 
-fn build_function_metadata_lookup(model: &ProgramModel) -> HashMap<u64, FunctionMetadata> {
+fn build_function_metadata_lookup(
+    model: &ProgramModel,
+) -> (HashMap<u64, FunctionMetadata>, HashSet<u64>) {
     let mut out = HashMap::new();
     let mut ambiguous = HashSet::new();
     for f in &model.functions {
@@ -479,7 +492,7 @@ fn build_function_metadata_lookup(model: &ProgramModel) -> HashMap<u64, Function
             }
         }
     }
-    out
+    (out, ambiguous)
 }
 
 fn semantic_token_eq(lhs: &str, rhs: &str) -> bool {
