@@ -63,6 +63,7 @@ pub fn produce_model_headers(input: &SnapshotInput<'_>) -> anyhow::Result<Progra
         libraries: Vec::new(),
         classes: Vec::new(),
         functions: Vec::new(),
+        codes: Vec::new(),
         object_pool: ModelObjectPool::unavailable(),
         diagnostics: Vec::new(),
         extensions: std::collections::BTreeMap::from([(

@@ -1553,7 +1553,7 @@ mod tests {
     use flutterdec_adapter::primitives::Sha256Digest;
     use flutterdec_loader::identity::{SnapshotIdentity, SnapshotKind, TargetArch};
 
-    /// Fixture builders for v4 models.
+    /// Fixture builders for v5 models.
     ///
     /// The disassembler never validates a model, so these skip the host-selected
     /// bookkeeping that [`flutterdec_adapter::validate`] checks and populate only
@@ -1582,6 +1582,7 @@ mod tests {
     fn fun(id: u32, name: Option<&str>, owner: Option<u32>, start_va: u64, size: u64) -> Function {
         Function {
             id: FunctionId(id),
+            code_id: flutterdec_adapter::model::CodeId(id),
             name: name.map(Name::exact),
             owner: owner.map(ClassId),
             code: CodeRange { start_va, size },
@@ -1731,6 +1732,7 @@ mod tests {
             libraries,
             classes,
             functions,
+            codes: Vec::new(),
             object_pool,
             diagnostics: Vec::new(),
             extensions: Default::default(),

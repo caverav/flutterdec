@@ -161,10 +161,12 @@ fn recover_code_candidates(instr: &[u8], base_va: u64) -> Vec<Function> {
         if size == 0 {
             continue;
         }
+        let id = out.len() as u32;
         out.push(Function {
-            id: FunctionId(out.len() as u32),
+            id: FunctionId(id),
             name: None,
             owner: None,
+            code_id: CodeId(id),
             code: CodeRange {
                 start_va: *start,
                 size,
@@ -342,6 +344,19 @@ fn core_recovered_model(
         ));
         diagnostics.sort_by(|a, b| a.subject.cmp(&b.subject));
     }
+    let codes = functions
+        .iter()
+        .map(|function| Code {
+            id: function.code_id,
+            range: function.code,
+            code_section_va: function.code_section_va,
+            provenance: function.provenance,
+            entry_points: vec![CodeEntryPoint {
+                kind: CodeEntryPointKind::Entry,
+                va: function.code.start_va,
+            }],
+        })
+        .collect();
     let model = ProgramModel {
         model_version: flutterdec_adapter::model::MODEL_VERSION,
         producer: core_producer()?,
@@ -355,6 +370,7 @@ fn core_recovered_model(
         libraries: Vec::new(),
         classes: Vec::new(),
         functions,
+        codes,
         object_pool: ObjectPool::unavailable(),
         diagnostics,
         extensions: Default::default(),

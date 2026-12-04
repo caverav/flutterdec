@@ -1,6 +1,6 @@
     use super::*;
     use flutterdec_adapter::model::{
-        Capabilities, CapabilityLevel, Class, ClassId, CodeRange, CompatibilityBinding, Function,
+        Capabilities, CapabilityLevel, Class, ClassId, Code, CodeEntryPoint, CodeEntryPointKind, CodeId, CodeRange, CompatibilityBinding, Function,
         Diagnostic, Domain, FunctionId, InputRegion, InputRegionName, Library, LibraryId, Name,
         ObjectPool, ObservedInput, PoolEntry, PoolEntryKind, PoolGeometry, PoolIndexSpace,
         Producer, ProducerTrust, Provenance, MODEL_VERSION,
@@ -15,12 +15,48 @@
     use flutterdec_loader::identity::{SnapshotIdentity, SnapshotKind, TargetArch};
     use tempfile::tempdir;
 
+    #[test]
+    fn shared_callable_addresses_with_conflicting_names_are_left_ambiguous() {
+        let mut names = std::collections::HashMap::new();
+        let mut qualities = std::collections::HashMap::new();
+        let mut ambiguous = std::collections::HashSet::new();
+
+        insert_unambiguous_model_symbol(
+            &mut names,
+            &mut qualities,
+            &mut ambiguous,
+            0x1018,
+            "firstDeclaration".to_string(),
+            SymbolNameQuality::Exact,
+        );
+        insert_unambiguous_model_symbol(
+            &mut names,
+            &mut qualities,
+            &mut ambiguous,
+            0x1018,
+            "secondDeclaration".to_string(),
+            SymbolNameQuality::Exact,
+        );
+        insert_unambiguous_model_symbol(
+            &mut names,
+            &mut qualities,
+            &mut ambiguous,
+            0x1018,
+            "thirdDeclaration".to_string(),
+            SymbolNameQuality::Exact,
+        );
+
+        assert!(!names.contains_key(&0x1018));
+        assert!(!qualities.contains_key(&0x1018));
+        assert!(ambiguous.contains(&0x1018));
+    }
+
     const ARM64_POOL_GEOMETRY: PoolGeometry = PoolGeometry {
         entries_offset: 0x10,
         word_size: 8,
     };
 
-    /// Fixture builders for v4 models.
+    /// Fixture builders for v5 models.
     ///
     /// Nothing here can produce a named function without being told the name, or
     /// a class without a library id that resolves, which is the point: the cases
@@ -55,6 +91,7 @@
             id: FunctionId(id),
             name,
             owner: owner.map(ClassId),
+            code_id: CodeId(id),
             code: CodeRange { start_va, size },
             code_section_va: start_va,
             provenance: Provenance::Exact,
@@ -138,6 +175,26 @@
         object_pool: ObjectPool,
     ) -> ProgramModel {
         let digest = Sha256Digest::of(b"core fixture");
+        let codes = functions
+            .iter()
+            .map(|f| {
+                (
+                    f.code_id,
+                    Code {
+                        id: f.code_id,
+                        range: f.code,
+                        code_section_va: f.code_section_va,
+                        provenance: f.provenance,
+                        entry_points: vec![CodeEntryPoint {
+                            kind: CodeEntryPointKind::Entry,
+                            va: f.code.start_va,
+                        }],
+                    },
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+            .into_values()
+            .collect();
         ProgramModel {
             model_version: MODEL_VERSION,
             producer: Producer {
@@ -179,6 +236,7 @@
             libraries,
             classes,
             functions,
+            codes,
             object_pool,
             diagnostics: Vec::new(),
             extensions: Default::default(),
@@ -673,7 +731,7 @@
         assert_eq!(uncomparable, 1);
     }
 
-    /// A class whose library did not parse is a supported v4 state, and the
+    /// A class whose library did not parse is a supported v5 state, and the
     /// owner is not a library URI. Dropping the empty library segment would
     /// leave `AppRoot::main`, which reads back as the library `AppRoot` and
     /// files the function under a package derived from the class name.
@@ -1870,6 +1928,26 @@
                 executable: true,
             },
         ];
+        let codes = functions
+            .iter()
+            .map(|f| {
+                (
+                    f.code_id,
+                    Code {
+                        id: f.code_id,
+                        range: f.code,
+                        code_section_va: f.code_section_va,
+                        provenance: f.provenance,
+                        entry_points: vec![CodeEntryPoint {
+                            kind: CodeEntryPointKind::Entry,
+                            va: f.code.start_va,
+                        }],
+                    },
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+            .into_values()
+            .collect();
         let model = ProgramModel {
             model_version: MODEL_VERSION,
             producer: producer.clone(),
@@ -1882,6 +1960,7 @@
             libraries,
             classes,
             functions,
+            codes,
             object_pool,
             diagnostics,
             extensions: Default::default(),
@@ -1979,6 +2058,7 @@
                     id: FunctionId(1),
                     name: named("onNewIntent"),
                     owner: Some(ClassId(0)),
+                    code_id: CodeId(1),
                     code: CodeRange {
                         start_va: 0x2010,
                         size: 0x10,
@@ -2040,6 +2120,7 @@
                 id: FunctionId(0),
                 name: None,
                 owner: None,
+                code_id: CodeId(0),
                 code: CodeRange {
                     start_va: 0x2000,
                     size: 0x10,
@@ -2360,6 +2441,31 @@
         assert_eq!(stats.matched_count, 1);
         assert_eq!(selected.functions.len(), 1);
         assert_eq!(selected.functions[0].code.start_va, 0x2000);
+    }
+
+    #[test]
+    fn target_filter_matches_callable_entry_distinct_from_code_start() {
+        let mut function = fun(7, named("monomorphic"), Some(1), 0x1010, 0x40);
+        // The callable entry is inside the full code body, after its prologue.
+        // This is the shape emitted by Dart AOT for a monomorphic call target.
+        function.code.start_va = 0x1010;
+        let mut full_model = test_model(
+            vec![lib(0, "package:app/main.dart")],
+            vec![cls(1, "AppClass", Some(0))],
+            vec![function],
+            ordinal_pool(Vec::new()),
+        );
+        full_model.codes[0].entry_points[0].va = 0x1018;
+
+        let (selected, stats) = apply_target_function_filter(
+            &full_model,
+            &full_model,
+            FunctionTarget::EntryVa(0x1018),
+        )
+        .expect("entry target filter");
+
+        assert_eq!(stats.matched_count, 1);
+        assert_eq!(selected.functions[0].id, FunctionId(7));
     }
 
     #[test]
