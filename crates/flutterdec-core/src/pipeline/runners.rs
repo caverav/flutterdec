@@ -1222,6 +1222,78 @@ fn insert_unambiguous_model_symbol(
     }
 }
 
+fn merge_model_function_symbols(
+    full_model: &ProgramModel,
+    selected_model: &ProgramModel,
+    disasm: &[FunctionDisassembly],
+    canonical_model_symbols: bool,
+    symbol_names: &mut HashMap<u64, String>,
+    symbol_quality: &mut HashMap<u64, SymbolNameQuality>,
+) -> usize {
+    let mut standard_model_symbol_count = 0;
+    // Resolve entry-to-body collisions before processing declarations so every
+    // body start participating in a shared entry is treated identically.
+    let mut ambiguous_model_entries = ambiguous_model_symbol_addresses(full_model);
+    for f in &selected_model.functions {
+        // A function with no recovered name contributes no symbol. It gets an
+        // address-derived label at emit time instead, so nothing downstream can
+        // mistake `fn_0x1000` for something the snapshot said.
+        let Some(model_name) = f.name_text() else {
+            symbol_quality
+                .entry(selected_model.code(f.code_id).map(|code| code.range.start_va).unwrap_or(0))
+                .or_insert(SymbolNameQuality::Placeholder);
+            continue;
+        };
+        let model_quality = f
+            .name
+            .as_ref()
+            .map(|name| symbol_name_quality_from_provenance(name.provenance))
+            .unwrap_or(SymbolNameQuality::Placeholder);
+        let (resolved, resolved_quality) = if canonical_model_symbols {
+            match canonical_standard_model_name(selected_model, f) {
+                Some(canonical) if canonical != model_name => {
+                    standard_model_symbol_count += 1;
+                    (canonical, SymbolNameQuality::Heuristic)
+                }
+                _ => (model_name.to_string(), model_quality),
+            }
+        } else {
+            (model_name.to_string(), model_quality)
+        };
+        if let Some(code) = selected_model.code(f.code_id) {
+            for va in std::iter::once(code.range.start_va)
+                .chain(code.entry_points.iter().map(|entry| entry.va))
+            {
+                insert_unambiguous_model_symbol(
+                    symbol_names,
+                    symbol_quality,
+                    &mut ambiguous_model_entries,
+                    va,
+                    code.range.start_va,
+                    resolved.clone(),
+                    resolved_quality,
+                );
+            }
+        }
+    }
+    for f in disasm {
+        if ambiguous_model_entries.contains(&f.entry_va) {
+            continue;
+        }
+        let Some(name) = f.function_name.clone() else {
+            symbol_quality
+                .entry(f.entry_va)
+                .or_insert(SymbolNameQuality::Placeholder);
+            continue;
+        };
+        symbol_names.entry(f.entry_va).or_insert(name);
+        symbol_quality
+            .entry(f.entry_va)
+            .or_insert(SymbolNameQuality::Heuristic);
+    }
+    standard_model_symbol_count
+}
+
 fn function_matches_target(
     model: &ProgramModel,
     func: &flutterdec_adapter::model::Function,
@@ -1280,7 +1352,7 @@ fn apply_target_function_filter(
             .take(8)
             .map(|func| {
                 format!(
-                    "id={} va=0x{:x} {}",
+                    "id={} body_va=0x{:x} {}",
                     func.id,
                     full_model.code(func.code_id).map(|code| code.range.start_va).unwrap_or(0),
                     func.name_text().unwrap_or("<unnamed>")
@@ -1288,7 +1360,7 @@ fn apply_target_function_filter(
             })
             .collect::<Vec<_>>();
         bail!(
-            "target {} is ambiguous and matched {} functions: {}. use id:<n> or va:0x<addr>",
+            "target {} is ambiguous and matched {} functions: {}. use id:<n> to select a declaration",
             target_label(target),
             selected_functions.len(),
             preview.join(", ")

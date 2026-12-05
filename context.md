@@ -87,9 +87,11 @@ Current module layout:
 The decompiler expects a normalized model from the adapter layer: ProgramModel v5, the
 only accepted contract. That model includes:
 
-- `model_version`, always 5; v4 documents are rejected as unsupported, and a document carrying
-  `schema_version` is a legacy v2/v3 model rejected rather than migrated
-- `functions[]` with entry addresses, sizes, and optional names
+- `model_version`, always 5; v4 documents are rejected as unsupported, while documents
+  carrying `schema_version` are rejected as legacy v2/v3 models
+- `functions[]` with optional names and owners, each referencing a `code_id`
+- `codes[]` with the full body `range`, section, provenance, and typed callable
+  `entry_points` grouped by address
 - `libraries[]` and `classes[]`, addressed by typed `LibraryId`/`ClassId` rather than by
   name strings, with a class's library optional
 - `object_pool` with its declared `index_space`, optional `geometry`, and entries

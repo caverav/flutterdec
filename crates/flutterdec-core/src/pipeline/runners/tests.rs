@@ -2673,3 +2673,104 @@
             .expect_err("ambiguous");
         assert!(err.to_string().contains("ambiguous"));
     }
+
+    #[test]
+    fn filtered_shared_declarations_cannot_gain_unique_symbols() {
+        let mut full = test_model(vec![], vec![],
+            vec![fun(7, named("first"), None, 0x1010, 0x40)], ordinal_pool(vec![]));
+        full.codes[0].entry_points = vec![CodeEntryPoint::new(0x1028, CodeEntryPointKind::Entry)];
+        let mut alias = full.functions[0].clone();
+        alias.id = FunctionId(8);
+        alias.name = named("second");
+        full.functions.push(alias);
+        for reverse in [false, true] {
+            if reverse { full.functions.reverse(); }
+            for scoped in [false, true] {
+                let mut scope = full.clone();
+                if scoped { scope.functions.retain(|f| f.id == FunctionId(7)); }
+                let (selected, _) = apply_target_function_filter(&full, &scope, FunctionTarget::FunctionId(7)).unwrap();
+                let disasm = vec![FunctionDisassembly {
+                    function_id: 7, function_name: Some("first".into()), owner_class: None,
+                    entry_va: 0x1010, size: 0x40, instructions: vec![],
+                }];
+                let mut names = HashMap::new();
+                let mut qualities = HashMap::new();
+                merge_model_function_symbols(&full, &selected, &disasm, false, &mut names, &mut qualities);
+                for va in [0x1010, 0x1028] {
+                    assert!(!names.contains_key(&va), "scope={scoped}, reverse={reverse}");
+                    assert!(!qualities.contains_key(&va));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn body_symbols_preserve_names_and_quality_without_becoming_callable() {
+        for canonical in [false, true] {
+            for has_entry in [false, true] {
+                let mut model = test_model(vec![lib(0, "dart:core")], vec![cls(0, "Object", Some(0))],
+                    vec![fun(7, named("print"), Some(0), 0x1010, 0x40)], ordinal_pool(vec![]));
+                model.codes[0].entry_points = if has_entry {
+                    vec![CodeEntryPoint::new(0x1028, CodeEntryPointKind::Entry)]
+                } else { vec![] };
+                let disasm = vec![FunctionDisassembly {
+                    function_id: 7, function_name: Some("print".into()), owner_class: Some("Object".into()),
+                    entry_va: 0x1010, size: 0x40, instructions: vec![],
+                }];
+                let mut names = HashMap::new();
+                let mut qualities = HashMap::new();
+                let count = merge_model_function_symbols(&model, &model, &disasm, canonical, &mut names, &mut qualities);
+                assert_eq!(count, usize::from(canonical));
+                assert_eq!(names[&0x1010], if canonical { "dart_core_print" } else { "print" });
+                assert_eq!(qualities[&0x1010], if canonical { SymbolNameQuality::Heuristic } else { SymbolNameQuality::Exact });
+                assert!(apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1010)).is_err());
+                if has_entry {
+                    assert_eq!(names[&0x1028], names[&0x1010]);
+                    assert_eq!(qualities[&0x1028], qualities[&0x1010]);
+                    assert!(apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1028)).is_ok());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ambiguous_target_preview_labels_body_addresses() {
+        let mut model = test_model(vec![], vec![], vec![fun(7, named("first"), None, 0x1010, 0x40)], ordinal_pool(vec![]));
+        model.codes[0].entry_points = vec![CodeEntryPoint::new(0x1028, CodeEntryPointKind::Entry)];
+        let mut alias = model.functions[0].clone();
+        alias.id = FunctionId(8);
+        model.functions.push(alias);
+        let error = apply_target_function_filter(&model, &model, FunctionTarget::Any(0x1028)).unwrap_err().to_string();
+        assert!(error.contains("id=7 body_va=0x1010"));
+        assert!(error.contains("id=8 body_va=0x1010"));
+        assert!(error.contains("use id:<n> to select a declaration"));
+        assert!(apply_target_function_filter(&model, &model, FunctionTarget::FunctionId(7)).is_ok());
+    }
+
+    #[test]
+    fn ida_script_executes_aliases_and_respects_existing_function_bodies() {
+        let symbols = HashMap::from([(0x1000, "same-name".into()), (0x1010, "same_name".into()), (0x2000, "new_function".into())]);
+        let script = build_ida_symbol_script(&symbols, &[]).unwrap();
+        let setup = r#"
+import sys, types
+calls, added, instructions = [], [], []
+def set_name(va, name, flags):
+    calls.append((va, name))
+    if va == 0x1010:
+        return False
+    return va != 0x2000 or sum(addr == va for addr, _ in calls) > 1
+sys.modules['ida_name'] = types.SimpleNamespace(SN_NOWARN=1, SN_NOCHECK=2, set_name=set_name)
+sys.modules['ida_funcs'] = types.SimpleNamespace(get_func=lambda va: object() if va == 0x1010 else None, add_func=added.append)
+sys.modules['idc'] = types.SimpleNamespace(create_insn=instructions.append, set_cmt=lambda *args: None)
+"#;
+        let assertions = r#"
+assert calls == [(0x1000, 'same_name'), (0x1010, 'same_name__entry_1010'), (0x2000, 'new_function'), (0x2000, 'new_function')], calls
+assert added == [0x2000], added
+assert instructions == [0x2000], instructions
+"#;
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("ida_test.py");
+        std::fs::write(&path, format!("{setup}\n{script}\n{assertions}")).unwrap();
+        let result = std::process::Command::new("python3").arg(path).output().expect("python3 for generated IDA script test");
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    }
