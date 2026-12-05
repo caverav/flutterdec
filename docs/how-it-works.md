@@ -122,7 +122,7 @@ sequenceDiagram
 - VM-internal constructor selectors such as `_Closure` and `_TypeParameter` are rewritten to runtime constructor paths (`dart_vm.*.new`)
 - if selector evidence exists but no known standard mapping applies, indirect callsites use readable selector fallback forms: `dispatch.<selector>(...)` for general selectors and `<Selector>.new(...)` for constructor-like selectors (annotated with `heuristic: constructor-like selector`)
 - selector evidence for indirect calls is inferred from both call arguments and indirect target expressions
-- selector resolution also uses pool metadata to build deterministic owner-qualified semantic paths; in ProgramModel v4 a pool entry carries only `kind`, `value`, and `target_va`, so owner and library come from the function that `target_va` points at, resolved through typed `ClassId`/`LibraryId` edges
+- selector resolution also uses pool metadata to build deterministic owner-qualified semantic paths; in ProgramModel v5 a pool entry carries only `kind`, `value`, and `target_va`, so owner and library come from the function that `target_va` points at, resolved through typed `ClassId`/`LibraryId` edges
 - owner-only metadata (a selector plus a resolved owning class whose library is unknown) can still deterministically rewrite to owner-qualified call paths (`owner:Class.method`)
 - where the model resolves no owner at all, host-side `ProgramHints` can supply a selector or owner; a hint never overrides a model fact
 - if pool metadata carries `target_va` and symbol resolution for that VA is non-generic, indirect callsites can rewrite through that symbol path with `target_va` traceability comments
@@ -225,7 +225,7 @@ Important detail:
 - `crates/flutterdec-ir`: LLIR construction and CFG recovery
 - `crates/flutterdec-decompiler`: structured pseudo Dart emission and readability passes
 - `adapters/python/adapter_template.py`: default adapter implementation
-- `schemas/program-model-v4.schema.json`: generated JSON Schema for ProgramModel v4
+- `schemas/program-model-v5.schema.json`: generated JSON Schema for ProgramModel v5
 
 ## Data models
 
@@ -256,18 +256,18 @@ SnapshotBundle {
 }
 ```
 
-### ProgramModel v4
+### ProgramModel v5
 
-Produced by the adapter. v4 is the only accepted contract: `ProgramModel::from_json`
-rejects a document carrying `schema_version` as a legacy v2/v3 model, and there is no
-migration path. Fields:
+Produced by the adapter. v5 is the only accepted contract: `ProgramModel::from_json`
+rejects `model_version: 4` as unsupported and rejects documents carrying `schema_version`
+as legacy models; there is no migration path. Fields:
 
-- `model_version` (always 4)
+- `model_version` (always 5)
 - `producer` (id, version, artifact SHA-256, host-assigned trust)
 - `input` (the host's snapshot identity plus the region table with digests)
 - `compatibility` (record digest, parser family, profile id and digest)
 - `capabilities` (per-domain `complete` / `partial` / `unavailable`)
-- `libraries[]`, `classes[]`, `functions[]`
+- `libraries[]`, `classes[]`, `functions[]`, `codes[]`
 - `object_pool` (index space, optional geometry, entries)
 - `diagnostics[]`
 - `extensions` (the only object that accepts undeclared keys)
@@ -289,11 +289,17 @@ Four properties are what separate it from v3:
   refused with the typed rejection rather than run under a lower trust level. Every
   producer record that exists therefore says `local`.
 
+In v5, a function declaration stores its typed `code_id`; the referenced `Code` owns the
+machine-code range, section base, and provenance once. Its `entry_points` list records
+callable addresses, with all kinds for an address grouped under one `va`. The list may
+be empty when no callable entry was recovered. A code body's start is not assumed to be
+callable, and a call target is resolved only through an explicit entry point.
+
 Minimal example, from a producer that recovered code ranges and nothing else:
 
 ```json
 {
-  "model_version": 4,
+  "model_version": 5,
   "producer": {"id": "flutterdec-local-python", "version": "unknown", "artifact_sha256": "9f2c...", "trust": "local"},
   "input": {
     "identity": {"hash": "63f9...", "hash_source": "header", "kind": "full_aot", "target_arch": "arm64",
@@ -306,8 +312,9 @@ Minimal example, from a producer that recovered code ranges and nothing else:
                    "functions": "partial", "function_names": "unavailable", "object_pool": "partial", "pool_index_space": "unavailable"},
   "libraries": [{"id": 0, "uri": "package:app/main.dart", "display_name": null, "provenance": "heuristic"}],
   "classes": [],
-  "functions": [{"id": 0, "name": null, "owner": null, "code": {"start_va": 6640668, "size": 320},
-                 "code_section_va": 6635520, "provenance": "heuristic"}],
+  "functions": [{"id": 0, "code_id": 0, "name": null, "owner": null}],
+  "codes": [{"id": 0, "range": {"start_va": 6640668, "size": 320}, "code_section_va": 6635520,
+             "provenance": "heuristic", "entry_points": [{"va": 6640668, "kinds": ["entry"]}]}],
   "object_pool": {"index_space": "ordinal", "geometry": null,
                   "entries": [{"index": 0, "kind": "string", "value": "package:app/main.dart",
                                "target_va": null, "provenance": "heuristic", "confidence": null}]},
@@ -612,7 +619,7 @@ The current Python template adapter:
 - core supports `auto|internal|serwalker|blutter|r2flutter`; the reference Python producer supports `internal|blutter|r2flutter`, while Serwalker is a separate executable
 - in Blutter mode, parses `asm/*.dart` and `pp.txt`; a declaration it cannot parse yields a function with no name, not a synthesized one
 - in r2flutter mode, shells out to `r2flutter -jH/-ji/-jc/-jxz/-jzz/-jp` and maps the AOT instruction table, class table, and ObjectPool-referenced strings onto the model
-- emits ProgramModel v4 and an adapter protocol v1 result
+- emits ProgramModel v5 and an adapter protocol v1 result
 
 No backend invents a library, class, function name, or pool index it did not recover.
 When a domain comes back empty it is reported `unavailable` with a diagnostic saying
@@ -638,7 +645,7 @@ rejected, and `ordinal` with geometry is rejected. `report.json.pool_metadata` r
 
 Validation in Rust enforces, before any model reaches core analysis:
 
-- `model_version` is 4; a `schema_version` field is a legacy model and is rejected
+- `model_version` is 5; a `schema_version` field is a legacy model and is rejected
 - identity, producer, compatibility, and the region table match what the host selected
 - no duplicate ids or pool indexes, no dangling references, no superclass cycles
 - canonical ascending order for every collection, so equal models serialize equal
@@ -646,8 +653,11 @@ Validation in Rust enforces, before any model reaches core analysis:
 - confidence only on heuristic facts, and only within `[0, 1]`
 - capability claims that match the model's contents, and a diagnostic for every
   unavailable domain
-- checked arithmetic on every address: no overflowing or empty code range, every range
-  inside a declared executable region, every pool target inside one too
+- checked arithmetic on every address: no overflowing or empty code body, every body
+  inside a declared executable region, every entry point inside its body, and every pool
+  target inside an executable region
+- entry-point addresses and kinds are unique, sorted, and grouped canonically; an empty
+  entry-point list is valid
 
 Execution model:
 
@@ -993,7 +1003,7 @@ This split is intentional. It lets you improve one stage without destabilizing t
 1. add a compatibility record for the hash in `adapters/registry.json`: header identity, target,
    canonical feature tuple and fingerprint, profile path and digest, and one artifact variant per
    supported host with the artifact's size and SHA-256
-2. ensure the producer speaks protocol major 1 and emits ProgramModel v4
+2. ensure the producer speaks protocol major 1 and emits ProgramModel v5
 3. run:
 
 ```bash

@@ -2164,7 +2164,7 @@ fn collect_apk_startup_bootflow_hints(
             origin: HintOrigin::ApkStartup,
             provenance: HintProvenance::Derived,
             selector: name,
-            target_va: Some(function.code.start_va),
+            target_va: model.code(function.code_id).map(|code| code.range.start_va),
             owner_class: owner,
             library_uri,
             detail: "apk startup evidence matched a recovered function name",
@@ -2238,7 +2238,7 @@ mod apk_startup_tests {
         FLUTTER_ENGINE_DESC, FLUTTER_JNI_DESC, FLUTTER_LOADER_DESC,
     };
     use flutterdec_adapter::model::{
-        Capabilities, CapabilityLevel, Class, ClassId, CodeRange, CompatibilityBinding, Function,
+        Capabilities, CapabilityLevel, Class, ClassId, Code, CodeEntryPoint, CodeEntryPointKind, CodeId, CodeRange, CompatibilityBinding, Function,
         FunctionId, InputRegion, InputRegionName, Library, LibraryId, Name, ObjectPool,
         ObservedInput, PoolIndexSpace, Producer, ProducerTrust, ProgramModel, Provenance,
         MODEL_VERSION,
@@ -2534,47 +2534,30 @@ mod apk_startup_tests {
                     id: FunctionId(1),
                     name: Some(Name::exact("main")),
                     owner: Some(ClassId(1)),
-                    code: CodeRange {
-                        start_va: 0x1000,
-                        size: 4,
-                    },
-                    code_section_va: 0x1000,
-                    provenance: Provenance::Exact,
+                    code_id: CodeId(1),
                 },
                 Function {
                     id: FunctionId(2),
                     name: Some(Name::exact("runApp")),
                     owner: Some(ClassId(1)),
-                    code: CodeRange {
-                        start_va: 0x1004,
-                        size: 4,
-                    },
-                    code_section_va: 0x1000,
-                    provenance: Provenance::Exact,
+                    code_id: CodeId(2),
                 },
                 Function {
                     id: FunctionId(3),
                     name: Some(Name::exact("onNewIntent")),
                     owner: Some(ClassId(2)),
-                    code: CodeRange {
-                        start_va: 0x1008,
-                        size: 4,
-                    },
-                    code_section_va: 0x1000,
-                    provenance: Provenance::Exact,
+                    code_id: CodeId(3),
                 },
                 Function {
                     id: FunctionId(4),
                     name: Some(Name::exact("ensureInitialized")),
                     owner: Some(ClassId(1)),
-                    code: CodeRange {
-                        start_va: 0x100c,
-                        size: 4,
-                    },
-                    code_section_va: 0x1000,
-                    provenance: Provenance::Exact,
+                    code_id: CodeId(4),
                 },
             ],
+            codes: vec![
+                (1, 0x1000), (2, 0x1004), (3, 0x1008), (4, 0x100c)
+            ].into_iter().map(|(id, va)| Code { id: CodeId(id), range: CodeRange { start_va: va, size: 4 }, code_section_va: 0x1000, provenance: Provenance::Exact, entry_points: vec![CodeEntryPoint::new(va, CodeEntryPointKind::Entry)] }).collect(),
             object_pool: ObjectPool {
                 index_space: PoolIndexSpace::Ordinal,
                 geometry: None,

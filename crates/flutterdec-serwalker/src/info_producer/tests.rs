@@ -15,9 +15,9 @@ use crate::raw_object::{
     _String,
 };
 use flutterdec_adapter::model::{
-    Capabilities, CapabilityLevel, ClassId, FunctionId, InputRegionName, LibraryId,
-    ObjectPool as ModelObjectPool, ObservedInput, PoolEntryKind, PoolIndexSpace, Producer,
-    ProducerTrust, ProgramModel, MODEL_VERSION,
+    Capabilities, CapabilityLevel, ClassId, CodeEntryPointKind, CodeId, FunctionId,
+    InputRegionName, LibraryId, ObjectPool as ModelObjectPool, ObservedInput, PoolEntryKind,
+    PoolIndexSpace, Producer, ProducerTrust, ProgramModel, MODEL_VERSION,
 };
 use flutterdec_adapter::primitives::Sha256Digest;
 use flutterdec_adapter::validate::{validate, HostSelectedContext};
@@ -30,7 +30,7 @@ use serde_json::json;
 fn empty_model() -> ProgramModel {
     let regions = [AdapterRegionInput {
         region: InputRegionName::IsolateInstructions,
-        bytes: &[0; 32],
+        bytes: &[0; 64],
         virtual_address: Some(0x1000),
     }];
     ProgramModel {
@@ -55,6 +55,7 @@ fn empty_model() -> ProgramModel {
         libraries: Vec::new(),
         classes: Vec::new(),
         functions: Vec::new(),
+        codes: Vec::new(),
         object_pool: ModelObjectPool::unavailable(),
         diagnostics: Vec::new(),
         extensions: Default::default(),
@@ -77,6 +78,12 @@ fn validate_model(model: &ProgramModel) {
 }
 
 fn fixture() -> (DataSnapshot, InstructionsSnapshot) {
+    fixture_with_monomorphic_entrypoint(false)
+}
+
+fn fixture_with_monomorphic_entrypoint(
+    has_monomorphic_entrypoint: bool,
+) -> (DataSnapshot, InstructionsSnapshot) {
     let mut profile = DataProfile::default();
     for kind in [
         ClassKind::_String,
@@ -180,7 +187,13 @@ fn fixture() -> (DataSnapshot, InstructionsSnapshot) {
     }));
     insert(ClassKind::Type, Box::new(types));
     let mut code = CodeCluster::default();
-    let mut code_bytes = Stream::new(&[0x81, 0x81, 0x80]);
+    let payload_info = if has_monomorphic_entrypoint {
+        0x81
+    } else {
+        0x80
+    };
+    let code_bytes_data = [0x81, 0x81, payload_info];
+    let mut code_bytes = Stream::new(&code_bytes_data);
     code.read_alloc(&mut 70, &mut code_bytes, &snapshot.data_profile)
         .unwrap();
     code.read_fill(&mut code_bytes, &snapshot.data_profile)
@@ -258,8 +271,12 @@ fn fixture() -> (DataSnapshot, InstructionsSnapshot) {
     }
     snapshot.instruction_table = parse_instr_table_from_rodata(&mut Stream::new(&table)).unwrap();
     snapshot.resolve_entrypoints().unwrap();
-    let mut instructions =
-        parse_instr_snapshot(&mut Stream::new(&32u64.to_le_bytes()), &mut snapshot).unwrap();
+    let instruction_image_size: u64 = if has_monomorphic_entrypoint { 48 } else { 32 };
+    let mut instructions = parse_instr_snapshot(
+        &mut Stream::new(&instruction_image_size.to_le_bytes()),
+        &mut snapshot,
+    )
+    .unwrap();
     instructions.image_va = 0x1000;
     (snapshot, instructions)
 }
@@ -295,9 +312,41 @@ fn v4_relationships_use_object_ids_instead_of_display_name_matches() {
         Some(ClassId(300))
     );
     assert_eq!(model.functions[0].owner, Some(ClassId(301)));
-    assert_eq!(model.functions[0].code.start_va, 0x1010);
-    assert_eq!(model.functions[0].code.size, 16);
+    assert_eq!(model.code(CodeId(1)).unwrap().range.start_va, 0x1010);
+    assert_eq!(model.code(CodeId(1)).unwrap().range.size, 16);
     assert_eq!(model.functions[0].name_text(), Some("run"));
+    assert_eq!(model.functions[0].code_id, CodeId(1));
+    assert_eq!(model.functions[1].code_id, CodeId(1));
+    assert_eq!(model.codes.len(), 1);
+    assert!(
+        model
+            .code(CodeId(1))
+            .unwrap()
+            .entry_points
+            .iter()
+            .any(|point| { point.has_kind(CodeEntryPointKind::Monomorphic) && point.va == 0x1010 }),
+        "{:?}",
+        model.code(CodeId(1)).unwrap().entry_points
+    );
+    validate_model(&model);
+}
+
+#[test]
+fn monomorphic_code_keeps_non_callable_body_start_out_of_entry_points() {
+    let (snapshot, instructions) = fixture_with_monomorphic_entrypoint(true);
+    let mut model = empty_model();
+    produce_model_object_info(&mut model, &snapshot, &instructions).unwrap();
+    finish_model(&mut model);
+
+    let code = model.code(CodeId(1)).unwrap();
+    assert!(!code
+        .entry_points
+        .iter()
+        .any(|point| point.va == code.range.start_va));
+    assert!(code
+        .entry_points
+        .windows(2)
+        .all(|pair| pair[0].va < pair[1].va));
     validate_model(&model);
 }
 
@@ -724,7 +773,7 @@ fn v4_supplied_profile_is_used_without_an_independent_filename_lookup() {
 
 #[test]
 #[ignore = "requires SERWALKER_TEST_LIBAPP and SERWALKER_TEST_PROFILE"]
-fn v4_real_snapshot_round_trips_and_passes_host_validation() {
+fn v5_real_snapshot_round_trips_and_passes_host_validation() {
     use flutterdec_adapter::model::CompatibilityBinding;
     use flutterdec_adapter::registry::CompatibilityRecord;
     use flutterdec_adapter::{AdapterInput, HostAuthorization, Limits};
@@ -746,7 +795,7 @@ fn v4_real_snapshot_round_trips_and_passes_host_validation() {
         "artifact": {"id": "serwalker-test", "variants": [{"host_os": "linux", "host_arch": "x86_64",
             "path": "serwalker-test", "size": 14, "sha256": artifact_digest, "provenance": "test"}]},
         "evidence": {"source": "test", "provenance": "test"},
-        "trust_tier": "experimental", "protocol_major": 1, "model_major": 4
+        "trust_tier": "experimental", "protocol_major": 1, "model_major": 5
     })).unwrap();
     let input = AdapterInput {
         identity: &bundle.identity,

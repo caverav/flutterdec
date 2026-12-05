@@ -369,7 +369,7 @@ pub fn record_json(
         "evidence": {"source": "fixture", "provenance": "integration test", "references": []},
         "trust_tier": "experimental",
         "protocol_major": 1,
-        "model_major": 4
+        "model_major": 5
     })
 }
 
@@ -606,7 +606,7 @@ code_region = next(
 )
 
 model = {{
-    "model_version": 4,
+    "model_version": 5,
     "producer": request["producer"],
     "input": {{
         "identity": request["identity"],
@@ -632,14 +632,23 @@ model = {{
     "functions": [
         {{
             "id": 1,
+            "code_id": 1,
             "name": None,
             "owner": None,
-            "code": {{
+        }}
+    ],
+    "codes": [
+        {{
+            "id": 1,
+            "range": {{
                 "start_va": code_region["virtual_address"],
                 "size": code_region["size"],
             }},
             "code_section_va": code_region["virtual_address"],
             "provenance": "heuristic",
+            "entry_points": [
+                {{"va": code_region["virtual_address"], "kinds": ["entry"]}}
+            ],
         }}
     ],
     "object_pool": {{"index_space": "ordinal", "geometry": None, "entries": []}},
@@ -661,7 +670,7 @@ model = {{
 pathlib.Path(request["output"]).write_text(json.dumps(model))
 pathlib.Path(args.result).write_text(json.dumps({{
     "protocol_major": 1,
-    "model_major": 4,
+    "model_major": 5,
     "status": "ok",
     "model": request["output"],
     "error": None,
@@ -825,7 +834,7 @@ request = json.loads(pathlib.Path(args.request).read_text())
 pathlib.Path(request["output"]).write_text("{{not json at all")
 pathlib.Path(args.result).write_text(json.dumps({{
     "protocol_major": 1,
-    "model_major": 4,
+    "model_major": 5,
     "status": "ok",
     "model": request["output"],
     "error": None,

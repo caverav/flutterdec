@@ -36,7 +36,7 @@ fn installs_and_lists_from_a_packaged_prefix_with_no_checkout_in_sight() {
     assert_eq!(report["record"]["target_arch"], text("arm64"));
     assert_eq!(report["record"]["host_os"], text(std::env::consts::OS));
     assert_eq!(report["record"]["protocol_major"], Value::from(1));
-    assert_eq!(report["record"]["model_major"], Value::from(4));
+    assert_eq!(report["record"]["model_major"], Value::from(5));
     assert_eq!(report["record"]["profile_id"], text("fixture-profile"));
     assert_eq!(
         report["profile_path"].as_str().map(PathBuf::from),
