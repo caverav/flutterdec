@@ -607,12 +607,28 @@ fn callable_entry_body_index<'a>(
     model: &ProgramModel,
     functions: impl IntoIterator<Item = &'a Function>,
 ) -> HashMap<u64, u64> {
-    let addresses = flutterdec_adapter::model::FunctionAddressIndex::new(model, functions);
-    model
+    let code_ids = functions
+        .into_iter()
+        .map(|f| f.code_id)
+        .collect::<HashSet<_>>();
+    let mut bodies_by_entry: HashMap<u64, HashMap<_, u64>> = HashMap::new();
+    for code in model
         .codes
         .iter()
-        .flat_map(|code| code.entry_points.iter().map(|entry| entry.va))
-        .filter_map(|va| addresses.body_start_for_entry(va).map(|body| (va, body)))
+        .filter(|code| code_ids.contains(&code.id))
+    {
+        for entry in &code.entry_points {
+            bodies_by_entry
+                .entry(entry.va)
+                .or_default()
+                .insert(code.id, code.range.start_va);
+        }
+    }
+    bodies_by_entry
+        .into_iter()
+        .filter_map(|(entry, bodies)| {
+            (bodies.len() == 1).then(|| (entry, *bodies.values().next().unwrap()))
+        })
         .collect()
 }
 
@@ -2099,6 +2115,32 @@ mod tests {
             .push(CodeEntryPoint::new(0x1018, CodeEntryPointKind::Monomorphic));
         let bl_to_monomorphic_entry = 0x9400_0000u32 | ((0x18u32 >> 2) & 0x03ff_ffff);
         let bytes = [bl_to_monomorphic_entry.to_le_bytes(), [0; 4]].concat();
+        let candidates = model.functions.iter().collect::<Vec<_>>();
+
+        let adjacency = build_call_adjacency(&model, &candidates, &bytes, 0x1000);
+
+        assert_eq!(adjacency.get(&0x1000), Some(&vec![0x1010]));
+    }
+
+    #[test]
+    fn shared_declarations_of_one_code_body_keep_call_adjacency() {
+        let mut model = test_model(
+            vec![],
+            vec![],
+            vec![
+                fun(0, None, None, 0x1000, 4),
+                fun(1, None, None, 0x1010, 16),
+            ],
+            ordinal_pool(vec![]),
+        );
+        model.codes[1]
+            .entry_points
+            .push(CodeEntryPoint::new(0x1018, CodeEntryPointKind::Monomorphic));
+        let mut alias = model.functions[1].clone();
+        alias.id = FunctionId(2);
+        model.functions.push(alias);
+        let bl_to_shared_body = 0x9400_0000u32 | ((0x18u32 >> 2) & 0x03ff_ffff);
+        let bytes = [bl_to_shared_body.to_le_bytes(), [0; 4]].concat();
         let candidates = model.functions.iter().collect::<Vec<_>>();
 
         let adjacency = build_call_adjacency(&model, &candidates, &bytes, 0x1000);

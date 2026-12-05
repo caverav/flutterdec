@@ -1019,7 +1019,7 @@ pub fn schema() -> Value {
             "range": code_range,
             "code_section_va": u64_schema(),
             "provenance": provenance_enum(),
-            "entry_points": { "type": "array", "items": entry_point },
+            "entry_points": { "type": "array", "minItems": 1, "items": entry_point },
         }),
         vec![
             "id",

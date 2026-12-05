@@ -1193,28 +1193,21 @@ fn ambiguous_model_symbol_addresses(model: &ProgramModel) -> std::collections::H
 fn insert_unambiguous_model_symbol(
     names: &mut std::collections::HashMap<u64, String>,
     qualities: &mut std::collections::HashMap<u64, SymbolNameQuality>,
-    ambiguous: &mut std::collections::HashSet<u64>,
+    ambiguous: &std::collections::HashSet<u64>,
     va: u64,
-    body_start: u64,
+    _body_start: u64,
     candidate: String,
     quality: SymbolNameQuality,
 ) {
     if ambiguous.contains(&va) {
         names.remove(&va);
-        names.remove(&body_start);
         qualities.remove(&va);
-        qualities.remove(&body_start);
-        ambiguous.insert(va);
-        ambiguous.insert(body_start);
         return;
     }
     match names.get(&va) {
         Some(existing) if existing != &candidate => {
-            for ambiguous_va in [va, body_start] {
-                names.remove(&ambiguous_va);
-                qualities.remove(&ambiguous_va);
-                ambiguous.insert(ambiguous_va);
-            }
+            names.remove(&va);
+            qualities.remove(&va);
         }
         Some(_) => {
             let current = qualities
@@ -1242,7 +1235,7 @@ fn merge_model_function_symbols(
     let mut standard_model_symbol_count = 0;
     // Resolve entry-to-body collisions before processing declarations so every
     // body start participating in a shared entry is treated identically.
-    let mut ambiguous_model_entries = ambiguous_model_symbol_addresses(full_model);
+    let ambiguous_model_entries = ambiguous_model_symbol_addresses(full_model);
     for f in &selected_model.functions {
         // A function with no recovered name contributes no symbol. It gets an
         // address-derived label at emit time instead, so nothing downstream can
@@ -1276,7 +1269,7 @@ fn merge_model_function_symbols(
                 insert_unambiguous_model_symbol(
                     symbol_names,
                     symbol_quality,
-                    &mut ambiguous_model_entries,
+                    &ambiguous_model_entries,
                     va,
                     code.range.start_va,
                     resolved.clone(),
@@ -1305,18 +1298,22 @@ fn merge_model_function_symbols(
 
 // Display labels at non-callable body starts must not imply callable targets.
 // Symbols outside model bodies (for example runtime stubs) remain available.
-fn call_target_symbols(model: &ProgramModel, symbols: &HashMap<u64, String>) -> HashMap<u64, String> {
+fn call_target_symbols(model: &ProgramModel, symbols: &HashMap<u64, String>) -> (HashMap<u64, String>, std::collections::BTreeSet<u64>) {
     let bodies: HashSet<_> = model.codes.iter().map(|c| c.range.start_va).collect();
     let entries: HashSet<_> = model
         .codes
         .iter()
         .flat_map(|c| c.entry_points.iter().map(|e| e.va))
         .collect();
-    symbols
-        .iter()
+    let call_symbols = symbols.iter()
         .filter(|(va, _)| !bodies.contains(*va) || entries.contains(*va))
         .map(|(va, name)| (*va, name.clone()))
-        .collect()
+        .collect();
+    let body_only_labels = symbols.keys()
+        .filter(|va| bodies.contains(*va) && !entries.contains(*va))
+        .copied()
+        .collect();
+    (call_symbols, body_only_labels)
 }
 
 fn function_matches_target(
@@ -1329,8 +1326,12 @@ fn function_matches_target(
     let id = u64::from(func.id.0);
     match target {
         FunctionTarget::FunctionId(want) => id == want,
-        FunctionTarget::EntryVa(entry_va) => has_entry(entry_va),
-        FunctionTarget::Any(value) => id == value || has_entry(value),
+        FunctionTarget::EntryVa(entry_va) => code.is_some_and(|code| {
+            code.range.start_va == entry_va || has_entry(entry_va)
+        }),
+        FunctionTarget::Any(value) => id == value || code.is_some_and(|code| {
+            code.range.start_va == value || has_entry(value)
+        }),
     }
 }
 
@@ -1734,7 +1735,7 @@ pub fn run_decompile(
     counted_vas.extend(disasm.iter().map(|f| f.entry_va));
     let symbol_quality_counts =
         collect_selected_symbol_quality_counts(&symbol_quality, &counted_vas);
-    let call_symbols = call_target_symbols(&model, &symbol_names);
+    let (call_symbols, body_only_labels) = call_target_symbols(&model, &symbol_names);
     let pseudo = emit_program_with_runtime_stubs(
         &ir,
         &call_symbols,
@@ -1802,15 +1803,10 @@ pub fn run_decompile(
         None
     };
     let ida_script_stats = if let Some(path) = ida_script_path.as_ref() {
-        let callable_entries = model
-            .codes
-            .iter()
-            .flat_map(|c| c.entry_points.iter().map(|e| e.va))
-            .collect();
         Some(write_ida_symbol_script(
             path,
             &symbol_names,
-            &callable_entries,
+            &body_only_labels,
             &script_pool_comments,
         )?)
     } else {
