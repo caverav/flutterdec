@@ -127,10 +127,16 @@
         "android",
         "arm64",
         "compressed-pointers",
+        "dedup_instructions",
+        "no-asan",
         "no-code_comments",
+        "no-dwarf_stack_traces_mode",
+        "no-msan",
+        "no-shared_data",
+        "no-tsan",
         "product"
       ],
-      "feature_fingerprint": "cd3b1581739bbd05f45b1be681daa14bd4b9ad241f750325347095b98b6b7709",
+      "feature_fingerprint": "98aa751c675a04e6ec56ce77e58c69c122db566cf9b5634b15df5715396dce01",
       "known_features": [
         "android",
         "arm64",
