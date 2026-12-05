@@ -1022,7 +1022,7 @@ pub(super) fn collect_manifest_bootflow_hints(
             origin: HintOrigin::AndroidManifest,
             provenance: HintProvenance::Derived,
             selector: name,
-            target_va: Some(function.code.start_va),
+            target_va: model.code(function.code_id).map(|code| code.range.start_va),
             owner_class: owner,
             library_uri,
             detail: "manifest evidence matched a recovered function name",

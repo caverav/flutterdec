@@ -312,8 +312,8 @@ fn v4_relationships_use_object_ids_instead_of_display_name_matches() {
         Some(ClassId(300))
     );
     assert_eq!(model.functions[0].owner, Some(ClassId(301)));
-    assert_eq!(model.functions[0].code.start_va, 0x1010);
-    assert_eq!(model.functions[0].code.size, 16);
+    assert_eq!(model.code(CodeId(1)).unwrap().range.start_va, 0x1010);
+    assert_eq!(model.code(CodeId(1)).unwrap().range.size, 16);
     assert_eq!(model.functions[0].name_text(), Some("run"));
     assert_eq!(model.functions[0].code_id, CodeId(1));
     assert_eq!(model.functions[1].code_id, CodeId(1));
@@ -324,7 +324,7 @@ fn v4_relationships_use_object_ids_instead_of_display_name_matches() {
             .unwrap()
             .entry_points
             .iter()
-            .any(|point| { point.kind == CodeEntryPointKind::Monomorphic && point.va == 0x1010 }),
+            .any(|point| { point.has_kind(CodeEntryPointKind::Monomorphic) && point.va == 0x1010 }),
         "{:?}",
         model.code(CodeId(1)).unwrap().entry_points
     );
@@ -332,20 +332,21 @@ fn v4_relationships_use_object_ids_instead_of_display_name_matches() {
 }
 
 #[test]
-fn monomorphic_code_includes_switchable_call_miss_entry_point() {
+fn monomorphic_code_keeps_non_callable_body_start_out_of_entry_points() {
     let (snapshot, instructions) = fixture_with_monomorphic_entrypoint(true);
     let mut model = empty_model();
     produce_model_object_info(&mut model, &snapshot, &instructions).unwrap();
     finish_model(&mut model);
 
     let code = model.code(CodeId(1)).unwrap();
-    assert!(
-        code.entry_points.iter().any(|point| {
-            point.kind == CodeEntryPointKind::SwitchableCallMiss && point.va == code.range.start_va
-        }),
-        "switchable-call-miss entry should be the body payload start: {:?}",
-        code.entry_points
-    );
+    assert!(!code
+        .entry_points
+        .iter()
+        .any(|point| point.va == code.range.start_va));
+    assert!(code
+        .entry_points
+        .windows(2)
+        .all(|pair| pair[0].va < pair[1].va));
     validate_model(&model);
 }
 

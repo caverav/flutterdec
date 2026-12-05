@@ -165,9 +165,20 @@ fn build_ida_symbol_script(
     }
     out.push_str("]\n\n");
     out.push_str("NAME_FLAGS = ida_name.SN_NOWARN | ida_name.SN_NOCHECK\n\n");
+    out.push_str("used_names = set()\n");
     out.push_str("for va, raw_name in SYMBOLS:\n");
     out.push_str("    name = _sanitize_name(raw_name)\n");
+    out.push_str("    if name in used_names:\n");
+    out.push_str("        base_name = name\n");
+    out.push_str("        name = f\"{base_name}__entry_{va:x}\"\n");
+    out.push_str("        suffix = 1\n");
+    out.push_str("        while name in used_names:\n");
+    out.push_str("            suffix += 1\n");
+    out.push_str("            name = f\"{base_name}__entry_{va:x}_{suffix}\"\n");
+    out.push_str("    used_names.add(name)\n");
     out.push_str("    if not ida_name.set_name(va, name, NAME_FLAGS):\n");
+    out.push_str("        if ida_funcs.get_func(va) is not None:\n");
+    out.push_str("            continue\n");
     out.push_str("        try:\n");
     out.push_str("            idc.create_insn(va)\n");
     out.push_str("            ida_funcs.add_func(va)\n");

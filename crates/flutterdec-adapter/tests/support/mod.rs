@@ -158,12 +158,6 @@ pub fn maximal_model() -> ProgramModel {
                 name: Some(Name::exact("build")),
                 owner: Some(ClassId(2)),
                 code_id: CodeId(1),
-                code: CodeRange {
-                    start_va: ISO_INSTR_VA,
-                    size: 0x40,
-                },
-                code_section_va: ISO_INSTR_VA,
-                provenance: Provenance::Exact,
             },
             // A code range with no name: exactly the case v3 could not express
             // without inventing one.
@@ -172,12 +166,6 @@ pub fn maximal_model() -> ProgramModel {
                 name: None,
                 owner: None,
                 code_id: CodeId(2),
-                code: CodeRange {
-                    start_va: VM_INSTR_VA,
-                    size: 0x20,
-                },
-                code_section_va: VM_INSTR_VA,
-                provenance: Provenance::Heuristic,
             },
         ],
         codes: vec![
@@ -189,10 +177,7 @@ pub fn maximal_model() -> ProgramModel {
                 },
                 code_section_va: ISO_INSTR_VA,
                 provenance: Provenance::Exact,
-                entry_points: vec![CodeEntryPoint {
-                    kind: CodeEntryPointKind::Entry,
-                    va: ISO_INSTR_VA,
-                }],
+                entry_points: vec![CodeEntryPoint::new(ISO_INSTR_VA, CodeEntryPointKind::Entry)],
             },
             Code {
                 id: CodeId(2),
@@ -202,10 +187,7 @@ pub fn maximal_model() -> ProgramModel {
                 },
                 code_section_va: VM_INSTR_VA,
                 provenance: Provenance::Heuristic,
-                entry_points: vec![CodeEntryPoint {
-                    kind: CodeEntryPointKind::Entry,
-                    va: VM_INSTR_VA,
-                }],
+                entry_points: vec![CodeEntryPoint::new(VM_INSTR_VA, CodeEntryPointKind::Entry)],
             },
         ],
         object_pool: ObjectPool {

@@ -84,11 +84,11 @@ Current module layout:
 
 ## Data contracts
 
-The decompiler expects a normalized model from the adapter layer: ProgramModel v4, the
+The decompiler expects a normalized model from the adapter layer: ProgramModel v5, the
 only accepted contract. That model includes:
 
-- `model_version`, always 4; a document carrying `schema_version` is a legacy v2/v3
-  model and is rejected rather than migrated
+- `model_version`, always 5; v4 documents are rejected as unsupported, and a document carrying
+  `schema_version` is a legacy v2/v3 model rejected rather than migrated
 - `functions[]` with entry addresses, sizes, and optional names
 - `libraries[]` and `classes[]`, addressed by typed `LibraryId`/`ClassId` rather than by
   name strings, with a class's library optional

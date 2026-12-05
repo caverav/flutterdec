@@ -183,7 +183,7 @@ pub(crate) fn collect_model_name_hints(
                 origin: HintOrigin::ModelNamePattern,
                 provenance: HintProvenance::Heuristic,
                 selector: name,
-                target_va: Some(function.code.start_va),
+                target_va: model.code(function.code_id).map(|code| code.range.start_va),
                 owner_class: owner,
                 library_uri: library,
                 detail: "selector shape of a recovered function name",

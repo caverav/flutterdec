@@ -624,7 +624,8 @@ fn build_layout_functions(
     let entry_va_for = |function_id: u64| {
         functions_by_id
             .get(&function_id)
-            .map(|function| function.code.start_va)
+            .and_then(|function| model.code(function.code_id))
+            .map(|code| code.range.start_va)
             .or_else(|| entries_by_id.get(&function_id).copied())
             .unwrap_or(0)
     };
@@ -639,7 +640,7 @@ fn build_layout_functions(
             .filter(|function| {
                 function.owner.is_none() && function.name_text() == Some("main")
             })
-            .map(|function| function.code.start_va)
+            .filter_map(|function| model.code(function.code_id).map(|code| code.range.start_va))
             .min()
     });
 
@@ -703,7 +704,9 @@ fn build_layout_functions(
                 class_provenance,
                 library,
                 library_provenance,
-                function_provenance: function.map(|function| function.provenance),
+                function_provenance: function
+                    .and_then(|function| model.code(function.code_id))
+                    .map(|code| code.provenance),
                 placement,
             }
         })

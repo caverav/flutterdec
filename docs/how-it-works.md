@@ -258,7 +258,7 @@ as legacy models; there is no migration path. Fields:
 - `input` (the host's snapshot identity plus the region table with digests)
 - `compatibility` (record digest, parser family, profile id and digest)
 - `capabilities` (per-domain `complete` / `partial` / `unavailable`)
-- `libraries[]`, `classes[]`, `functions[]`
+- `libraries[]`, `classes[]`, `functions[]`, `codes[]`
 - `object_pool` (index space, optional geometry, entries)
 - `diagnostics[]`
 - `extensions` (the only object that accepts undeclared keys)
@@ -280,6 +280,12 @@ Four properties are what separate it from v3:
   refused with the typed rejection rather than run under a lower trust level. Every
   producer record that exists therefore says `local`.
 
+In v5, a function declaration stores its typed `code_id`; the referenced `Code` owns the
+machine-code range, section base, and provenance once. Its `entry_points` list records
+callable addresses, with all kinds for an address grouped under one `va`. The list may
+be empty when no callable entry was recovered. A code body's start is not assumed to be
+callable, and a call target is resolved only through an explicit entry point.
+
 Minimal example, from a producer that recovered code ranges and nothing else:
 
 ```json
@@ -297,10 +303,9 @@ Minimal example, from a producer that recovered code ranges and nothing else:
                    "functions": "partial", "function_names": "unavailable", "object_pool": "partial", "pool_index_space": "unavailable"},
   "libraries": [{"id": 0, "uri": "package:app/main.dart", "display_name": null, "provenance": "heuristic"}],
   "classes": [],
-  "functions": [{"id": 0, "code_id": 0, "name": null, "owner": null, "code": {"start_va": 6640668, "size": 320},
-                 "code_section_va": 6635520, "provenance": "heuristic"}],
+  "functions": [{"id": 0, "code_id": 0, "name": null, "owner": null}],
   "codes": [{"id": 0, "range": {"start_va": 6640668, "size": 320}, "code_section_va": 6635520,
-             "provenance": "heuristic", "entry_points": [{"kind": "entry", "va": 6640668}]}],
+             "provenance": "heuristic", "entry_points": [{"va": 6640668, "kinds": ["entry"]}]}],
   "object_pool": {"index_space": "ordinal", "geometry": null,
                   "entries": [{"index": 0, "kind": "string", "value": "package:app/main.dart",
                                "target_va": null, "provenance": "heuristic", "confidence": null}]},
@@ -653,8 +658,11 @@ Validation in Rust enforces, before any model reaches core analysis:
 - confidence only on heuristic facts, and only within `[0, 1]`
 - capability claims that match the model's contents, and a diagnostic for every
   unavailable domain
-- checked arithmetic on every address: no overflowing or empty code range, every range
-  inside a declared executable region, every pool target inside one too
+- checked arithmetic on every address: no overflowing or empty code body, every body
+  inside a declared executable region, every entry point inside its body, and every pool
+  target inside an executable region
+- entry-point addresses and kinds are unique, sorted, and grouped canonically; an empty
+  entry-point list is valid
 
 Execution model:
 

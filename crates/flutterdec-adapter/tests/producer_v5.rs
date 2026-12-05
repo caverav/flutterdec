@@ -351,15 +351,16 @@ fn heuristic_code_ranges_are_labelled_heuristic_and_stay_unnamed() {
     );
     assert_eq!(model.capabilities.functions, CapabilityLevel::Partial);
     for function in &model.functions {
+        let code = model.code(function.code_id).expect("function code body");
         assert_eq!(
-            function.provenance,
+            code.provenance,
             Provenance::Heuristic,
             "a prologue guess is not an exact fact"
         );
         assert!(function.name.is_none());
         assert!(function.owner.is_none());
-        assert_eq!(function.code_section_va, ISO_INSTR_VA);
-        assert!(function.code.size > 0);
+        assert_eq!(code.code_section_va, ISO_INSTR_VA);
+        assert!(code.range.size > 0);
     }
     assert!(
         model
@@ -682,7 +683,11 @@ asm.mkdir(parents=True, exist_ok=True)
     let main = model
         .functions
         .iter()
-        .find(|f| f.code.start_va == 0x2000)
+        .find(|f| {
+            model
+                .code(f.code_id)
+                .is_some_and(|code| code.range.start_va == 0x2000)
+        })
         .expect("main's code range");
     assert_eq!(main.name_text(), Some("main"));
     assert_eq!(main.owner, None);
@@ -695,7 +700,11 @@ asm.mkdir(parents=True, exist_ok=True)
     let on_new_intent = model
         .functions
         .iter()
-        .find(|f| f.code.start_va == 0x2010)
+        .find(|f| {
+            model
+                .code(f.code_id)
+                .is_some_and(|code| code.range.start_va == 0x2010)
+        })
         .expect("onNewIntent's code range");
     assert_eq!(model.owner_name(on_new_intent), Some("RouterHost"));
     assert_eq!(

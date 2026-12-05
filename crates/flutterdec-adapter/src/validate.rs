@@ -136,10 +136,6 @@ pub enum ValidationError {
         function: u32,
         code: u32,
     },
-    CodeBodyMismatch {
-        function: u32,
-        code: u32,
-    },
     CodeBodyOutsideExecutableRegions {
         code: u32,
         start_va: u64,
@@ -150,6 +146,14 @@ pub enum ValidationError {
         code_section_va: u64,
     },
     InvalidCodeEntryPoint {
+        code: u32,
+        va: u64,
+    },
+    EmptyCodeEntryPointKinds {
+        code: u32,
+        va: u64,
+    },
+    DuplicateCodeEntryPointAddress {
         code: u32,
         va: u64,
     },
@@ -166,10 +170,6 @@ pub enum ValidationError {
     /// An unavailable domain with no diagnostic saying so.
     UnavailableDomainWithoutDiagnostic(Domain),
 
-    /// A code range of zero length, which is not a range.
-    EmptyCodeRange {
-        function: u32,
-    },
     EmptyCodeBody {
         code: u32,
     },
@@ -177,18 +177,6 @@ pub enum ValidationError {
     AddressOverflow {
         context: &'static str,
         id: u64,
-    },
-    /// A code range that is not inside any declared executable region.
-    CodeRangeOutsideExecutableRegions {
-        function: u32,
-        start_va: u64,
-        size: u64,
-    },
-    /// A `code_section_va` that is not the base of an executable region, or not
-    /// the base of the region the range actually lies in.
-    CodeSectionMismatch {
-        function: u32,
-        code_section_va: u64,
     },
     /// A pool target address outside every executable region.
     PoolTargetOutsideExecutableRegions {
@@ -285,10 +273,11 @@ impl fmt::Display for ValidationError {
                 function, owner
             ),
             Self::MissingCodeReference { function, code } => write!(f, "function {} references missing code body {}", function, code),
-            Self::CodeBodyMismatch { function, code } => write!(f, "function {} disagrees with code body {}", function, code),
             Self::CodeBodyOutsideExecutableRegions { code, start_va, size } => write!(f, "code body {} range {:#x}+{:#x} is not contained in an executable input region", code, start_va, size),
             Self::CodeBodySectionMismatch { code, code_section_va } => write!(f, "code body {} declares section base {:#x}, which does not contain the body", code, code_section_va),
             Self::InvalidCodeEntryPoint { code, va } => write!(f, "code body {} has entry point {:#x} outside its range", code, va),
+            Self::EmptyCodeEntryPointKinds { code, va } => write!(f, "code body {} has no entry-point kinds for {:#x}", code, va),
+            Self::DuplicateCodeEntryPointAddress { code, va } => write!(f, "code body {} repeats entry-point address {:#x}", code, va),
             Self::SuperClassCycle { class } => {
                 write!(f, "class {} is in a superclass cycle", class)
             }
@@ -302,30 +291,10 @@ impl fmt::Display for ValidationError {
                 "{} is unavailable but no diagnostic explains why",
                 domain
             ),
-            Self::EmptyCodeRange { function } => {
-                write!(f, "function {} has a zero-length code range", function)
-            }
             Self::EmptyCodeBody { code } => write!(f, "code body {} has a zero-length range", code),
             Self::AddressOverflow { context, id } => {
                 write!(f, "{} {} overflows the address space", context, id)
             }
-            Self::CodeRangeOutsideExecutableRegions {
-                function,
-                start_va,
-                size,
-            } => write!(
-                f,
-                "function {} code range [{:#x}, +{:#x}) is not inside any executable input region",
-                function, start_va, size
-            ),
-            Self::CodeSectionMismatch {
-                function,
-                code_section_va,
-            } => write!(
-                f,
-                "function {} declares code_section_va {:#x}, which is not the base of the executable region containing its code",
-                function, code_section_va
-            ),
             Self::PoolTargetOutsideExecutableRegions { index, target_va } => write!(
                 f,
                 "object pool entry {} targets {:#x}, which is outside every executable input region",
@@ -698,21 +667,12 @@ fn check_references(model: &ProgramModel) -> Check {
         }
     }
     for function in &model.functions {
-        let Some(code) = model.code(function.code_id) else {
+        let Some(_code) = model.code(function.code_id) else {
             return Err(ValidationError::MissingCodeReference {
                 function: function.id.0,
                 code: function.code_id.0,
             });
         };
-        if function.code != code.range
-            || function.code_section_va != code.code_section_va
-            || function.provenance != code.provenance
-        {
-            return Err(ValidationError::CodeBodyMismatch {
-                function: function.id.0,
-                code: code.id.0,
-            });
-        }
         if let Some(owner) = function.owner {
             if model.class(owner).is_none() {
                 return Err(ValidationError::MissingOwnerReference {
@@ -796,10 +756,11 @@ fn check_capabilities(model: &ProgramModel) -> Check {
         return Err(contradiction(Domain::Functions, "functions are present"));
     }
     if caps.functions == Complete
-        && model
-            .functions
-            .iter()
-            .any(|f| f.provenance == Provenance::Heuristic)
+        && model.functions.iter().any(|f| {
+            model
+                .code(f.code_id)
+                .is_some_and(|code| code.provenance == Provenance::Heuristic)
+        })
     {
         return Err(contradiction(
             Domain::Functions,
@@ -977,6 +938,7 @@ fn check_addresses(model: &ProgramModel) -> Check {
                 code_section_va: code.code_section_va,
             });
         }
+        let mut previous_entry_va = None;
         for entry in &code.entry_points {
             if entry.va < code.range.start_va || entry.va >= end {
                 return Err(ValidationError::InvalidCodeEntryPoint {
@@ -984,44 +946,33 @@ fn check_addresses(model: &ProgramModel) -> Check {
                     va: entry.va,
                 });
             }
+            if entry.kinds.is_empty() {
+                return Err(ValidationError::EmptyCodeEntryPointKinds {
+                    code: code.id.0,
+                    va: entry.va,
+                });
+            }
+            if entry.kinds.windows(2).any(|pair| pair[0] >= pair[1]) {
+                return Err(ValidationError::NoncanonicalOrder {
+                    collection: "code entry-point kinds",
+                });
+            }
+            if let Some(previous) = previous_entry_va {
+                if previous == entry.va {
+                    return Err(ValidationError::DuplicateCodeEntryPointAddress {
+                        code: code.id.0,
+                        va: entry.va,
+                    });
+                }
+                if previous > entry.va {
+                    return Err(ValidationError::NoncanonicalOrder {
+                        collection: "code entry points",
+                    });
+                }
+            }
+            previous_entry_va = Some(entry.va);
         }
     }
-    for function in &model.functions {
-        if function.code.size == 0 {
-            return Err(ValidationError::EmptyCodeRange {
-                function: function.id.0,
-            });
-        }
-        if function.code.end_va().is_none() {
-            return Err(ValidationError::AddressOverflow {
-                context: "code range of function",
-                id: u64::from(function.id.0),
-            });
-        }
-        let contained =
-            |r: &&InputRegion| r.contains_range(function.code.start_va, function.code.size);
-        if !executable.iter().any(contained) {
-            return Err(ValidationError::CodeRangeOutsideExecutableRegions {
-                function: function.id.0,
-                start_va: function.code.start_va,
-                size: function.code.size,
-            });
-        }
-        // The declared section base has to name the region the code is actually
-        // in. Keying off the declared base rather than off whichever region
-        // happens to match first keeps this answer independent of region order.
-        let declared_holds_the_code = executable
-            .iter()
-            .filter(|r| r.virtual_address == Some(function.code_section_va))
-            .any(contained);
-        if !declared_holds_the_code {
-            return Err(ValidationError::CodeSectionMismatch {
-                function: function.id.0,
-                code_section_va: function.code_section_va,
-            });
-        }
-    }
-
     for entry in &model.object_pool.entries {
         match (entry.kind, entry.target_va, &entry.value) {
             (PoolEntryKind::Code, None, _) => {

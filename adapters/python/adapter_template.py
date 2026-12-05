@@ -248,8 +248,13 @@ def _build_model(
             "range": function["code"],
             "code_section_va": int(function["code_section_va"]),
             "provenance": function["provenance"],
-            "entry_points": [{"kind": "entry", "va": start}],
+            "entry_points": [{"va": start, "kinds": ["entry"]}],
         })
+    model_functions = [
+        {key: value for key, value in function.items()
+         if key not in {"code", "code_section_va", "provenance"}}
+        for function in sorted(functions, key=lambda v: v["id"])
+    ]
     return {
         "model_version": MODEL_VERSION,
         "producer": request["producer"],
@@ -261,7 +266,7 @@ def _build_model(
         "capabilities": capabilities,
         "libraries": sorted(libraries, key=lambda v: v["id"]),
         "classes": sorted(classes, key=lambda v: v["id"]),
-        "functions": sorted(functions, key=lambda v: v["id"]),
+        "functions": model_functions,
         "codes": codes,
         "object_pool": object_pool,
         "diagnostics": diagnostics,

@@ -69,7 +69,7 @@ jobs:
           SERWALKER_TEST_PROFILE: ${{ github.workspace }}/data/serwalker_profiles/profile_80a49c71_compr_arm64.json
         run: |
           nix develop -c cargo test -p flutterdec-serwalker --test protocol_adapter -- --ignored
-          nix develop -c cargo test -p flutterdec-serwalker --lib v4_real_snapshot_round_trips_and_passes_host_validation -- --ignored
+          nix develop -c cargo test -p flutterdec-serwalker --lib v5_real_snapshot_round_trips_and_passes_host_validation -- --ignored
 
       # quality.json is deterministic for a given build, so any change in what
       # the decompiler recovers from the pinned fixture shows up as a diff. When
