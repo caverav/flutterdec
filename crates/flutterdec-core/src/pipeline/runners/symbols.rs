@@ -3,7 +3,7 @@ use flutterdec_adapter::model::{
 };
 use flutterdec_decompiler::PoolSemanticHint;
 use flutterdec_disasm_arm64::ProgramHints;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct PoolMetadataStats {
@@ -67,7 +67,7 @@ impl SymbolQualityCounts {
     }
 }
 
-/// Map a v4 name's provenance onto the symbol-quality lattice.
+/// Map a v5 name's provenance onto the symbol-quality lattice.
 ///
 /// v3 carried a free-text `name_kind` that a producer could set to `"exact"`
 /// for a guess. Provenance is a closed enum the model's own validation checks,
@@ -236,9 +236,12 @@ pub(super) fn build_pool_semantic_hints(
     if !pool_is_addressable(model) {
         return out;
     }
-    let function_meta = build_function_metadata_lookup(model);
+    let (function_meta, ambiguous_function_targets) = build_function_metadata_lookup(model);
     for e in &model.object_pool.entries {
         let fallback = e.target_va.and_then(|va| function_meta.get(&va)).cloned();
+        let ambiguous_target = e
+            .target_va
+            .is_some_and(|va| ambiguous_function_targets.contains(&va));
         let hint = e
             .target_va
             .and_then(|va| hints.iter().find(|h| h.target_va == Some(va)));
@@ -263,12 +266,20 @@ pub(super) fn build_pool_semantic_hints(
         let owner_class = fallback
             .as_ref()
             .and_then(|(_, owner, _)| owner.clone())
-            .or_else(|| hint.and_then(|h| h.owner_class.clone()))
+            .or_else(|| {
+                (!ambiguous_target)
+                    .then(|| hint.and_then(|h| h.owner_class.clone()))
+                    .flatten()
+            })
             .filter(|v| !v.is_empty() && v.len() <= 128);
         let library_uri = fallback
             .as_ref()
             .and_then(|(_, _, lib)| lib.clone())
-            .or_else(|| hint.and_then(|h| h.library_uri.clone()))
+            .or_else(|| {
+                (!ambiguous_target)
+                    .then(|| hint.and_then(|h| h.library_uri.clone()))
+                    .flatten()
+            })
             .filter(|v| !v.is_empty() && v.len() <= 256);
         let target_va = e.target_va;
 
@@ -364,20 +375,31 @@ pub(super) fn build_pool_target_symbols(
 /// still contributes its name.
 type FunctionMetadata = (Option<String>, Option<String>, Option<String>);
 
-fn build_function_metadata_lookup(model: &ProgramModel) -> HashMap<u64, FunctionMetadata> {
+fn build_function_metadata_lookup(
+    model: &ProgramModel,
+) -> (HashMap<u64, FunctionMetadata>, HashSet<u64>) {
     let mut out = HashMap::new();
+    let addresses = flutterdec_adapter::model::FunctionAddressIndex::new(model, model.functions.iter());
+    let ambiguous = addresses.ambiguous_addresses().into_iter().collect::<HashSet<_>>();
     for f in &model.functions {
         let meta = (
             f.name_text().map(str::to_string),
             model.owner_name(f).map(str::to_string),
             model.owner_library_uri(f).map(str::to_string),
         );
-        if meta.0.is_none() && meta.1.is_none() && meta.2.is_none() {
-            continue;
+        let Some(code) = model.code(f.code_id) else { continue };
+        // Pool targets may refer to a body start even when it is not callable.
+        // This lookup supplies descriptive metadata only; call resolution uses
+        // the explicit entry-point set in FunctionAddressIndex.
+        let targets = std::iter::once(code.range.start_va)
+            .chain(code.entry_points.iter().map(|entry| entry.va));
+        for va in targets {
+            if !ambiguous.contains(&va) {
+                out.entry(va).or_insert_with(|| meta.clone());
+            }
         }
-        out.entry(f.code.start_va).or_insert(meta);
     }
-    out
+    (out, ambiguous)
 }
 
 fn semantic_token_eq(lhs: &str, rhs: &str) -> bool {

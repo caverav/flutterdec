@@ -541,7 +541,7 @@ fn an_unknown_hash_is_recovered_by_core_rather_than_refused() {
             .model
             .functions
             .iter()
-            .all(|f| f.provenance == Provenance::Heuristic),
+            .all(|f| loaded.model.code(f.code_id).is_some_and(|code| code.provenance == Provenance::Heuristic)),
         "core recovery claimed a non-heuristic function"
     );
 }

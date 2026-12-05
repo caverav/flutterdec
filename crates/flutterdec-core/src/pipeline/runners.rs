@@ -751,6 +751,7 @@ fn collect_selected_bootflow_category_hits(
     category: &str,
     entries: &[BootflowDiscoveryEntry],
     selected_by_entry_va: &HashMap<u64, &FunctionPriorityBreakdown>,
+    addresses: &flutterdec_adapter::model::FunctionAddressIndex,
     any_discovered: &mut HashSet<u64>,
     any_selected: &mut HashSet<u64>,
     hits: &mut Vec<SelectedBootflowHit>,
@@ -762,6 +763,7 @@ fn collect_selected_bootflow_category_hits(
         let Some(target_va) = entry.target_va else {
             continue;
         };
+        let target_va = addresses.body_start_for_entry(target_va).unwrap_or(target_va);
         category_discovered.insert(target_va);
         any_discovered.insert(target_va);
         let Some(selected) = selected_by_entry_va.get(&target_va) else {
@@ -799,9 +801,11 @@ fn collect_selected_bootflow_category_hits(
 }
 
 fn collect_selected_bootflow_hits(
+    model: &ProgramModel,
     selected: &[FunctionPriorityBreakdown],
     bootflow: &BootflowDiscoverySummary,
 ) -> (SelectedBootflowStats, Vec<SelectedBootflowHit>) {
+    let addresses = flutterdec_adapter::model::FunctionAddressIndex::new(model, model.functions.iter());
     let selected_by_entry_va = selected
         .iter()
         .map(|item| (item.entry_va, item))
@@ -815,6 +819,7 @@ fn collect_selected_bootflow_hits(
         "main",
         &bootflow.main,
         &selected_by_entry_va,
+        &addresses,
         &mut any_discovered,
         &mut any_selected,
         &mut hits,
@@ -823,6 +828,7 @@ fn collect_selected_bootflow_hits(
         "runapp",
         &bootflow.runapp,
         &selected_by_entry_va,
+        &addresses,
         &mut any_discovered,
         &mut any_selected,
         &mut hits,
@@ -831,6 +837,7 @@ fn collect_selected_bootflow_hits(
         "deeplink",
         &bootflow.deeplink,
         &selected_by_entry_va,
+        &addresses,
         &mut any_discovered,
         &mut any_selected,
         &mut hits,
@@ -839,6 +846,7 @@ fn collect_selected_bootflow_hits(
         "activity",
         &bootflow.activity,
         &selected_by_entry_va,
+        &addresses,
         &mut any_discovered,
         &mut any_selected,
         &mut hits,
@@ -847,6 +855,7 @@ fn collect_selected_bootflow_hits(
         "bootstrap",
         &bootflow.bootstrap,
         &selected_by_entry_va,
+        &addresses,
         &mut any_discovered,
         &mut any_selected,
         &mut hits,
@@ -1148,15 +1157,155 @@ struct TargetSelectionStats {
     matched_count: usize,
 }
 
+fn ambiguous_model_symbol_addresses(model: &ProgramModel) -> std::collections::HashSet<u64> {
+    flutterdec_adapter::model::FunctionAddressIndex::new(model, model.functions.iter())
+        .ambiguous_addresses()
+        .into_iter()
+        .collect()
+}
+
+fn insert_unambiguous_model_symbol(
+    names: &mut std::collections::HashMap<u64, String>,
+    qualities: &mut std::collections::HashMap<u64, SymbolNameQuality>,
+    ambiguous: &std::collections::HashSet<u64>,
+    va: u64,
+    _body_start: u64,
+    candidate: String,
+    quality: SymbolNameQuality,
+) {
+    if ambiguous.contains(&va) {
+        names.remove(&va);
+        qualities.remove(&va);
+        return;
+    }
+    match names.get(&va) {
+        Some(existing) if existing != &candidate => {
+            names.remove(&va);
+            qualities.remove(&va);
+        }
+        Some(_) => {
+            let current = qualities
+                .entry(va)
+                .or_insert(SymbolNameQuality::Placeholder);
+            if quality > *current {
+                *current = quality;
+            }
+        }
+        None => {
+            names.insert(va, candidate);
+            qualities.insert(va, quality);
+        }
+    }
+}
+
+fn merge_model_function_symbols(
+    full_model: &ProgramModel,
+    selected_model: &ProgramModel,
+    disasm: &[FunctionDisassembly],
+    canonical_model_symbols: bool,
+    symbol_names: &mut HashMap<u64, String>,
+    symbol_quality: &mut HashMap<u64, SymbolNameQuality>,
+) -> usize {
+    let mut standard_model_symbol_count = 0;
+    // Resolve entry-to-body collisions before processing declarations so every
+    // body start participating in a shared entry is treated identically.
+    let ambiguous_model_entries = ambiguous_model_symbol_addresses(full_model);
+    for f in &selected_model.functions {
+        // A function with no recovered name contributes no symbol. It gets an
+        // address-derived label at emit time instead, so nothing downstream can
+        // mistake `fn_0x1000` for something the snapshot said.
+        let Some(model_name) = f.name_text() else {
+            symbol_quality
+                .entry(selected_model.code(f.code_id).map(|code| code.range.start_va).unwrap_or(0))
+                .or_insert(SymbolNameQuality::Placeholder);
+            continue;
+        };
+        let model_quality = f
+            .name
+            .as_ref()
+            .map(|name| symbol_name_quality_from_provenance(name.provenance))
+            .unwrap_or(SymbolNameQuality::Placeholder);
+        let (resolved, resolved_quality) = if canonical_model_symbols {
+            match canonical_standard_model_name(selected_model, f) {
+                Some(canonical) if canonical != model_name => {
+                    standard_model_symbol_count += 1;
+                    (canonical, SymbolNameQuality::Heuristic)
+                }
+                _ => (model_name.to_string(), model_quality),
+            }
+        } else {
+            (model_name.to_string(), model_quality)
+        };
+        if let Some(code) = selected_model.code(f.code_id) {
+            for va in std::iter::once(code.range.start_va)
+                .chain(code.entry_points.iter().map(|entry| entry.va))
+            {
+                insert_unambiguous_model_symbol(
+                    symbol_names,
+                    symbol_quality,
+                    &ambiguous_model_entries,
+                    va,
+                    code.range.start_va,
+                    resolved.clone(),
+                    resolved_quality,
+                );
+            }
+        }
+    }
+    for f in disasm {
+        if ambiguous_model_entries.contains(&f.entry_va) {
+            continue;
+        }
+        let Some(name) = f.function_name.clone() else {
+            symbol_quality
+                .entry(f.entry_va)
+                .or_insert(SymbolNameQuality::Placeholder);
+            continue;
+        };
+        symbol_names.entry(f.entry_va).or_insert(name);
+        symbol_quality
+            .entry(f.entry_va)
+            .or_insert(SymbolNameQuality::Heuristic);
+    }
+    standard_model_symbol_count
+}
+
+// Display labels at non-callable body starts must not imply callable targets.
+// Symbols outside model bodies (for example runtime stubs) remain available.
+fn call_target_symbols(model: &ProgramModel, symbols: &HashMap<u64, String>) -> (HashMap<u64, String>, std::collections::BTreeSet<u64>) {
+    let bodies: HashSet<_> = model.codes.iter().map(|c| c.range.start_va).collect();
+    let entries: HashSet<_> = model
+        .codes
+        .iter()
+        .flat_map(|c| c.entry_points.iter().map(|e| e.va))
+        .collect();
+    let call_symbols = symbols.iter()
+        .filter(|(va, _)| !bodies.contains(*va) || entries.contains(*va))
+        .map(|(va, name)| (*va, name.clone()))
+        .collect();
+    let body_only_labels = symbols.keys()
+        .filter(|va| bodies.contains(*va) && !entries.contains(*va))
+        .copied()
+        .collect();
+    (call_symbols, body_only_labels)
+}
+
 fn function_matches_target(
+    model: &ProgramModel,
     func: &flutterdec_adapter::model::Function,
     target: FunctionTarget,
 ) -> bool {
+    let code = model.code(func.code_id);
+    let has_entry = |va: u64| code.is_some_and(|code| code.entry_points.iter().any(|entry| entry.va == va));
     let id = u64::from(func.id.0);
     match target {
         FunctionTarget::FunctionId(want) => id == want,
-        FunctionTarget::EntryVa(entry_va) => func.code.start_va == entry_va,
-        FunctionTarget::Any(value) => id == value || func.code.start_va == value,
+        FunctionTarget::EntryVa(entry_va) => code.is_some_and(|code| {
+            code.range.start_va == entry_va || has_entry(entry_va)
+        }),
+        FunctionTarget::Any(value) => id == value || code.is_some_and(|code| {
+            code.range.start_va == value || has_entry(value)
+        }),
     }
 }
 
@@ -1176,7 +1325,7 @@ fn apply_target_function_filter(
     let mut selected_functions = scoped_model
         .functions
         .iter()
-        .filter(|func| function_matches_target(func, target))
+        .filter(|func| function_matches_target(full_model, func, target))
         .cloned()
         .collect::<Vec<_>>();
     let mut scope_overridden = false;
@@ -1185,7 +1334,7 @@ fn apply_target_function_filter(
         selected_functions = full_model
             .functions
             .iter()
-            .filter(|func| function_matches_target(func, target))
+            .filter(|func| function_matches_target(full_model, func, target))
             .cloned()
             .collect::<Vec<_>>();
         scope_overridden = !selected_functions.is_empty();
@@ -1197,21 +1346,21 @@ fn apply_target_function_filter(
             target_label(target)
         );
     }
-    if matches!(target, FunctionTarget::Any(_)) && selected_functions.len() > 1 {
+    if !matches!(target, FunctionTarget::FunctionId(_)) && selected_functions.len() > 1 {
         let preview = selected_functions
             .iter()
             .take(8)
             .map(|func| {
                 format!(
-                    "id={} va=0x{:x} {}",
+                    "id={} body_va=0x{:x} {}",
                     func.id,
-                    func.code.start_va,
+                    full_model.code(func.code_id).map(|code| code.range.start_va).unwrap_or(0),
                     func.name_text().unwrap_or("<unnamed>")
                 )
             })
             .collect::<Vec<_>>();
         bail!(
-            "target {} is ambiguous and matched {} functions: {}. use id:<n> or va:0x<addr>",
+            "target {} is ambiguous and matched {} functions: {}. use id:<n> to select a declaration",
             target_label(target),
             selected_functions.len(),
             preview.join(", ")
@@ -1403,7 +1552,6 @@ pub fn run_decompile(
     let mut symbol_names: HashMap<u64, String> = HashMap::new();
     let mut symbol_quality: HashMap<u64, SymbolNameQuality> = HashMap::new();
     let mut symbol_merge_stats = SymbolMergeStats::default();
-    let mut standard_model_symbol_count = 0usize;
     // `pool[N]` in the disassembly is a real ObjectPool entry index only when the
     // model claims a hardware index space. An ordinal pool's indexes are
     // positions in the producer's own list, so joining the two would attach
@@ -1432,45 +1580,14 @@ pub fn run_decompile(
         HashMap::new()
     };
 
-    for f in &selected_model.functions {
-        // A function with no recovered name contributes no symbol. It gets an
-        // address-derived label at emit time instead, so nothing downstream can
-        // mistake `fn_0x1000` for something the snapshot said.
-        let Some(model_name) = f.name_text() else {
-            symbol_quality.insert(f.code.start_va, SymbolNameQuality::Placeholder);
-            continue;
-        };
-        let model_quality = f
-            .name
-            .as_ref()
-            .map(|name| symbol_name_quality_from_provenance(name.provenance))
-            .unwrap_or(SymbolNameQuality::Placeholder);
-        let (resolved, resolved_quality) = if opt.engine_options.canonical_model_symbols {
-            match canonical_standard_model_name(&selected_model, f) {
-                Some(canonical) if canonical != model_name => {
-                    standard_model_symbol_count += 1;
-                    (canonical, SymbolNameQuality::Heuristic)
-                }
-                _ => (model_name.to_string(), model_quality),
-            }
-        } else {
-            (model_name.to_string(), model_quality)
-        };
-        symbol_names.insert(f.code.start_va, resolved);
-        symbol_quality.insert(f.code.start_va, resolved_quality);
-    }
-    for f in &disasm {
-        let Some(name) = f.function_name.clone() else {
-            symbol_quality
-                .entry(f.entry_va)
-                .or_insert(SymbolNameQuality::Placeholder);
-            continue;
-        };
-        symbol_names.entry(f.entry_va).or_insert(name);
-        symbol_quality
-            .entry(f.entry_va)
-            .or_insert(SymbolNameQuality::Heuristic);
-    }
+    let standard_model_symbol_count = merge_model_function_symbols(
+        &model,
+        &selected_model,
+        &disasm,
+        opt.engine_options.canonical_model_symbols,
+        &mut symbol_names,
+        &mut symbol_quality,
+    );
     for (va, name) in &pool_target_symbols {
         merge_symbol_name(
             &mut symbol_names,
@@ -1569,9 +1686,10 @@ pub fn run_decompile(
         );
     }
     let symbol_quality_counts = collect_symbol_quality_counts(&symbol_quality);
+    let (call_symbols, body_only_labels) = call_target_symbols(&model, &symbol_names);
     let pseudo = emit_program_with_runtime_stubs(
         &ir,
-        &symbol_names,
+        &call_symbols,
         &pool_value_hints,
         &pool_semantic_hints,
         &stub_naming.effects,
@@ -1639,6 +1757,7 @@ pub fn run_decompile(
         Some(write_ida_symbol_script(
             path,
             &symbol_names,
+            &body_only_labels,
             &script_pool_comments,
         )?)
     } else {
@@ -1745,7 +1864,7 @@ pub fn run_decompile(
         .collect::<Vec<_>>();
     let bootflow_discovery = collect_bootflow_discovery(&hints);
     let (selected_bootflow_stats, selected_bootflow_hits) =
-        collect_selected_bootflow_hits(&prioritization_selected, &bootflow_discovery);
+        collect_selected_bootflow_hits(&model, &prioritization_selected, &bootflow_discovery);
     let selected_bootflow_hits_top = selected_bootflow_hits
         .iter()
         .take(20)

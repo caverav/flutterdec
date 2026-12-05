@@ -117,7 +117,7 @@ fn is_frame_prologue(word: u32) -> bool {
 /// Returned records carry no name and no owner: there is no name evidence in a
 /// prologue, and `sub_1234` was never one. Each is `heuristic`, in ascending
 /// address order, with dense ids.
-fn recover_code_candidates(instr: &[u8], base_va: u64) -> Vec<Function> {
+fn recover_code_candidates(instr: &[u8], base_va: u64) -> Vec<Code> {
     let Some(end_va) = base_va.checked_add(instr.len() as u64) else {
         return Vec::new();
     };
@@ -158,16 +158,13 @@ fn recover_code_candidates(instr: &[u8], base_va: u64) -> Vec<Function> {
         if size == 0 {
             continue;
         }
-        out.push(Function {
-            id: FunctionId(out.len() as u32),
-            name: None,
-            owner: None,
-            code: CodeRange {
-                start_va: *start,
-                size,
-            },
+        let id = out.len() as u32;
+        out.push(Code {
+            id: CodeId(id),
+            range: CodeRange { start_va: *start, size },
             code_section_va: base_va,
             provenance: Provenance::Heuristic,
+            entry_points: vec![CodeEntryPoint::new(*start, CodeEntryPointKind::Entry)],
         });
     }
     out
@@ -310,11 +307,20 @@ fn core_recovered_model(
         bundle.identity.target_arch,
         flutterdec_loader::identity::TargetArch::Arm64
     );
-    let functions = if is_arm64 {
+    let codes = if is_arm64 {
         recover_code_candidates(&bundle.isolate_instr, bundle.isolate_instr_va)
     } else {
         Vec::new()
     };
+    let functions = codes
+        .iter()
+        .map(|code| Function {
+            id: FunctionId(code.id.0),
+            name: None,
+            owner: None,
+            code_id: code.id,
+        })
+        .collect::<Vec<_>>();
     let capabilities = Capabilities {
         libraries: CapabilityLevel::Unavailable,
         classes: CapabilityLevel::Unavailable,
@@ -352,6 +358,7 @@ fn core_recovered_model(
         libraries: Vec::new(),
         classes: Vec::new(),
         functions,
+        codes,
         object_pool: ObjectPool::unavailable(),
         diagnostics,
         extensions: Default::default(),

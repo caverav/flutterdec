@@ -66,7 +66,7 @@ def write_model(text=None):
 def write_result(**over):
     doc = {
         "protocol_major": 1,
-        "model_major": 4,
+        "model_major": 5,
         "status": "ok",
         "model": OUTPUT,
         "error": None,
@@ -1388,7 +1388,7 @@ int main(int argc, char **argv) {
 
     FILE *answer = fopen(result, "w");
     if (!answer) return 6;
-    fputs("{\"protocol_major\":1,\"model_major\":4,\"status\":\"ok\","
+    fputs("{\"protocol_major\":1,\"model_major\":5,\"status\":\"ok\","
           "\"model\":\"out/model.json\",\"error\":null,"
           "\"resolved_backend\":\"internal\",\"fallback_reason\":null,"
           "\"diagnostics\":[]}", answer);
