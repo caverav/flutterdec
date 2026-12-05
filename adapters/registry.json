@@ -181,24 +181,24 @@
             "host_os": "linux",
             "host_arch": "x86_64",
             "path": "artifacts/flutterdec-local-python",
-            "size": 44979,
-            "sha256": "efb78b09100ca1f378436168e32373e22102c389f62f219a3079a1a845350bd3",
+            "size": 45658,
+            "sha256": "d8dece0ee9ccc8b4024ed5c77f6a49428b85d513c6f3d1309d1b507b993f7c25",
             "provenance": "checked-in reference producer, published by adapter install"
           },
           {
             "host_os": "macos",
             "host_arch": "x86_64",
             "path": "artifacts/flutterdec-local-python",
-            "size": 44979,
-            "sha256": "efb78b09100ca1f378436168e32373e22102c389f62f219a3079a1a845350bd3",
+            "size": 45658,
+            "sha256": "d8dece0ee9ccc8b4024ed5c77f6a49428b85d513c6f3d1309d1b507b993f7c25",
             "provenance": "checked-in reference producer, published by adapter install"
           },
           {
             "host_os": "macos",
             "host_arch": "aarch64",
             "path": "artifacts/flutterdec-local-python",
-            "size": 44979,
-            "sha256": "efb78b09100ca1f378436168e32373e22102c389f62f219a3079a1a845350bd3",
+            "size": 45658,
+            "sha256": "d8dece0ee9ccc8b4024ed5c77f6a49428b85d513c6f3d1309d1b507b993f7c25",
             "provenance": "checked-in reference producer, published by adapter install"
           }
         ]
