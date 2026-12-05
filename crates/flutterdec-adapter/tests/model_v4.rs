@@ -629,29 +629,23 @@ fn placeholder_strings_cannot_stand_in_for_unrecovered_names() {
         ),
         (
             "class name",
-            "unnamed",
-            Box::new(|v: &mut Value| v["classes"][0]["name"] = json!("unnamed")),
+            "?",
+            Box::new(|v: &mut Value| v["classes"][0]["name"] = json!("?")),
         ),
         (
             "library uri",
-            "unknown",
-            Box::new(|v: &mut Value| v["libraries"][0]["uri"] = json!("unknown")),
-        ),
-        (
-            "object pool entry value",
-            "TODO",
-            Box::new(|v: &mut Value| v["object_pool"]["entries"][0]["value"] = json!("TODO")),
+            "<UNKNOWN>",
+            Box::new(|v: &mut Value| v["libraries"][0]["uri"] = json!("<UNKNOWN>")),
         ),
         (
             "library display name",
             "N/A",
             Box::new(|v: &mut Value| v["libraries"][0]["display_name"] = json!("N/A")),
         ),
-        // `nil` is accepted as a name but not as a value, so a pool entry with it is still rejected.
         (
             "object pool entry value",
-            "nil",
-            Box::new(|v: &mut Value| v["object_pool"]["entries"][0]["value"] = json!("nil")),
+            "??",
+            Box::new(|v: &mut Value| v["object_pool"]["entries"][3]["value"] = json!("??")),
         ),
     ];
     for (field, value, mutate) in cases {
@@ -677,12 +671,39 @@ fn placeholder_strings_cannot_stand_in_for_unrecovered_names() {
     );
 }
 
-/// `unknown` is a valid Dart identifier, so a function or class can carry it
-/// without the parser claiming to have recovered something it did not. The
-/// library URI field still rejects it because that value is not an identifier.
+/// Real names that only look like placeholders are accepted: `unknown`, `Null`,
+/// `None` and `Nil`, Flutter's `Placeholder` widget, `-` (the VM name of
+/// `operator -`), and ordinary identifiers such as `Todo` or `Unnamed`, which the
+/// AOT obfuscator also emits.
 #[test]
-fn genuine_unknown_names_are_accepted() {
-    for name in ["unknown", "Unknown", "UNKNOWN"] {
+fn ordinary_names_that_resemble_defaults_are_still_accepted() {
+    for name in [
+        "main",
+        "Global",
+        "build",
+        "Object",
+        "unknown",
+        "Unknown",
+        "UNKNOWN",
+        "Null",
+        "None",
+        "Nil",
+        "na",
+        "Na",
+        "NA",
+        "tbd",
+        "Tbd",
+        "TBD",
+        "nil",
+        "null",
+        "none",
+        "Placeholder",
+        "Todo",
+        "Anonymous",
+        "Undefined",
+        "Unnamed",
+        "-",
+    ] {
         let bytes = mutated(model_json(&maximal_model()), |v| {
             v["functions"][0]["name"]["text"] = json!(name)
         });
@@ -695,41 +716,45 @@ fn genuine_unknown_names_are_accepted() {
     }
 }
 
-/// Real identifiers that only look like placeholders are still accepted as names:
-/// `Null`, `None`/`Nil`, and the obfuscated `na`, `tbd`, and lowercase `nil`.
-/// Lowercase `null` and `none` are rejected.
+/// The obfuscator renames library URLs from the same sequence as identifiers, so
+/// a URI or display name can be any short word. A selector is a name and takes
+/// the same values. A pool string is a literal from the app and can be any text,
+/// including `?` and the empty string.
 #[test]
-fn ordinary_names_that_resemble_defaults_are_still_accepted() {
-    for name in [
-        "main", "Global", "build", "Object", "Null", "None", "Nil", "na", "Na", "NA", "tbd", "Tbd",
-        "TBD", "nil",
-    ] {
-        let bytes = mutated(model_json(&maximal_model()), |v| {
-            v["functions"][0]["name"]["text"] = json!(name)
-        });
-        parse_and_validate(&bytes).unwrap_or_else(|err| panic!("function {name} rejected: {err}"));
-
-        let bytes = mutated(model_json(&maximal_model()), |v| {
-            v["classes"][0]["name"] = json!(name)
-        });
-        parse_and_validate(&bytes).unwrap_or_else(|err| panic!("class {name} rejected: {err}"));
-    }
-
-    // Lowercase sentinels remain rejected as names.
-    // `nil` is exempt because the obfuscator emits it.
-    // `null` and `none` are not emitted in practice because you need at least 741,690 identifiers before
-    // the first of these shows up.
-    for sentinel in ["null", "none"] {
-        let bytes = mutated(model_json(&maximal_model()), |v| {
-            v["classes"][0]["name"] = json!(sentinel)
-        });
-        assert_eq!(
-            expect_validation_error(&bytes),
-            ValidationError::PlaceholderName {
-                field: "class name",
-                value: sentinel.to_string(),
-            }
-        );
+fn placeholder_words_are_accepted_outside_names() {
+    let cases: Vec<(&str, Mutation)> = vec![
+        (
+            "library uri tbd",
+            Box::new(|v: &mut Value| v["libraries"][0]["uri"] = json!("tbd")),
+        ),
+        (
+            "library display name nil",
+            Box::new(|v: &mut Value| v["libraries"][0]["display_name"] = json!("nil")),
+        ),
+        (
+            "pool string ?",
+            Box::new(|v: &mut Value| v["object_pool"]["entries"][0]["value"] = json!("?")),
+        ),
+        (
+            "pool string <unknown>",
+            Box::new(|v: &mut Value| v["object_pool"]["entries"][0]["value"] = json!("<unknown>")),
+        ),
+        (
+            "pool string empty",
+            Box::new(|v: &mut Value| v["object_pool"]["entries"][0]["value"] = json!("")),
+        ),
+        (
+            "pool string whitespace",
+            Box::new(|v: &mut Value| v["object_pool"]["entries"][0]["value"] = json!("   ")),
+        ),
+        (
+            "selector na",
+            Box::new(|v: &mut Value| v["object_pool"]["entries"][3]["value"] = json!("na")),
+        ),
+    ];
+    for (case, mutate) in cases {
+        let bytes = mutated(model_json(&maximal_model()), mutate);
+        parse_and_validate(&bytes).unwrap_or_else(|err| panic!("{case} rejected: {err}"));
     }
 }
 

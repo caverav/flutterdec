@@ -41,44 +41,25 @@ pub struct HostSelectedContext {
     pub regions: Vec<InputRegion>,
 }
 
-/// Strings that parsers commonly emit when nothing was recovered.
+/// Values no recovered name, library URI or selector can take, so a model that
+/// writes one has filled in a field it did not recover.
 ///
-/// A model must leave an unknown name absent. Writing one of these into a
-/// required field is how v3 turned "no name" into a name, and every consumer
-/// downstream then treated it as one.
+/// A model must leave an unknown name absent. Writing a sentinel into a required
+/// field is how v3 turned "no name" into a name, and every consumer downstream
+/// then treated it as one.
 ///
-/// Most entries are punctuation or prose. Several are valid Dart identifiers that
-/// `not_placeholder_name` still accepts as class and function names; the rest are
-/// rejected everywhere. "none", "null", and "nil" are matched lowercase-only, because
-/// `Null` is a core class (`dart:core::Null`) and `None`/`Nil` are common names in
-/// functional packages.
-const CASE_INSENSITIVE_PLACEHOLDERS: &[&str] = &[
-    "",
-    "-",
-    "?",
-    "??",
-    "???",
-    "n/a",
-    "na",
-    "todo",
-    "tbd",
-    "unknown",
-    "<unknown>",
-    "unnamed",
-    "anonymous",
-    "placeholder",
-    "undefined",
-];
-
-const EXACT_LOWERCASE_PLACEHOLDERS: &[&str] = &["none", "null", "nil"];
+/// The list holds only what no Dart program produces. Words such as `unknown`,
+/// `none`, `TODO` or `unnamed` are valid identifiers, and the AOT obfuscator
+/// eventually emits every string of ASCII letters as a name and as a library
+/// URL. `Placeholder` is a Flutter widget class and `-` is the VM name of
+/// `operator -`. Rejecting any of them rejects a real program.
+const PLACEHOLDERS: &[&str] = &["?", "??", "???", "n/a", "<unknown>"];
 
 fn is_placeholder(text: &str) -> bool {
     let trimmed = text.trim();
-    if EXACT_LOWERCASE_PLACEHOLDERS.contains(&trimmed) {
-        return true;
-    }
-    let normalized = trimmed.to_ascii_lowercase();
-    CASE_INSENSITIVE_PLACEHOLDERS.contains(&normalized.as_str())
+    PLACEHOLDERS
+        .iter()
+        .any(|placeholder| trimmed.eq_ignore_ascii_case(placeholder))
 }
 
 /// The first invariant a model breaks.
@@ -535,24 +516,6 @@ fn not_placeholder(value: &str, field: &'static str) -> Check {
     Ok(())
 }
 
-/// Some real identifiers match a placeholder spelling. Accept those as names:
-/// `unknown`, and the short names `na`, `tbd`, and `nil` that the Dart obfuscator
-/// emits in real apps. `null` and `none` are longer and effectively never emitted, so
-/// they stay rejected. `nil` is accepted in lowercase only, since `Nil`/`NIL` were
-/// never placeholders.
-fn not_placeholder_name(value: &str, field: &'static str) -> Check {
-    non_empty(value, field)?;
-    let trimmed = value.trim();
-    if trimmed.eq_ignore_ascii_case("unknown")
-        || trimmed.eq_ignore_ascii_case("na")
-        || trimmed.eq_ignore_ascii_case("tbd")
-        || trimmed == "nil"
-    {
-        return Ok(());
-    }
-    not_placeholder(value, field)
-}
-
 fn check_strings(model: &ProgramModel) -> Check {
     non_empty(&model.producer.id, "producer id")?;
     non_empty(&model.producer.version, "producer version")?;
@@ -567,14 +530,19 @@ fn check_strings(model: &ProgramModel) -> Check {
         }
     }
     for class in &model.classes {
-        not_placeholder_name(&class.name, "class name")?;
+        not_placeholder(&class.name, "class name")?;
     }
     for function in &model.functions {
         if let Some(name) = &function.name {
-            not_placeholder_name(&name.text, "function name")?;
+            not_placeholder(&name.text, "function name")?;
         }
     }
     for entry in &model.object_pool.entries {
+        // A string entry is a literal from the app, where `?`, `<unknown>`, `""`
+        // and `" "` are ordinary constants, so nothing here applies to it.
+        if entry.kind == PoolEntryKind::String {
+            continue;
+        }
         if let Some(value) = &entry.value {
             not_placeholder(value, "object pool entry value")?;
         }
