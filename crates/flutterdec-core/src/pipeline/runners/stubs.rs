@@ -1,6 +1,7 @@
 use flutterdec_disasm_arm64::FunctionDisassembly;
 use flutterdec_decompiler::RuntimeStubEffect;
 use flutterdec_ir::{FunctionIr, IROp};
+use flutterdec_loader::identity::{PointerCompression, SnapshotIdentity};
 use std::collections::{HashMap, HashSet};
 
 /// One vendored `Thread` slot: its displacement, the SDK stub it holds, and
@@ -129,17 +130,16 @@ const PROLOGUE_WINDOW: usize = 48;
 /// The slot number means different things in different SDKs -- `0x100` is
 /// `nullCastErrorSharedWithFpuRegs` in 3.5 and `nullErrorSharedWithFpuRegs` in
 /// 3.12 -- so a wrong table yields a confidently wrong name rather than no
-/// name. Both the version and the pointer mode must therefore be known
-/// positively, and there is no fallback to another version's table and no
-/// nearest-offset match. An unknown version names nothing.
+/// name. The snapshot hash, the pointer mode and the build mode must therefore
+/// match a vendored table exactly, and there is no fallback to another table and
+/// no nearest-offset match. An unknown hash names nothing.
 ///
 /// Ordinary functions are not at risk of a false match: their prologue loads
 /// the stack limit (`0x48` on 3.12, 1,537 of the sampled loads), which is a
 /// thread field and not a member of the stub slot set.
 pub(super) fn shared_stub_names(
     disasm: &[FunctionDisassembly],
-    dart_version: Option<&str>,
-    compressed_pointers: Option<bool>,
+    identity: &SnapshotIdentity,
 ) -> SharedStubNaming {
     // The allocation pass runs first and is deliberately outside every gate
     // below. It needs no vendored slot table and no SDK version: `SizeTagBits`
@@ -171,7 +171,7 @@ pub(super) fn shared_stub_names(
         }
     }
     let allocation_named = names.len();
-    let Some(slots) = stub_slots(dart_version, compressed_pointers) else {
+    let Some(slots) = stub_slots(identity) else {
         return SharedStubNaming::partial("unknown_key", disasm.len(), names, allocation_named);
     };
     let mut shared = 0usize;
@@ -188,9 +188,10 @@ pub(super) fn shared_stub_names(
     // vendored table matches a different number of prologues in the same
     // binary, because the offsets moved, so the observed offset set fingerprints
     // the SDK independently: on the two samples the correct table matches 14
-    // prologues and the other one 7 and 8. If the header's version is not the
-    // best-scoring table, the two disagree and naming tens of thousands of call
-    // sites off the losing table would be a silent mislabel. Refuse instead.
+    // prologues and the other one 7 and 8. If the table the header's hash
+    // selects is not the best-scoring one, the two disagree and naming tens of
+    // thousands of call sites off the losing table would be a silent mislabel.
+    // Refuse instead.
     if !is_best_scoring(disasm, slots) {
         names.retain(|va, _| allocation_stub_class_id_at(disasm, *va));
         return SharedStubNaming::partial("table_disagreement", disasm.len(), names, allocation_named);
@@ -268,7 +269,7 @@ pub(super) struct SharedStubNaming {
     pub(super) effects: HashMap<u64, RuntimeStubEffect>,
     pub(super) status: &'static str,
     /// How many of the names came from the allocation pass, which is independent
-    /// of the shared-stub table and its version gate.
+    /// of the shared-stub table and its hash gate.
     pub(super) allocation_named: usize,
     /// How many functions the prologue scan looked at. Without it
     /// `no_stub_prologues` reads the same whether the binary has no stubs or the
@@ -348,23 +349,24 @@ fn is_best_scoring(disasm: &[FunctionDisassembly], slots: &'static [StubSlot]) -
 /// Every vendored table, for the cross-check above.
 const ALL_STUB_TABLES: &[&[StubSlot]] = &[STUB_SLOTS_3_5, STUB_SLOTS_3_12];
 
-/// The table for a binary, or `None` when either key is unknown. The vendored
-/// rows are from the product ARM64 `DART_COMPRESSED_POINTERS` block, so an
-/// uncompressed binary has no table even on a known version.
-fn stub_slots(
-    dart_version: Option<&str>,
-    compressed_pointers: Option<bool>,
-) -> Option<&'static [StubSlot]> {
-    if compressed_pointers != Some(true) {
+/// The table for a binary, or `None` unless the header proves every fact the
+/// rows depend on. Each table is keyed on the exact snapshot hash it was
+/// corroborated against, because a `Thread` slot moves between SDK builds. The
+/// rows are from the product ARM64 `DART_COMPRESSED_POINTERS` block, and the
+/// hash says nothing about build mode or pointer width (the features string
+/// does), so a non-product or uncompressed build has no table even on a known
+/// hash.
+fn stub_slots(identity: &SnapshotIdentity) -> Option<&'static [StubSlot]> {
+    if identity.pointer_compression != PointerCompression::Compressed
+        || !identity.features.has("product")
+    {
         return None;
     }
-    let version = dart_version?;
-    let mut parts = version.split('.');
-    let major: u32 = parts.next()?.parse().ok()?;
-    let minor: u32 = parts.next()?.parse().ok()?;
-    match (major, minor) {
-        (3, 5) => Some(STUB_SLOTS_3_5),
-        (3, 12) => Some(STUB_SLOTS_3_12),
+    match identity.hash.as_deref()? {
+        // LocalSend 1.17.0 and RustDesk 1.5.3.
+        "80a49c7111088100a233b2ae788e1f48" => Some(STUB_SLOTS_3_5),
+        // Immich 3.1.0.
+        "ace654289f5abc240509fc941453ebc5" => Some(STUB_SLOTS_3_12),
         _ => None,
     }
 }
@@ -638,6 +640,16 @@ fn parse_target_va(target: &str) -> Option<u64> {
 mod tests {
     use super::*;
     use flutterdec_disasm_arm64::AsmInstruction;
+    use flutterdec_loader::identity::{SnapshotKind, TargetArch};
+
+    pub(super) const HASH_3_5: &str = "80a49c7111088100a233b2ae788e1f48";
+    pub(super) const HASH_3_12: &str = "ace654289f5abc240509fc941453ebc5";
+    pub(super) const RELEASE: &str = "product no-code_comments arm64 android compressed-pointers";
+
+    /// The identity the loader reads from a header with `hash` and `features`.
+    pub(super) fn header(hash: &str, features: &str) -> SnapshotIdentity {
+        SnapshotIdentity::from_header(TargetArch::Arm64, hash, SnapshotKind::FullAot, features)
+    }
 
     pub(super) fn ins(va: u64, mnemonic: &str, op_str: &str) -> AsmInstruction {
         AsmInstruction {
@@ -703,7 +715,7 @@ mod tests {
 
         // Control: the scan must actually see the stubs, so that the refusal
         // below is a refusal and not a selector that matches nothing.
-        let right = shared_stub_names(&disasm, Some("3.12.1"), Some(true));
+        let right = shared_stub_names(&disasm, &header(HASH_3_12, RELEASE));
         assert_eq!(right.status, "named");
         assert_eq!(
             right.names.get(&0x2000).map(String::as_str),
@@ -724,7 +736,7 @@ mod tests {
 
         // The 3.12 table matches four prologues here and the 3.5 table one, so
         // asking for 3.5 is contradicted by the binary's own offset set.
-        let wrong = shared_stub_names(&disasm, Some("3.5.0"), Some(true));
+        let wrong = shared_stub_names(&disasm, &header(HASH_3_5, RELEASE));
         assert!(
             wrong.names.is_empty(),
             "a table the offsets contradict must not be used: {:?}",
@@ -740,19 +752,20 @@ mod tests {
     #[test]
     fn a_binary_too_small_to_separate_the_tables_names_nothing() {
         let disasm = vec![stub(0x2000, 0x118)];
-        for version in ["3.12.1", "3.5.0"] {
-            let named = shared_stub_names(&disasm, Some(version), Some(true));
+        for hash in [HASH_3_12, HASH_3_5] {
+            let named = shared_stub_names(&disasm, &header(hash, RELEASE));
             assert!(
                 named.names.is_empty(),
-                "{version} cannot be confirmed by one shared slot: {:?}",
+                "{hash} cannot be confirmed by one shared slot: {:?}",
                 named.names
             );
             assert_eq!(named.status, "table_disagreement");
         }
     }
 
-    /// The vendored rows are from the compressed-pointer block, and an unknown
-    /// SDK has no rows at all. Neither may fall back to a table.
+    /// The vendored rows are from the product, compressed-pointer block of two
+    /// exact snapshot hashes. Any other hash has none, even a neighbouring
+    /// release's, and no case may fall back to a table.
     #[test]
     fn an_unknown_key_names_nothing() {
         let disasm = vec![
@@ -762,21 +775,23 @@ mod tests {
             stub(0x2300, 0x1d8),
         ];
         assert_eq!(
-            shared_stub_names(&disasm, Some("3.12.1"), Some(true)).status,
+            shared_stub_names(&disasm, &header(HASH_3_12, RELEASE)).status,
             "named",
             "control failed: the known key names nothing"
         );
-        for (version, compressed) in [
-            (Some("3.12.1"), Some(false)),
-            (Some("3.12.1"), None),
-            (Some("3.9.0"), Some(true)),
-            (Some("unknown"), Some(true)),
-            (None, Some(true)),
+        for identity in [
+            header(HASH_3_12, "product arm64 android no-compressed-pointers"),
+            header(HASH_3_12, "product arm64 android"),
+            // Same hash, no `product`: not the block the rows came from.
+            header(HASH_3_12, "release arm64 android compressed-pointers"),
+            // A well-formed hash with no vendored table.
+            header("41be3daaabd524b8aa7423bc24584957", RELEASE),
+            SnapshotIdentity::without_header(TargetArch::Arm64, Some(HASH_3_12.to_string())),
         ] {
-            let named = shared_stub_names(&disasm, version, compressed);
+            let named = shared_stub_names(&disasm, &identity);
             assert!(
                 named.names.is_empty(),
-                "({version:?}, {compressed:?}) must name nothing, got {:?}",
+                "{identity:?} must name nothing, got {:?}",
                 named.names
             );
             assert_eq!(named.status, "unknown_key");
@@ -785,7 +800,7 @@ mod tests {
 }
 #[cfg(test)]
 mod window_tests {
-    use super::tests::{ins, stub};
+    use super::tests::{header, ins, stub, HASH_3_12, RELEASE};
     use super::*;
 
     /// A stub whose self-load sits `depth` instructions in, after that many
@@ -826,7 +841,7 @@ mod window_tests {
             stub(0x2200, 0x190),
             stub(0x2300, 0x1d8),
         ];
-        let named = shared_stub_names(&disasm, Some("3.12.1"), Some(true));
+        let named = shared_stub_names(&disasm, &header(HASH_3_12, RELEASE));
         assert!(
             named.names.contains_key(&0x2200),
             "control failed: a shallow stub went unnamed: {:?}",
@@ -842,7 +857,7 @@ mod window_tests {
 }
 #[cfg(test)]
 mod trampoline_tests {
-    use super::tests::{ins, stub};
+    use super::tests::{header, ins, stub, HASH_3_12, RELEASE};
     use super::*;
 
     fn body(entry_va: u64, instrs: Vec<flutterdec_disasm_arm64::AsmInstruction>) -> FunctionDisassembly {
@@ -892,7 +907,7 @@ mod trampoline_tests {
             stub(0x2200, 0x190),
             stub(0x2300, 0x1d8),
         ];
-        let named = shared_stub_names(&disasm, Some("3.12.1"), Some(true));
+        let named = shared_stub_names(&disasm, &header(HASH_3_12, RELEASE));
         assert!(
             named.names.contains_key(&0x2200),
             "control failed: a real stub went unnamed: {:?}",
@@ -1103,15 +1118,16 @@ mod prune_tests {
 
 #[cfg(test)]
 mod allocation_tests {
-    use super::tests::{ins, stub};
+    use super::tests::{header, ins, stub, HASH_3_12, RELEASE};
     use super::*;
+    use flutterdec_loader::identity::TargetArch;
 
     /// A per-class allocation stub materialises
     /// `MakeTagWordForNewSpaceObject(cid, size)` before tail-calling the shared
     /// allocate entry, and the tag's layout is fixed: `SizeTagBits` at bits 8..11
     /// and `ClassIdTag` in the 20 above it, so the class id is
     /// `(tag >> 12) & 0xfffff`. Identical in 3.5 and 3.12, so this needs no
-    /// version gate -- and must not sit behind one.
+    /// hash gate -- and must not sit behind one.
     fn alloc_stub(entry_va: u64, cid: u64, size: u64) -> FunctionDisassembly {
         let tag = (cid << 12) | (size << 8) | 0b1_1100;
         let lo = tag & 0xffff;
@@ -1133,7 +1149,7 @@ mod allocation_tests {
     #[test]
     fn an_allocation_stub_yields_its_class_id() {
         let disasm = vec![alloc_stub(0x7000, 8270, 6)];
-        let named = shared_stub_names(&disasm, Some("3.12.1"), Some(true));
+        let named = shared_stub_names(&disasm, &header(HASH_3_12, RELEASE));
         assert_eq!(
             named.names.get(&0x7000).map(String::as_str),
             Some("allocateClassId8270"),
@@ -1158,14 +1174,14 @@ mod allocation_tests {
     #[test]
     fn allocation_names_survive_a_shared_stub_refusal() {
         let disasm = vec![alloc_stub(0x7000, 8270, 6)];
-        for (version, compressed, expected) in [
-            (Some("3.12.1"), Some(true), "no_stub_prologues"),
-            (Some("9.9.9"), Some(true), "unknown_key"),
-            (Some("3.12.1"), Some(false), "unknown_key"),
-            (None, None, "unknown_key"),
+        for (identity, expected) in [
+            (header(HASH_3_12, RELEASE), "no_stub_prologues"),
+            (header("0123456789abcdef0123456789abcdef", RELEASE), "unknown_key"),
+            (header(HASH_3_12, "product arm64 android no-compressed-pointers"), "unknown_key"),
+            (SnapshotIdentity::without_header(TargetArch::Arm64, None), "unknown_key"),
         ] {
-            let named = shared_stub_names(&disasm, version, compressed);
-            assert_eq!(named.status, expected, "({version:?}, {compressed:?})");
+            let named = shared_stub_names(&disasm, &identity);
+            assert_eq!(named.status, expected, "{identity:?}");
             assert_eq!(
                 named.names.get(&0x7000).map(String::as_str),
                 Some("allocateClassId8270"),
@@ -1183,7 +1199,7 @@ mod allocation_tests {
     fn an_unshifted_pair_is_not_a_tag_word() {
         let mut disasm = vec![alloc_stub(0x7000, 8270, 6), stub(0x2200, 0x190)];
         disasm[0].instructions[1] = ins(0x7004, "movk", "x2, #0x2");
-        let named = shared_stub_names(&disasm, Some("3.12.1"), Some(true));
+        let named = shared_stub_names(&disasm, &header(HASH_3_12, RELEASE));
         assert!(
             !named.names.contains_key(&0x7000),
             "an unshifted movk does not build a tag: {:?}",

@@ -1472,12 +1472,12 @@ string model on both samples.
 
 This is the third model-gated subsystem in this document, after the selector
 annotations and `dispatch.<name>`. Unlike those two it fails loudly:
-`report.json.shared_stub_naming.status` reads `no_stub_prologues` with the version
-and pointer mode still populated, which distinguishes "the table was selected and
-matched nothing" from "the SDK is unknown". Naming shared stubs arguably should
-not depend on the app-function table at all, since they are runtime code reached
-by `bl`; closing that means disassembling call targets outside the model's list,
-which is a loader change rather than a naming one.
+`report.json.shared_stub_naming.status` reads `no_stub_prologues` with the
+snapshot hash and pointer mode still populated, which distinguishes "the table
+was selected and matched nothing" from "the SDK is unknown". Naming shared stubs
+arguably should not depend on the app-function table at all, since they are
+runtime code reached by `bl`; closing that means disassembling call targets
+outside the model's list, which is a loader change rather than a naming one.
 
 ### The version hazard, and two guards
 
@@ -1489,10 +1489,10 @@ site, not some.
 
 So the header is not trusted alone. The binary's own offset set fingerprints the
 SDK: the correct table matches 14 prologues on each sample and the other matches
-7 and 8. If the header's version is not the best-scoring table, naming is
-refused. On an equal score the names themselves are compared, because an equal
-count is not agreement -- a binary with one shared slot separates nothing, and
-that case refuses too.
+7 and 8. If the table the header's hash selects is not the best-scoring one,
+naming is refused. On an equal score the names themselves are compared, because
+an equal count is not agreement -- a binary with one shared slot separates
+nothing, and that case refuses too.
 
 A semantic cross-check was measured and found **insufficient** as a validator:
 call sites of the stub named `nullCastError` are 100% preceded by `cmp` against
@@ -1500,7 +1500,7 @@ NULL_REG on both samples, but so are the sites of `nullError` when the wrong
 table renames them, because both are null-related. It distinguishes null from
 range, not null-cast from null-error. Kept as a measurement, not as a gate.
 
-`report.json.shared_stub_naming` carries `status`, `named`, and the two keys the
+`report.json.shared_stub_naming` carries `status`, `named`, and the keys the
 gate used, so a zero is diagnosable rather than indistinguishable from a feature
 that never ran: `unknown_key`, `no_stub_prologues`, `table_disagreement`, `named`.
 

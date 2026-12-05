@@ -1540,14 +1540,10 @@ pub fn run_decompile(
     // Shared stubs name themselves: each loads its own `Code` object from a
     // fixed `Thread` slot in its prologue, so this is read from the callee
     // rather than inferred from how often it is called. `Exact` for that
-    // reason. Gated on a known (version, pointer mode) and cross-checked
-    // against the binary's own offset set, so an unknown SDK names nothing
-    // instead of naming everything wrong.
-    let stub_naming = shared_stub_names(
-        &disasm,
-        bundle.dart_profile.as_ref().map(|p| p.profile_version.as_str()),
-        bundle.compressed_pointers,
-    );
+    // reason. Gated on the exact (snapshot hash, pointer mode, build mode) a
+    // table was taken from and cross-checked against the binary's own offset
+    // set, so an unknown SDK names nothing instead of naming everything wrong.
+    let stub_naming = shared_stub_names(&disasm, &bundle.identity);
     let shared_stub_naming = SharedStubNamingSummary {
         status: stub_naming.status.to_string(),
         named: stub_naming.names.len(),
@@ -2192,8 +2188,7 @@ pub fn run_decompile(
             "unique": selector_fallback.unique,
             "top": selector_fallback_top
         },
-        // Carries the verified profile id and provenance aliases, not a
-        // semantic SDK release selected from the snapshot hash.
+        // The keys the table gate read, so a refusal is diagnosable.
         "shared_stub_naming": {
             "status": shared_stub_naming.status,
             "named": shared_stub_naming.named,
@@ -2203,8 +2198,8 @@ pub fn run_decompile(
             "noreturn_pruned_blocks": noreturn_prune.blocks_cut,
             "noreturn_pruned_instructions": noreturn_prune.instructions_cut,
             "resolved_backend": resolved_backend.as_str(),
-            "profile_id": bundle.dart_profile.as_ref().map(|p| p.profile_version.clone()),
-            "sdk_aliases": bundle.dart_profile.as_ref().map(|p| p.aliases.clone()),
+            "snapshot_hash": &bundle.snapshot_hash,
+            "product": bundle.identity.features.has("product"),
             "compressed_pointers": bundle.compressed_pointers
         },
         "call_fallback": {
