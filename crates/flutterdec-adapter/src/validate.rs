@@ -912,13 +912,12 @@ fn check_addresses(model: &ProgramModel) -> Check {
         if code.range.size == 0 {
             return Err(ValidationError::EmptyCodeBody { code: code.id.0 });
         }
-        if code.range.end_va().is_none() {
+        let Some(end) = code.range.end_va() else {
             return Err(ValidationError::AddressOverflow {
                 context: "code body range",
                 id: u64::from(code.id.0),
             });
-        }
-        let end = code.range.end_va().expect("checked above");
+        };
         let contained =
             |region: &&InputRegion| region.contains_range(code.range.start_va, code.range.size);
         if !executable.iter().any(contained) {
