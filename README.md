@@ -224,31 +224,25 @@ Start with these files, in this order:
 3. `out/report.json` - what was analyzed and what was recovered
 4. `out/quality.json` - how complete the recovery was
 
-### About the exit code 1 you will probably see
+### About exit code 1
 
 > [!IMPORTANT]
-> **A non-zero exit is expected on a real app, and your artifacts are still written.** The strict
-> quality gate is on by default (`--max-placeholder-ifs 0`), and every real Flutter app contains
-> placeholder `if` statements the decompiler could not fully resolve. The command prints
-> `reasons: placeholder if-count exceeded threshold`, exits `1`, and **still writes every artifact
-> listed above**. Nothing is missing; the gate is reporting a quality measurement, not a failure to
-> decompile.
->
-> Measured on LocalSend 1.17 at the default scope: 501 placeholder ifs across 5,800 pseudocode
-> files, exit 1.
+> **If `decompile` exits 1 with a `reasons:` line, a quality gate tripped and your artifacts are
+> still written.** Nothing is missing; the gate is reporting a quality measurement, not a failure
+> to decompile.
 
-Read your own number rather than guessing one. It is `placeholder_ifs` in `out/quality.json`, and
-it grows with scope. Setting the threshold from that measurement is the point: a huge round number
-silences the gate permanently, whereas a real one still fails when the count **rises**, which is
-the only thing the gate is useful for. Keep the strict default in CI.
+Each gate compares one number in `out/quality.json` with a threshold. Read your own numbers rather
+than guessing. Setting a threshold from that measurement is the point: a huge round number silences
+the gate permanently, whereas a real one still fails when the count **rises**, which is the only
+thing the gate is useful for. Keep the strict defaults in CI.
 
 ```bash
-flutterdec decompile ./app.apk -o ./out            # exits 1, writes everything
-python3 -c "import json;print(json.load(open('out/quality.json'))['placeholder_ifs'])"
-flutterdec decompile ./app.apk -o ./out --max-placeholder-ifs <that number>
+flutterdec decompile ./app.apk -o ./out            # exits 1 if a gate trips, writes everything either way
+python3 -c "import json;q=json.load(open('out/quality.json'));print({k:q[k] for k in ('placeholder_ifs','unresolved_cf','indirect_call_ratio','disassembly_ratio')})"
+flutterdec decompile ./app.apk -o ./out --max-placeholder-ifs <your number>
 ```
 
-The other gates are `--max-unresolved-cf`, `--max-indirect-call-ratio`, and
+The gates are `--max-placeholder-ifs`, `--max-unresolved-cf`, `--max-indirect-call-ratio`, and
 `--min-disassembly-ratio`. See the [CLI reference](docs/cli-reference.md) for their defaults and for
 `--split-records`.
 
@@ -527,9 +521,9 @@ Not sure where to start? Pick a file by question:
 <details>
 <summary><strong><code>decompile</code> exited 1. Did it fail?</strong></summary>
 
-No. The quality gate is reporting a measurement, and all artifacts were written. See
-[About the exit code 1 you will probably see](#about-the-exit-code-1-you-will-probably-see) for how
-to read your own `placeholder_ifs` number and set an honest threshold.
+Not if it printed a `reasons:` line. That is the quality gate reporting a measurement, and all
+artifacts were written. See [About exit code 1](#about-exit-code-1) for how to read your own numbers
+and set honest thresholds.
 
 </details>
 
