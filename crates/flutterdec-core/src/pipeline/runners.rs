@@ -777,6 +777,7 @@ fn collect_selected_bootflow_category_hits(
     category: &str,
     entries: &[BootflowDiscoveryEntry],
     selected_by_entry_va: &HashMap<u64, &FunctionPriorityBreakdown>,
+    addresses: &flutterdec_adapter::model::FunctionAddressIndex,
     any_discovered: &mut HashSet<u64>,
     any_selected: &mut HashSet<u64>,
     hits: &mut Vec<SelectedBootflowHit>,
@@ -788,6 +789,7 @@ fn collect_selected_bootflow_category_hits(
         let Some(target_va) = entry.target_va else {
             continue;
         };
+        let target_va = addresses.body_start_for_entry(target_va).unwrap_or(target_va);
         category_discovered.insert(target_va);
         any_discovered.insert(target_va);
         let Some(selected) = selected_by_entry_va.get(&target_va) else {
@@ -825,9 +827,11 @@ fn collect_selected_bootflow_category_hits(
 }
 
 fn collect_selected_bootflow_hits(
+    model: &ProgramModel,
     selected: &[FunctionPriorityBreakdown],
     bootflow: &BootflowDiscoverySummary,
 ) -> (SelectedBootflowStats, Vec<SelectedBootflowHit>) {
+    let addresses = flutterdec_adapter::model::FunctionAddressIndex::new(model, model.functions.iter());
     let selected_by_entry_va = selected
         .iter()
         .map(|item| (item.entry_va, item))
@@ -841,6 +845,7 @@ fn collect_selected_bootflow_hits(
         "main",
         &bootflow.main,
         &selected_by_entry_va,
+        &addresses,
         &mut any_discovered,
         &mut any_selected,
         &mut hits,
@@ -849,6 +854,7 @@ fn collect_selected_bootflow_hits(
         "runapp",
         &bootflow.runapp,
         &selected_by_entry_va,
+        &addresses,
         &mut any_discovered,
         &mut any_selected,
         &mut hits,
@@ -857,6 +863,7 @@ fn collect_selected_bootflow_hits(
         "deeplink",
         &bootflow.deeplink,
         &selected_by_entry_va,
+        &addresses,
         &mut any_discovered,
         &mut any_selected,
         &mut hits,
@@ -865,6 +872,7 @@ fn collect_selected_bootflow_hits(
         "activity",
         &bootflow.activity,
         &selected_by_entry_va,
+        &addresses,
         &mut any_discovered,
         &mut any_selected,
         &mut hits,
@@ -873,6 +881,7 @@ fn collect_selected_bootflow_hits(
         "bootstrap",
         &bootflow.bootstrap,
         &selected_by_entry_va,
+        &addresses,
         &mut any_discovered,
         &mut any_selected,
         &mut hits,
@@ -1190,7 +1199,7 @@ fn insert_unambiguous_model_symbol(
     candidate: String,
     quality: SymbolNameQuality,
 ) {
-    if ambiguous.contains(&va) || ambiguous.contains(&body_start) {
+    if ambiguous.contains(&va) {
         names.remove(&va);
         names.remove(&body_start);
         qualities.remove(&va);
@@ -1294,6 +1303,22 @@ fn merge_model_function_symbols(
     standard_model_symbol_count
 }
 
+// Display labels at non-callable body starts must not imply callable targets.
+// Symbols outside model bodies (for example runtime stubs) remain available.
+fn call_target_symbols(model: &ProgramModel, symbols: &HashMap<u64, String>) -> HashMap<u64, String> {
+    let bodies: HashSet<_> = model.codes.iter().map(|c| c.range.start_va).collect();
+    let entries: HashSet<_> = model
+        .codes
+        .iter()
+        .flat_map(|c| c.entry_points.iter().map(|e| e.va))
+        .collect();
+    symbols
+        .iter()
+        .filter(|(va, _)| !bodies.contains(*va) || entries.contains(*va))
+        .map(|(va, name)| (*va, name.clone()))
+        .collect()
+}
+
 fn function_matches_target(
     model: &ProgramModel,
     func: &flutterdec_adapter::model::Function,
@@ -1346,7 +1371,7 @@ fn apply_target_function_filter(
             target_label(target)
         );
     }
-    if matches!(target, FunctionTarget::Any(_)) && selected_functions.len() > 1 {
+    if !matches!(target, FunctionTarget::FunctionId(_)) && selected_functions.len() > 1 {
         let preview = selected_functions
             .iter()
             .take(8)
@@ -1709,9 +1734,10 @@ pub fn run_decompile(
     counted_vas.extend(disasm.iter().map(|f| f.entry_va));
     let symbol_quality_counts =
         collect_selected_symbol_quality_counts(&symbol_quality, &counted_vas);
+    let call_symbols = call_target_symbols(&model, &symbol_names);
     let pseudo = emit_program_with_runtime_stubs(
         &ir,
-        &symbol_names,
+        &call_symbols,
         &pool_value_hints,
         &pool_semantic_hints,
         &stub_naming.effects,
@@ -1776,9 +1802,15 @@ pub fn run_decompile(
         None
     };
     let ida_script_stats = if let Some(path) = ida_script_path.as_ref() {
+        let callable_entries = model
+            .codes
+            .iter()
+            .flat_map(|c| c.entry_points.iter().map(|e| e.va))
+            .collect();
         Some(write_ida_symbol_script(
             path,
             &symbol_names,
+            &callable_entries,
             &script_pool_comments,
         )?)
     } else {
@@ -1890,7 +1922,7 @@ pub fn run_decompile(
         .collect::<Vec<_>>();
     let bootflow_discovery = collect_bootflow_discovery(&hints);
     let (selected_bootflow_stats, selected_bootflow_hits) =
-        collect_selected_bootflow_hits(&prioritization_selected, &bootflow_discovery);
+        collect_selected_bootflow_hits(&model, &prioritization_selected, &bootflow_discovery);
     let selected_bootflow_hits_top = selected_bootflow_hits
         .iter()
         .take(20)

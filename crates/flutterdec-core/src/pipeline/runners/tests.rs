@@ -513,14 +513,14 @@
         symbols.insert(0x1010, "RenderErrorBox.\"main\"".to_string());
         let pool_comments = vec![(0x1004, "pool[4584] = surface".to_string())];
 
-        let script = build_ida_symbol_script(&symbols, &pool_comments).expect("script");
+        let script = build_ida_symbol_script(&symbols, &symbols.keys().copied().collect(), &pool_comments).expect("script");
         let first = script.find("(0x1000,").expect("0x1000");
         let second = script.find("(0x2000,").expect("0x2000");
         assert!(first < second, "entries should be sorted by VA");
         assert!(script.contains("RenderErrorBox.\\\"main\\\""));
         assert!(script.contains("ida_name.set_name"));
         assert!(script.contains(r#"name = f"{base_name}__entry_{va:x}""#));
-        assert!(script.contains("if ida_funcs.get_func(va) is not None:"));
+        assert!(script.contains("if va not in CALLABLE_ENTRIES or ida_funcs.get_func(va) is not None:"));
         assert!(script.contains("idc.set_cmt(va, text, 0)"));
     }
 
@@ -1337,7 +1337,7 @@
             }],
         };
 
-        let (stats, hits) = collect_selected_bootflow_hits(&selected, &bootflow);
+        let (stats, hits) = collect_selected_bootflow_hits(&test_model(vec![], vec![], vec![], ordinal_pool(vec![])), &selected, &bootflow);
         assert_eq!(stats.main.discovered, 2);
         assert_eq!(stats.main.selected, 1);
         assert_eq!(stats.runapp.discovered, 1);
@@ -2404,8 +2404,14 @@
                     "a body start without an entry point matched: {:?}",
                     model.codes
                 );
-                let (_, stats) = apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1028)).unwrap();
-                assert_eq!(stats.matched_count, if shared { 2 } else { 1 });
+                let result = apply_target_function_filter(
+                    &model, &model, FunctionTarget::EntryVa(0x1028),
+                );
+                if shared {
+                    assert!(result.unwrap_err().to_string().contains("is ambiguous"));
+                } else {
+                    assert_eq!(result.unwrap().1.matched_count, 1);
+                }
             }
         }
     }
@@ -2749,14 +2755,14 @@
 
     #[test]
     fn ida_script_executes_aliases_and_respects_existing_function_bodies() {
-        let symbols = HashMap::from([(0x1000, "same-name".into()), (0x1010, "same_name".into()), (0x2000, "new_function".into())]);
-        let script = build_ida_symbol_script(&symbols, &[]).unwrap();
+        let symbols = HashMap::from([(0x1000, "same-name".into()), (0x1010, "same_name".into()), (0x2000, "new_function".into()), (0x9000, "body_only".into())]);
+        let script = build_ida_symbol_script(&symbols, &std::collections::BTreeSet::from([0x1000, 0x1010, 0x2000]), &[]).unwrap();
         let setup = r#"
 import sys, types
 calls, added, instructions = [], [], []
 def set_name(va, name, flags):
     calls.append((va, name))
-    if va == 0x1010:
+    if va in (0x1010, 0x9000):
         return False
     return va != 0x2000 or sum(addr == va for addr, _ in calls) > 1
 sys.modules['ida_name'] = types.SimpleNamespace(SN_NOWARN=1, SN_NOCHECK=2, set_name=set_name)
@@ -2764,7 +2770,7 @@ sys.modules['ida_funcs'] = types.SimpleNamespace(get_func=lambda va: object() if
 sys.modules['idc'] = types.SimpleNamespace(create_insn=instructions.append, set_cmt=lambda *args: None)
 "#;
         let assertions = r#"
-assert calls == [(0x1000, 'same_name'), (0x1010, 'same_name__entry_1010'), (0x2000, 'new_function'), (0x2000, 'new_function')], calls
+assert calls == [(0x1000, 'same_name'), (0x1010, 'same_name__entry_1010'), (0x2000, 'new_function'), (0x2000, 'new_function'), (0x9000, 'body_only')], calls
 assert added == [0x2000], added
 assert instructions == [0x2000], instructions
 "#;
@@ -2773,4 +2779,169 @@ assert instructions == [0x2000], instructions
         std::fs::write(&path, format!("{setup}\n{script}\n{assertions}")).unwrap();
         let result = std::process::Command::new("python3").arg(path).output().expect("python3 for generated IDA script test");
         assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    }
+
+    #[test]
+    fn an_unshared_sibling_entry_retains_its_symbol_in_either_order() {
+        for reverse in [false, true] {
+            let mut model = test_model(
+                vec![],
+                vec![],
+                vec![
+                    fun(1, named("first"), None, 0x1010, 0x40),
+                    fun(2, named("second"), None, 0x1020, 0x40),
+                ],
+                ordinal_pool(vec![]),
+            );
+            model.codes[0].entry_points = vec![
+                CodeEntryPoint::new(0x1028, CodeEntryPointKind::Entry),
+                CodeEntryPoint::new(0x1030, CodeEntryPointKind::Unchecked),
+            ];
+            model.codes[1].entry_points =
+                vec![CodeEntryPoint::new(0x1028, CodeEntryPointKind::Entry)];
+            if reverse {
+                model.functions.reverse();
+            }
+            let mut names = HashMap::new();
+            let mut quality = HashMap::new();
+            merge_model_function_symbols(&model, &model, &[], false, &mut names, &mut quality);
+            assert_eq!(names[&0x1030], "first");
+            assert_eq!(quality[&0x1030], SymbolNameQuality::Exact);
+            for va in [0x1010, 0x1020, 0x1028] {
+                assert!(!names.contains_key(&va));
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_shared_entry_requires_an_id_selector() {
+        let mut model = test_model(
+            vec![],
+            vec![],
+            vec![fun(7, named("first"), None, 0x1010, 0x40)],
+            ordinal_pool(vec![]),
+        );
+        model.codes[0].entry_points = vec![CodeEntryPoint::new(0x1028, CodeEntryPointKind::Entry)];
+        let mut alias = model.functions[0].clone();
+        alias.id = FunctionId(8);
+        model.functions.push(alias);
+        let err = apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1028))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("target va:0x1028 is ambiguous"));
+        assert!(err.contains("id=7 body_va=0x1010"));
+        assert!(
+            apply_target_function_filter(&model, &model, FunctionTarget::FunctionId(7)).is_ok()
+        );
+    }
+
+    #[test]
+    fn bootflow_coverage_normalizes_entries_without_double_counting_bodies() {
+        let mut model = test_model(
+            vec![],
+            vec![],
+            vec![fun(1, named("handler"), None, 0x6000, 0x40)],
+            ordinal_pool(vec![]),
+        );
+        model.codes[0].entry_points = vec![CodeEntryPoint::new(0x6008, CodeEntryPointKind::Entry)];
+        let entry = |va| BootflowDiscoveryEntry {
+            kind: "pool".into(),
+            provenance: "derived".into(),
+            source: "adapter".into(),
+            selector: "onNewIntent".into(),
+            target_va: Some(va),
+            owner_class: None,
+            library_uri: None,
+            detail: String::new(),
+        };
+        let discovery = BootflowDiscoverySummary {
+            main: vec![],
+            runapp: vec![],
+            deeplink: vec![entry(0x6008), entry(0x6000), entry(0x9000)],
+            activity: vec![],
+            bootstrap: vec![],
+        };
+        let selected = [FunctionPriorityBreakdown {
+            function_id: 1,
+            function_name: Some("handler".into()),
+            owner_class: None,
+            library_uri: None,
+            entry_va: 0x6000,
+            total_score: 1,
+            components: vec![],
+        }];
+        let (stats, hits) = collect_selected_bootflow_hits(&model, &selected, &discovery);
+        assert_eq!(stats.deeplink.discovered, 2);
+        assert_eq!(stats.deeplink.selected, 1);
+        assert_eq!(stats.any.discovered, 2);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].target_va, 0x6000);
+    }
+
+    #[test]
+    fn body_labels_do_not_resolve_calls_but_explicit_entries_and_external_symbols_do() {
+        use flutterdec_ir::{BasicBlock, FunctionIr, IROp, LlirInstr};
+        let mut model = test_model(
+            vec![],
+            vec![],
+            vec![fun(1, named("bodyLabel"), None, 0x1010, 0x40)],
+            ordinal_pool(vec![]),
+        );
+        model.codes[0].entry_points = vec![CodeEntryPoint::new(0x1028, CodeEntryPointKind::Entry)];
+        let labels = HashMap::from([
+            (0x1010, "bodyLabel".into()),
+            (0x1028, "callableName".into()),
+            (0x9000, "externalStub".into()),
+        ]);
+        let targets = call_target_symbols(&model, &labels);
+        assert_eq!(labels[&0x1010], "bodyLabel");
+        let ir = FunctionIr {
+            function_id: 2,
+            name: "displayName".into(),
+            entry_va: 0x2000,
+            blocks: vec![BasicBlock {
+                id: 0,
+                start_va: 0x2000,
+                instrs: vec![
+                    LlirInstr {
+                        va: 0x2000,
+                        op: IROp::Call,
+                        src: "bl #0x1010".into(),
+                        target: "0x1010".into(),
+                    },
+                    LlirInstr {
+                        va: 0x2004,
+                        op: IROp::Call,
+                        src: "bl #0x1028".into(),
+                        target: "0x1028".into(),
+                    },
+                    LlirInstr {
+                        va: 0x2008,
+                        op: IROp::Call,
+                        src: "bl #0x9000".into(),
+                        target: "0x9000".into(),
+                    },
+                    LlirInstr {
+                        va: 0x200c,
+                        op: IROp::Return,
+                        src: "ret".into(),
+                        target: String::new(),
+                    },
+                ],
+                preds: vec![],
+                succs: vec![],
+            }],
+        };
+        let artifacts = emit_program_with_runtime_stubs(
+            &[ir],
+            &targets,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
+        let out = &artifacts[0];
+        assert!(out.source.contains("dynamic displayName("));
+        assert!(!out.source.contains("bodyLabel("));
+        assert!(out.source.contains("callableName("), "{}", out.source);
+        assert!(out.source.contains("externalStub("));
     }
