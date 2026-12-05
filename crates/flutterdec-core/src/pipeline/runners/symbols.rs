@@ -470,8 +470,8 @@ fn build_function_metadata_lookup(
     model: &ProgramModel,
 ) -> (HashMap<u64, FunctionMetadata>, HashSet<u64>) {
     let mut out = HashMap::new();
-    let mut declarations = HashMap::new();
-    let mut ambiguous = HashSet::new();
+    let addresses = flutterdec_adapter::model::FunctionAddressIndex::new(model, model.functions.iter());
+    let ambiguous = addresses.ambiguous_addresses().into_iter().collect::<HashSet<_>>();
     for f in &model.functions {
         let meta = (
             f.name_text().map(str::to_string),
@@ -479,25 +479,13 @@ fn build_function_metadata_lookup(
             model.owner_library_uri(f).map(str::to_string),
         );
         let Some(code) = model.code(f.code_id) else { continue };
-        // Model-name hints target body starts, even when those starts are not
-        // callable entries. Include them in ambiguity checks, but only publish
-        // function metadata at explicitly recorded callable entries.
-        let targets = std::iter::once((code.range.start_va, false))
-            .chain(code.entry_points.iter().map(|entry| (entry.va, true)));
-        for (va, is_callable_entry) in targets {
-            if ambiguous.contains(&va) {
-                continue;
-            }
-            // Equal display names do not identify a declaration. Repeated entry
-            // kinds for one FunctionId are fine; another declaration is ambiguous,
-            // whether it references the same CodeId or a different overlapping body.
-            let declaration = declarations.entry(va).or_insert(f.id);
-            if *declaration != f.id {
-                out.remove(&va);
-                ambiguous.insert(va);
-                continue;
-            }
-            if is_callable_entry {
+        // Pool targets may refer to a body start even when it is not callable.
+        // This lookup supplies descriptive metadata only; call resolution uses
+        // the explicit entry-point set in FunctionAddressIndex.
+        let targets = std::iter::once(code.range.start_va)
+            .chain(code.entry_points.iter().map(|entry| entry.va));
+        for va in targets {
+            if !addresses.is_ambiguous(va) {
                 out.entry(va).or_insert_with(|| meta.clone());
             }
         }

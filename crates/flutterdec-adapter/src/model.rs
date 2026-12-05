@@ -1,25 +1,13 @@
 //! ProgramModel v5: the only model contract the host accepts.
 //!
-//! v2 through v4 were shaped so that "recovered nothing" and "recovered everything"
-//! serialized the same way. Every name was a required `String`, every reference
-//! was a display string matched by equality, and there was no place to say how
-//! well anything was known, so an adapter that could not read a snapshot still
-//! had to emit *something* and the core could not tell what it was looking at.
+//! v2 and v3 were shaped so that "recovered nothing" and "recovered everything"
+//! serialized the same way. v4 made names optional, references typed, and
+//! provenance and per-domain capabilities explicit. v5 adds shared code bodies
+//! and callable entry points without repeating body metadata on each declaration.
 //!
-//! v5 fixes that structurally rather than by convention and models callable entry
-//! points separately from shared code bodies:
-//!
-//! * Unknown is representable. Names are `Option`, so an unnamed function is a
-//!   function with no name rather than a function named `main`.
-//! * Every recovered fact carries [`Provenance`], and per-domain
-//!   [`Capabilities`] say whether the domain is complete, partial, or
-//!   unavailable. A model that claims a complete domain and fills it with
-//!   guesses contradicts itself and is rejected.
-//! * References are typed ids, so they can be checked, rather than strings that
-//!   silently fail to match.
-//! * The model records who produced it, what it observed, and which
-//!   compatibility record authorized it, so the host can verify that the adapter
-//!   answered the question it was asked.
+//! A function declaration references one [`Code`] by id. Each code body carries
+//! its range and the unique set of callable addresses; one address can have
+//! several entry-point kinds. A body start is not assumed to be callable.
 //!
 //! Structural well-formedness is what this module owns. Semantic invariants that
 //! need the host's own view of the world live in [`crate::validate`].
@@ -28,10 +16,10 @@ use crate::primitives::Sha256Digest;
 use flutterdec_loader::identity::SnapshotIdentity;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 
-/// The only accepted model version. v2 through v4 are rejected, not migrated.
+/// The only accepted model version. A v4 document is rejected, not migrated.
 pub const MODEL_VERSION: u32 = 5;
 
 /// How well a single recovered fact is known.
@@ -469,33 +457,48 @@ pub struct Class {
 #[serde(deny_unknown_fields)]
 pub struct Function {
     pub id: FunctionId,
-    /// `None` when no name was recovered. A function still has a code range.
+    /// `None` when no name was recovered.
     pub name: Option<Name>,
     /// `None` when the owning class was not recovered, or the function has none.
     pub owner: Option<ClassId>,
     pub code_id: CodeId,
-    pub code: CodeRange,
-    /// Start address of the executable region the code lives in. Redundant with
-    /// the region table by design: a mismatch means the producer and the host
-    /// disagree about the address space.
-    pub code_section_va: u64,
-    /// Provenance of the code range, independently of the name's.
-    pub provenance: Provenance,
 }
 
-/// A callable address belonging to a machine-code body.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// One callable address belonging to a machine-code body.
+///
+/// Several entry-point kinds can share an address; the kinds are grouped here
+/// so the address appears only once in the canonical model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CodeEntryPoint {
-    pub kind: CodeEntryPointKind,
     pub va: u64,
+    pub kinds: Vec<CodeEntryPointKind>,
+}
+
+impl CodeEntryPoint {
+    pub fn new(va: u64, kind: CodeEntryPointKind) -> Self {
+        Self {
+            va,
+            kinds: vec![kind],
+        }
+    }
+
+    pub fn add_kind(&mut self, kind: CodeEntryPointKind) {
+        if !self.kinds.contains(&kind) {
+            self.kinds.push(kind);
+            self.kinds.sort_unstable();
+        }
+    }
+
+    pub fn has_kind(&self, kind: CodeEntryPointKind) -> bool {
+        self.kinds.contains(&kind)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CodeEntryPointKind {
     Entry,
-    SwitchableCallMiss,
     Monomorphic,
     Unchecked,
     MonomorphicUnchecked,
@@ -764,6 +767,113 @@ impl ProgramModel {
     }
 }
 
+/// A canonical view of addresses declared by functions and code bodies.
+///
+/// All consumers use this index for ambiguity decisions so a shared callable
+/// address has one rule across symbol emission, metadata lookup, and call
+/// target recovery. Multiple declarations at an address are ambiguous even
+/// when they point to the same body; a name cannot identify one declaration.
+#[derive(Debug, Clone, Default)]
+pub struct FunctionAddressIndex {
+    addresses: HashMap<u64, AddressAssociations>,
+    callable_entries: HashSet<u64>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct AddressAssociations {
+    function_id: Option<FunctionId>,
+    multiple_functions: bool,
+    code_id: Option<CodeId>,
+    multiple_codes: bool,
+    body_start: Option<u64>,
+    other_body_starts: Option<HashSet<u64>>,
+}
+
+impl AddressAssociations {
+    fn add(&mut self, function_id: FunctionId, code_id: CodeId, body_start: u64) {
+        match self.function_id {
+            Some(existing) if existing != function_id => self.multiple_functions = true,
+            None => self.function_id = Some(function_id),
+            _ => {}
+        }
+        match self.code_id {
+            Some(existing) if existing != code_id => self.multiple_codes = true,
+            None => self.code_id = Some(code_id),
+            _ => {}
+        }
+        match self.body_start {
+            Some(existing) if existing != body_start => {
+                let starts = self
+                    .other_body_starts
+                    .get_or_insert_with(|| HashSet::from([existing]));
+                starts.insert(body_start);
+            }
+            None => self.body_start = Some(body_start),
+            _ => {}
+        }
+    }
+
+    fn is_ambiguous(&self) -> bool {
+        self.multiple_functions || self.multiple_codes || self.other_body_starts.is_some()
+    }
+}
+
+impl FunctionAddressIndex {
+    pub fn new<'a>(
+        model: &ProgramModel,
+        functions: impl IntoIterator<Item = &'a Function>,
+    ) -> Self {
+        let mut index = Self::default();
+        for function in functions {
+            let Some(code) = model.code(function.code_id) else {
+                continue;
+            };
+            for (va, callable) in std::iter::once((code.range.start_va, false))
+                .chain(code.entry_points.iter().map(|entry| (entry.va, true)))
+            {
+                index.addresses.entry(va).or_default().add(
+                    function.id,
+                    code.id,
+                    code.range.start_va,
+                );
+                if callable {
+                    index.callable_entries.insert(va);
+                }
+            }
+        }
+        index
+    }
+
+    pub fn is_ambiguous(&self, va: u64) -> bool {
+        self.addresses
+            .get(&va)
+            .is_some_and(AddressAssociations::is_ambiguous)
+    }
+
+    pub fn ambiguous_addresses(&self) -> BTreeSet<u64> {
+        let mut ambiguous = BTreeSet::new();
+        for (va, associations) in &self.addresses {
+            if self.is_ambiguous(*va) {
+                ambiguous.insert(*va);
+                if let Some(body_start) = associations.body_start {
+                    ambiguous.insert(body_start);
+                }
+                if let Some(body_starts) = &associations.other_body_starts {
+                    ambiguous.extend(body_starts.iter().copied());
+                }
+            }
+        }
+        ambiguous
+    }
+
+    pub fn body_start_for_entry(&self, va: u64) -> Option<u64> {
+        if !self.callable_entries.contains(&va) || self.is_ambiguous(va) {
+            return None;
+        }
+        self.addresses.get(&va)?.body_start
+    }
+}
+
 fn level_enum() -> Value {
     json!({ "type": "string", "enum": ["complete", "partial", "unavailable"] })
 }
@@ -893,26 +1003,15 @@ pub fn schema() -> Value {
             "name": { "oneOf": [name, { "type": "null" }] },
             "owner": { "type": ["integer", "null"], "minimum": 0, "maximum": 4294967295u32 },
             "code_id": { "type": "integer", "minimum": 0, "maximum": 4294967295u32 },
-            "code": code_range,
-            "code_section_va": u64_schema(),
-            "provenance": provenance_enum(),
         }),
-        vec![
-            "id",
-            "name",
-            "owner",
-            "code_id",
-            "code",
-            "code_section_va",
-            "provenance",
-        ],
+        vec!["id", "name", "owner", "code_id"],
     );
     let entry_point = object(
         json!({
-            "kind": { "type": "string", "enum": ["entry", "switchable_call_miss", "monomorphic", "unchecked", "monomorphic_unchecked"] },
             "va": u64_schema(),
+            "kinds": { "type": "array", "items": { "type": "string", "enum": ["entry", "monomorphic", "unchecked", "monomorphic_unchecked"] } },
         }),
-        vec!["kind", "va"],
+        vec!["va", "kinds"],
     );
     let code = object(
         json!({

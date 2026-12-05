@@ -23,8 +23,7 @@ pub fn produce_functions_info(
 
     let first_entry_with_code = snapshot.instruction_table.first_entry_with_code();
     let instruction_table_len = snapshot.instruction_table.len();
-    let mut code_entries: std::collections::BTreeMap<CodeId, Vec<CodeEntryPoint>> =
-        std::collections::BTreeMap::new();
+    let mut codes: std::collections::BTreeMap<CodeId, Code> = std::collections::BTreeMap::new();
     for (index, function) in function_cluster.objs.iter().enumerate() {
         if function.code_index == 0 {
             continue;
@@ -76,17 +75,6 @@ pub fn produce_functions_info(
             );
 
             let payload_start = snapshot.instruction_table.pc_offset_at(table_index)?;
-            if code.has_monomorphic_entrypoint {
-                let va = instructions
-                    .image_va
-                    .checked_add(payload_start)
-                    .ok_or_else(|| anyhow::anyhow!("Switchable-call-miss address overflow"))?;
-                entries_for_function.push(CodeEntryPoint {
-                    kind: CodeEntryPointKind::SwitchableCallMiss,
-                    va,
-                });
-            }
-
             for (kind, offset) in [
                 (CodeEntryPointKind::Entry, code.entry_point),
                 (
@@ -104,7 +92,7 @@ pub fn produce_functions_info(
                         .image_va
                         .checked_add(offset)
                         .ok_or_else(|| anyhow::anyhow!("Code entry-point address overflow"))?;
-                    entries_for_function.push(CodeEntryPoint { kind, va });
+                    entries_for_function.push(CodeEntryPoint::new(va, kind));
                 }
             }
 
@@ -149,23 +137,34 @@ pub fn produce_functions_info(
             .checked_add(entry_offset)
             .ok_or_else(|| anyhow::anyhow!("Function entry virtual address overflow"))?;
         if entries_for_function.is_empty() {
-            entries_for_function.push(CodeEntryPoint {
-                kind: CodeEntryPointKind::Entry,
-                va: entry_va,
-            });
+            entries_for_function.push(CodeEntryPoint::new(entry_va, CodeEntryPointKind::Entry));
         }
         let code_id = CodeId(function.code_index);
-        let body_entries = code_entries.entry(code_id).or_default();
+        let body = codes.entry(code_id).or_insert_with(|| Code {
+            id: code_id,
+            range: CodeRange {
+                start_va: entry_va,
+                size: instructions_length,
+            },
+            code_section_va: instructions.image_va,
+            provenance: Provenance::Derived,
+            entry_points: Vec::new(),
+        });
         for point in entries_for_function {
-            if !body_entries.contains(&point) {
-                body_entries.push(point);
+            if let Some(existing) = body.entry_points.iter_mut().find(|e| e.va == point.va) {
+                for kind in point.kinds {
+                    existing.add_kind(kind);
+                }
+            } else {
+                body.entry_points.push(point);
             }
         }
+        body.entry_points.sort_by_key(|point| point.va);
 
         /* for code objects we can return three ranges:
             let P = payload_start = instruction_table(first_entry_with_code + code_cluster_index).pc_offset
             S = length of the instructions in bytes and E = end of instructions
-            1. SwitchableCallMiss entry: [P, E = P + S]
+            1. Payload/body start: [P, E = P + S]
             2. Monomorphic entry: [P + 8, E = P + S]
             3. Polymorphic entry: [P + 24, E = P + S]
 
@@ -176,27 +175,11 @@ pub fn produce_functions_info(
             name: func_name,
             owner: func_owner_class,
             code_id,
-            code: CodeRange {
-                start_va: entry_va,
-                size: instructions_length,
-            },
-            code_section_va: instructions.image_va,
-            provenance: Provenance::Derived,
         };
         functions_info.push(function_info);
     }
 
     model.functions = functions_info;
-    let mut codes = std::collections::BTreeMap::new();
-    for function in &model.functions {
-        codes.entry(function.code_id).or_insert_with(|| Code {
-            id: function.code_id,
-            range: function.code,
-            code_section_va: function.code_section_va,
-            provenance: function.provenance,
-            entry_points: code_entries.remove(&function.code_id).unwrap_or_default(),
-        });
-    }
     model.codes = codes.into_values().collect();
     Ok(())
 }

@@ -81,10 +81,7 @@
             hardware_pool(vec![]),
         );
         for code in &mut model.codes {
-            code.entry_points = vec![CodeEntryPoint {
-                kind: CodeEntryPointKind::Monomorphic,
-                va: 0x1030,
-            }];
+            code.entry_points = vec![CodeEntryPoint::new(0x1030, CodeEntryPointKind::Monomorphic)];
         }
         let mut names = std::collections::HashMap::new();
         let mut qualities = std::collections::HashMap::new();
@@ -145,16 +142,21 @@
         owner: Option<u32>,
         start_va: u64,
         size: u64,
-    ) -> Function {
-        Function {
+    ) -> (Function, Code) {
+        let function = Function {
             id: FunctionId(id),
             name,
             owner: owner.map(ClassId),
             code_id: CodeId(id),
-            code: CodeRange { start_va, size },
+        };
+        let code = Code {
+            id: function.code_id,
+            range: CodeRange { start_va, size },
             code_section_va: start_va,
             provenance: Provenance::Exact,
-        }
+            entry_points: vec![CodeEntryPoint::new(start_va, CodeEntryPointKind::Entry)],
+        };
+        (function, code)
     }
 
     fn named(text: &str) -> Option<Name> {
@@ -230,30 +232,12 @@
     fn test_model(
         libraries: Vec<Library>,
         classes: Vec<Class>,
-        functions: Vec<Function>,
+        functions_with_codes: Vec<(Function, Code)>,
         object_pool: ObjectPool,
     ) -> ProgramModel {
         let digest = Sha256Digest::of(b"core fixture");
-        let codes = functions
-            .iter()
-            .map(|f| {
-                (
-                    f.code_id,
-                    Code {
-                        id: f.code_id,
-                        range: f.code,
-                        code_section_va: f.code_section_va,
-                        provenance: f.provenance,
-                        entry_points: vec![CodeEntryPoint {
-                            kind: CodeEntryPointKind::Entry,
-                            va: f.code.start_va,
-                        }],
-                    },
-                )
-            })
-            .collect::<std::collections::BTreeMap<_, _>>()
-            .into_values()
-            .collect();
+        let (functions, mut codes): (Vec<_>, Vec<_>) = functions_with_codes.into_iter().unzip();
+        codes.sort_by_key(|code| code.id);
         ProgramModel {
             model_version: MODEL_VERSION,
             producer: Producer {
@@ -526,6 +510,7 @@
         let mut symbols = HashMap::new();
         symbols.insert(0x2000, "sub_2000".to_string());
         symbols.insert(0x1000, "RenderErrorBox.\"main\"".to_string());
+        symbols.insert(0x1010, "RenderErrorBox.\"main\"".to_string());
         let pool_comments = vec![(0x1004, "pool[4584] = surface".to_string())];
 
         let script = build_ida_symbol_script(&symbols, &pool_comments).expect("script");
@@ -534,6 +519,8 @@
         assert!(first < second, "entries should be sorted by VA");
         assert!(script.contains("RenderErrorBox.\\\"main\\\""));
         assert!(script.contains("ida_name.set_name"));
+        assert!(script.contains(r#"name = f"{base_name}__entry_{va:x}""#));
+        assert!(script.contains("if ida_funcs.get_func(va) is not None:"));
         assert!(script.contains("idc.set_cmt(va, text, 0)"));
     }
 
@@ -761,6 +748,7 @@
             fun(4, None, None, 0x1030, 16),
             fun(5, None, None, 0x1040, 16),
         ];
+        let functions = functions.into_iter().map(|(function, _)| function).collect::<Vec<_>>();
         let stats = collect_function_name_provenance_stats(&functions);
         assert_eq!(stats.exact, 1);
         assert_eq!(stats.derived, 1);
@@ -1931,7 +1919,7 @@
     fn validatable_model(
         libraries: Vec<Library>,
         classes: Vec<Class>,
-        functions: Vec<Function>,
+        functions_with_codes: Vec<(Function, Code)>,
         object_pool: ObjectPool,
         capabilities: Capabilities,
         diagnostics: Vec<Diagnostic>,
@@ -1987,26 +1975,8 @@
                 executable: true,
             },
         ];
-        let codes = functions
-            .iter()
-            .map(|f| {
-                (
-                    f.code_id,
-                    Code {
-                        id: f.code_id,
-                        range: f.code,
-                        code_section_va: f.code_section_va,
-                        provenance: f.provenance,
-                        entry_points: vec![CodeEntryPoint {
-                            kind: CodeEntryPointKind::Entry,
-                            va: f.code.start_va,
-                        }],
-                    },
-                )
-            })
-            .collect::<std::collections::BTreeMap<_, _>>()
-            .into_values()
-            .collect();
+        let (functions, mut codes): (Vec<_>, Vec<_>) = functions_with_codes.into_iter().unzip();
+        codes.sort_by_key(|code| code.id);
         let model = ProgramModel {
             model_version: MODEL_VERSION,
             producer: producer.clone(),
@@ -2099,7 +2069,7 @@
         for hint in hints.iter() {
             if let Some(va) = hint.target_va {
                 assert!(
-                    model.functions.iter().any(|f| f.code.start_va == va),
+                    model.functions.iter().any(|f| model.code(f.code_id).is_some_and(|code| code.range.start_va == va)),
                     "a hint points at {va:#x}, which is not a recovered code range"
                 );
             }
@@ -2113,19 +2083,17 @@
             vec![cls(0, "MainActivity", Some(0))],
             vec![
                 fun(0, named("main"), Some(0), 0x2000, 0x10),
-                Function {
+                (Function {
                     id: FunctionId(1),
                     name: named("onNewIntent"),
                     owner: Some(ClassId(0)),
                     code_id: CodeId(1),
-                    code: CodeRange {
-                        start_va: 0x2010,
-                        size: 0x10,
-                    },
+                }, Code {
+                    id: CodeId(1), range: CodeRange { start_va: 0x2010, size: 0x10 },
                     // The section base is the region's, not the function's.
-                    code_section_va: 0x2000,
-                    provenance: Provenance::Exact,
-                },
+                    code_section_va: 0x2000, provenance: Provenance::Exact,
+                    entry_points: vec![CodeEntryPoint::new(0x2010, CodeEntryPointKind::Entry)],
+                }),
             ],
             ObjectPool {
                 index_space: PoolIndexSpace::Hardware,
@@ -2175,18 +2143,18 @@
                 provenance: Provenance::Heuristic,
             }],
             Vec::new(),
-            vec![Function {
+            vec![(Function {
                 id: FunctionId(0),
                 name: None,
                 owner: None,
                 code_id: CodeId(0),
-                code: CodeRange {
-                    start_va: 0x2000,
-                    size: 0x10,
-                },
+            }, Code {
+                id: CodeId(0),
+                range: CodeRange { start_va: 0x2000, size: 0x10 },
                 code_section_va: 0x2000,
                 provenance: Provenance::Heuristic,
-            }],
+                entry_points: vec![CodeEntryPoint::new(0x2000, CodeEntryPointKind::Entry)],
+            })],
             ObjectPool {
                 index_space: PoolIndexSpace::Ordinal,
                 geometry: None,
@@ -2343,7 +2311,7 @@
                 for reverse in [false, true] {
                     let mut second = fun(1, named("main"), Some(if same_owner { 0 } else { 1 }), 0x1010, 0x40);
                     if shared_body {
-                        second.code_id = CodeId(0);
+                        second.0.code_id = CodeId(0);
                     }
                     let mut model = test_model(
                         vec![lib(0, "package:app/binding.dart")],
@@ -2355,10 +2323,7 @@
                         ]),
                     );
                     for code in &mut model.codes {
-                        code.entry_points.push(CodeEntryPoint {
-                            kind: CodeEntryPointKind::Monomorphic,
-                            va: 0x1028,
-                        });
+                        code.entry_points.push(CodeEntryPoint::new(0x1028, CodeEntryPointKind::Monomorphic));
                     }
                     if reverse {
                         model.functions.reverse();
@@ -2380,11 +2345,11 @@
     }
 
     #[test]
-    fn shared_body_start_without_a_callable_entry_cannot_regain_owner_from_hints() {
+    fn body_start_metadata_does_not_make_it_callable_or_resolve_ambiguous_aliases() {
         for shared in [true, false] {
             for reverse in [false, true] {
                 let mut second = fun(1, named("main"), Some(1), 0x1010, 0x40);
-                second.code_id = CodeId(0);
+                second.0.code_id = CodeId(0);
                 let mut functions = vec![fun(0, named("main"), Some(0), 0x1010, 0x40)];
                 if shared {
                     functions.push(second);
@@ -2401,10 +2366,7 @@
                         pool_selector(8, "poolSelector", 0x1028),
                     ]),
                 );
-                model.codes[0].entry_points = vec![CodeEntryPoint {
-                    kind: CodeEntryPointKind::Monomorphic,
-                    va: 0x1028,
-                }];
+                model.codes[0].entry_points = vec![CodeEntryPoint::new(0x1028, CodeEntryPointKind::Monomorphic)];
                 let mut hints = ProgramHints::default();
                 collect_model_name_hints(&model, &mut hints);
                 assert!(hints.iter().any(|hint| hint.target_va == Some(0x1010) && hint.owner_class.is_some() && hint.library_uri.is_some()));
@@ -2417,11 +2379,31 @@
                     assert_eq!(hint.library_uri.as_deref(), if shared { None } else { Some("package:one/main.dart") });
                 }
 
-                // A body start is checked for ambiguity without inventing a callable entry.
+                // A unique body start retains descriptive metadata, but never
+                // becomes a callable entry just because it starts the body.
                 let without_hints = build_pool_semantic_hints(&model, &ProgramHints::default());
-                assert_eq!(without_hints[&7].owner_class, None);
-                assert_eq!(without_hints[&7].library_uri, None);
-                assert!(apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1010)).is_err());
+                assert_eq!(
+                    without_hints[&7].owner_class.as_deref(),
+                    if shared { None } else { Some("FirstOwner") }
+                );
+                assert_eq!(
+                    without_hints[&7].library_uri.as_deref(),
+                    if shared {
+                        None
+                    } else {
+                        Some("package:one/main.dart")
+                    }
+                );
+                assert!(
+                    apply_target_function_filter(
+                        &model,
+                        &model,
+                        FunctionTarget::EntryVa(0x1010)
+                    )
+                    .is_err(),
+                    "a body start without an entry point matched: {:?}",
+                    model.codes
+                );
                 let (_, stats) = apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1028)).unwrap();
                 assert_eq!(stats.matched_count, if shared { 2 } else { 1 });
             }
@@ -2445,7 +2427,12 @@
         );
         // Multiple entry kinds at one address still refer to a single declaration.
         for kind in [CodeEntryPointKind::Monomorphic, CodeEntryPointKind::Unchecked] {
-            model.codes[0].entry_points.push(CodeEntryPoint { kind, va: 0x1028 });
+            if let Some(entry) = model.codes[0].entry_points.iter_mut().find(|entry| entry.va == 0x1028) {
+                entry.add_kind(kind);
+            } else {
+                model.codes[0].entry_points.push(CodeEntryPoint::new(0x1028, kind));
+                model.codes[0].entry_points.sort_by_key(|entry| entry.va);
+            }
         }
 
         let semantic = build_pool_semantic_hints(&model, &ProgramHints::default());
@@ -2457,14 +2444,14 @@
         let (selected, stats) = apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1028)).unwrap();
         assert_eq!(stats.matched_count, 1);
         assert_eq!(selected.functions[0].id, FunctionId(7));
-        assert_eq!(selected.functions[0].code.start_va, 0x1010);
-        assert_eq!(selected.functions[0].code.size, 0x40);
+        assert_eq!(selected.code(selected.functions[0].code_id).unwrap().range.start_va, 0x1010);
+        assert_eq!(selected.code(selected.functions[0].code_id).unwrap().range.size, 0x40);
     }
 
     #[test]
     fn shared_code_with_an_unrecovered_declaration_has_no_unique_owner_hint() {
         let mut unknown_declaration = fun(1, None, None, 0x1234, 16);
-        unknown_declaration.code_id = CodeId(0);
+        unknown_declaration.0.code_id = CodeId(0);
         let mut model = test_model(
             vec![lib(0, "package:flutter/src/widgets/binding.dart")],
             vec![cls(0, "WidgetsBindingObserver", Some(0))],
@@ -2474,10 +2461,7 @@
             ],
             hardware_pool(vec![pool_selector(7, "didChangeMetrics", 0x1234)]),
         );
-        model.codes[0].entry_points.push(CodeEntryPoint {
-            kind: CodeEntryPointKind::Monomorphic,
-            va: 0x1238,
-        });
+        model.codes[0].entry_points.push(CodeEntryPoint::new(0x1238, CodeEntryPointKind::Monomorphic));
 
         let mut hints = ProgramHints::default();
         collect_model_name_hints(&model, &mut hints);
@@ -2652,7 +2636,7 @@
         assert!(stats.scope_overridden);
         assert_eq!(stats.matched_count, 1);
         assert_eq!(selected.functions.len(), 1);
-        assert_eq!(selected.functions[0].code.start_va, 0x2000);
+        assert_eq!(selected.code(selected.functions[0].code_id).unwrap().range.start_va, 0x2000);
     }
 
     #[test]
@@ -2660,7 +2644,7 @@
         let mut function = fun(7, named("monomorphic"), Some(1), 0x1010, 0x40);
         // The callable entry is inside the full code body, after its prologue.
         // This is the shape emitted by Dart AOT for a monomorphic call target.
-        function.code.start_va = 0x1010;
+        function.1.range.start_va = 0x1010;
         let mut full_model = test_model(
             vec![lib(0, "package:app/main.dart")],
             vec![cls(1, "AppClass", Some(0))],

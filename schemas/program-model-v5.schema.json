@@ -135,15 +135,17 @@
             "items": {
               "additionalProperties": false,
               "properties": {
-                "kind": {
-                  "enum": [
-                    "entry",
-                    "switchable_call_miss",
-                    "monomorphic",
-                    "unchecked",
-                    "monomorphic_unchecked"
-                  ],
-                  "type": "string"
+                "kinds": {
+                  "items": {
+                    "enum": [
+                      "entry",
+                      "monomorphic",
+                      "unchecked",
+                      "monomorphic_unchecked"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "va": {
                   "maximum": 18446744073709551615,
@@ -152,8 +154,8 @@
                 }
               },
               "required": [
-                "kind",
-                "va"
+                "va",
+                "kinds"
               ],
               "type": "object"
             },
@@ -291,33 +293,8 @@
       "items": {
         "additionalProperties": false,
         "properties": {
-          "code": {
-            "additionalProperties": false,
-            "properties": {
-              "size": {
-                "maximum": 18446744073709551615,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "start_va": {
-                "maximum": 18446744073709551615,
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "start_va",
-              "size"
-            ],
-            "type": "object"
-          },
           "code_id": {
             "maximum": 4294967295,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "code_section_va": {
-            "maximum": 18446744073709551615,
             "minimum": 0,
             "type": "integer"
           },
@@ -371,24 +348,13 @@
               "integer",
               "null"
             ]
-          },
-          "provenance": {
-            "enum": [
-              "exact",
-              "derived",
-              "heuristic"
-            ],
-            "type": "string"
           }
         },
         "required": [
           "id",
           "name",
           "owner",
-          "code_id",
-          "code",
-          "code_section_va",
-          "provenance"
+          "code_id"
         ],
         "type": "object"
       },

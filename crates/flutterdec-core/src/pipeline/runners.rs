@@ -1175,28 +1175,10 @@ struct TargetSelectionStats {
 }
 
 fn ambiguous_model_symbol_addresses(model: &ProgramModel) -> std::collections::HashSet<u64> {
-    let mut body_starts_by_entry: std::collections::HashMap<u64, std::collections::HashSet<u64>> =
-        std::collections::HashMap::new();
-    for function in &model.functions {
-        let Some(code) = model.code(function.code_id) else {
-            continue;
-        };
-        for entry in &code.entry_points {
-            body_starts_by_entry
-                .entry(entry.va)
-                .or_default()
-                .insert(code.range.start_va);
-        }
-    }
-
-    let mut ambiguous = std::collections::HashSet::new();
-    for (entry_va, body_starts) in body_starts_by_entry {
-        if body_starts.len() > 1 {
-            ambiguous.insert(entry_va);
-            ambiguous.extend(body_starts);
-        }
-    }
-    ambiguous
+    flutterdec_adapter::model::FunctionAddressIndex::new(model, model.functions.iter())
+        .ambiguous_addresses()
+        .into_iter()
+        .collect()
 }
 
 fn insert_unambiguous_model_symbol(
@@ -1300,7 +1282,7 @@ fn apply_target_function_filter(
                 format!(
                     "id={} va=0x{:x} {}",
                     func.id,
-                    func.code.start_va,
+                    full_model.code(func.code_id).map(|code| code.range.start_va).unwrap_or(0),
                     func.name_text().unwrap_or("<unnamed>")
                 )
             })
