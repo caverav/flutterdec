@@ -124,7 +124,7 @@ Conflict rule:
 Target selection behavior:
 
 - when `--target` is set, output is narrowed to the matched function
-- entry addresses must be explicitly listed as callable; an address matching multiple declarations requires `id:<N>`, including when using `va:`
+- `va:` accepts a code body's start or an explicitly listed callable entry; when an address matches multiple declarations, use `id:<N>`
 - if scope filters exclude that function, target mode may override scope to keep the explicit match
 - selection diagnostics are written to `report.json.target_selection`
 

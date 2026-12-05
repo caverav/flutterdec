@@ -160,28 +160,24 @@ fn multiple_function_declarations_may_share_one_code_body() {
 }
 
 #[test]
-fn entry_point_kinds_share_one_address_and_empty_entries_remain_unknown() {
+fn entry_point_kinds_share_one_address_and_empty_entries_are_rejected() {
     let mut model = maximal_model();
     let body_start = model.codes[0].range.start_va;
     model.codes[0].entry_points[0].kinds =
         vec![CodeEntryPointKind::Entry, CodeEntryPointKind::Monomorphic];
-    model.codes[1].entry_points.clear();
-
     let parsed = parse_and_validate(&model.to_canonical_json()).expect("grouped kinds are valid");
     let index = FunctionAddressIndex::new(&parsed, parsed.functions.iter());
     assert_eq!(index.body_start_for_entry(body_start), Some(body_start));
     assert_eq!(parsed.codes[0].entry_points.len(), 1);
     assert_eq!(parsed.codes[0].entry_points[0].kinds.len(), 2);
 
-    let unnamed = parsed
-        .functions
-        .iter()
-        .find(|function| function.code_id == parsed.codes[1].id)
-        .expect("declaration references the body with unknown entry points");
-    let code = parsed.code(unnamed.code_id).expect("referenced body");
-    let index = FunctionAddressIndex::new(&parsed, [unnamed]);
-    assert!(code.entry_points.is_empty());
-    assert_eq!(index.body_start_for_entry(code.range.start_va), None);
+    let bytes = mutated(model_json(&maximal_model()), |value| {
+        value["codes"][1]["entry_points"] = json!([]);
+    });
+    assert_eq!(
+        expect_validation_error(&bytes),
+        ValidationError::EmptyCodeEntryPoints { code: 2 }
+    );
 }
 
 #[test]
@@ -201,6 +197,14 @@ fn duplicate_entry_point_addresses_are_rejected() {
 
 #[test]
 fn malformed_code_entry_points_are_rejected() {
+    let bytes = mutated(model_json(&maximal_model()), |value| {
+        value["codes"][0]["entry_points"] = json!([]);
+    });
+    assert_eq!(
+        expect_validation_error(&bytes),
+        ValidationError::EmptyCodeEntryPoints { code: 1 }
+    );
+
     let bytes = mutated(model_json(&maximal_model()), |value| {
         value["codes"][0]["entry_points"][0]["kinds"] = json!([]);
     });

@@ -485,7 +485,7 @@ fn build_function_metadata_lookup(
         let targets = std::iter::once(code.range.start_va)
             .chain(code.entry_points.iter().map(|entry| entry.va));
         for va in targets {
-            if !addresses.is_ambiguous(va) {
+            if !ambiguous.contains(&va) {
                 out.entry(va).or_insert_with(|| meta.clone());
             }
         }

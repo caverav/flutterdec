@@ -88,7 +88,7 @@ The decompiler expects a normalized model from the adapter layer: ProgramModel v
 only accepted contract. That model includes:
 
 - `model_version`, always 5; v4 documents are rejected as unsupported, while documents
-  carrying `schema_version` are rejected as legacy v2/v3 models
+  carrying `schema_version` are rejected as legacy v2/v3/v4 models
 - `functions[]` with optional names and owners, each referencing a `code_id`
 - `codes[]` with the full body `range`, section, provenance, and typed callable
   `entry_points` grouped by address
