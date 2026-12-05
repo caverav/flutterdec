@@ -349,3 +349,81 @@ fn two_call_annotations_on_one_line_land_on_their_own_registers() {
         "each annotation must sit immediately after its own register token"
     );
 }
+
+/// Workers finish in any order; the result must still come back in IR order. A
+/// worker that pulled the wrong index, or a missing reorder, would change the
+/// returned list and the audit stream.
+#[test]
+fn worker_count_does_not_change_pseudocode() {
+    let branchy = |function_id: u64, name: &str, base: u64| FunctionIr {
+        function_id,
+        name: name.to_string(),
+        entry_va: base,
+        blocks: vec![
+            blk(
+                0,
+                base,
+                vec![
+                    stmt(base, "cmp x5, x6"),
+                    LlirInstr {
+                        va: base + 4,
+                        op: IROp::Branch,
+                        src: format!("b.lt #0x{:x}", base + 0x10),
+                        target: format!("#0x{:x}", base + 0x10),
+                    },
+                ],
+                vec![1, 2],
+            ),
+            blk(
+                1,
+                base + 8,
+                vec![stmt(base + 8, "stur x9, [x3, #7]"), ret(base + 0xc)],
+                vec![],
+            ),
+            blk(2, base + 0x10, vec![ret(base + 0x10)], vec![]),
+        ],
+    };
+    let ir = vec![
+        branchy(1101, "workerA", 0x1000),
+        branchy(1102, "workerB", 0x2000),
+        branchy(1103, "workerC", 0x3000),
+        branchy(1104, "workerD", 0x4000),
+    ];
+    let sequential = emit_program_with_workers(
+        &ir,
+        &HashMap::new(),
+        &HashMap::new(),
+        &HashMap::new(),
+        &HashMap::new(),
+        1,
+    );
+    let parallel = emit_program_with_workers(
+        &ir,
+        &HashMap::new(),
+        &HashMap::new(),
+        &HashMap::new(),
+        &HashMap::new(),
+        4,
+    );
+    assert_eq!(
+        sequential.len(),
+        ir.len(),
+        "one artifact per function, emitted sequentially"
+    );
+    assert_eq!(
+        parallel.len(),
+        sequential.len(),
+        "the worker count must not change how many functions are emitted"
+    );
+    for (want, got) in sequential.iter().zip(&parallel) {
+        assert_eq!(
+            want.function_id, got.function_id,
+            "artifacts must come out in IR order whichever worker emitted them"
+        );
+        assert_eq!(
+            want.source, got.source,
+            "function {} rendered differently with 4 workers",
+            want.function_name
+        );
+    }
+}
