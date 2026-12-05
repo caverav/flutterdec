@@ -635,12 +635,6 @@ model = {{
             "code_id": 1,
             "name": None,
             "owner": None,
-            "code": {{
-                "start_va": code_region["virtual_address"],
-                "size": code_region["size"],
-            }},
-            "code_section_va": code_region["virtual_address"],
-            "provenance": "heuristic",
         }}
     ],
     "codes": [
@@ -653,7 +647,7 @@ model = {{
             "code_section_va": code_region["virtual_address"],
             "provenance": "heuristic",
             "entry_points": [
-                {{"kind": "entry", "va": code_region["virtual_address"]}}
+                {{"va": code_region["virtual_address"], "kinds": ["entry"]}}
             ],
         }}
     ],
