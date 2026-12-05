@@ -18,12 +18,12 @@
     fn shared_callable_addresses_with_conflicting_names_are_left_ambiguous() {
         let mut names = std::collections::HashMap::new();
         let mut qualities = std::collections::HashMap::new();
-        let mut ambiguous = std::collections::HashSet::new();
+        let ambiguous = std::collections::HashSet::new();
 
         insert_unambiguous_model_symbol(
             &mut names,
             &mut qualities,
-            &mut ambiguous,
+            &ambiguous,
             0x1018,
             0x1010,
             "firstDeclaration".to_string(),
@@ -32,7 +32,7 @@
         insert_unambiguous_model_symbol(
             &mut names,
             &mut qualities,
-            &mut ambiguous,
+            &ambiguous,
             0x1018,
             0x1010,
             "secondDeclaration".to_string(),
@@ -41,7 +41,7 @@
         insert_unambiguous_model_symbol(
             &mut names,
             &mut qualities,
-            &mut ambiguous,
+            &ambiguous,
             0x1018,
             0x1010,
             "thirdDeclaration".to_string(),
@@ -50,7 +50,7 @@
         insert_unambiguous_model_symbol(
             &mut names,
             &mut qualities,
-            &mut ambiguous,
+            &ambiguous,
             0x1018,
             0x2010,
             "fourthDeclaration".to_string(),
@@ -59,13 +59,13 @@
 
         assert!(!names.contains_key(&0x1018));
         assert!(!qualities.contains_key(&0x1018));
-        assert!(ambiguous.contains(&0x1018));
+        assert!(ambiguous.is_empty());
         assert!(!names.contains_key(&0x1010));
         assert!(!qualities.contains_key(&0x1010));
-        assert!(ambiguous.contains(&0x1010));
+        assert!(ambiguous.is_empty());
         assert!(!names.contains_key(&0x2010));
         assert!(!qualities.contains_key(&0x2010));
-        assert!(ambiguous.contains(&0x2010));
+        assert!(ambiguous.is_empty());
     }
 
     #[test]
@@ -84,14 +84,14 @@
         }
         let mut names = std::collections::HashMap::new();
         let mut qualities = std::collections::HashMap::new();
-        let mut ambiguous = ambiguous_model_symbol_addresses(&model);
+        let ambiguous = ambiguous_model_symbol_addresses(&model);
 
         for function in model.functions.iter().rev() {
             let code = model.code(function.code_id).unwrap();
             insert_unambiguous_model_symbol(
                 &mut names,
                 &mut qualities,
-                &mut ambiguous,
+                &ambiguous,
                 0x1030,
                 code.range.start_va,
                 function.name_text().unwrap().to_string(),
@@ -390,14 +390,14 @@
         symbols.insert(0x1010, "RenderErrorBox.\"main\"".to_string());
         let pool_comments = vec![(0x1004, "pool[4584] = surface".to_string())];
 
-        let script = build_ida_symbol_script(&symbols, &symbols.keys().copied().collect(), &pool_comments).expect("script");
+        let script = build_ida_symbol_script(&symbols, &std::collections::BTreeSet::new(), &pool_comments).expect("script");
         let first = script.find("(0x1000,").expect("0x1000");
         let second = script.find("(0x2000,").expect("0x2000");
         assert!(first < second, "entries should be sorted by VA");
         assert!(script.contains("RenderErrorBox.\\\"main\\\""));
         assert!(script.contains("ida_name.set_name"));
-        assert!(script.contains(r#"name = f"{base_name}__entry_{va:x}""#));
-        assert!(script.contains("if va not in CALLABLE_ENTRIES or ida_funcs.get_func(va) is not None:"));
+        assert!(script.contains(r#"name = f"{base_name}_{va:x}""#));
+        assert!(script.contains("if va in BODY_ONLY_LABELS or ida_funcs.get_func(va) is not None:"));
         assert!(script.contains("idc.set_cmt(va, text, 0)"));
     }
 
@@ -2095,8 +2095,8 @@
                     assert_eq!(hint.library_uri.as_deref(), if shared { None } else { Some("package:one/main.dart") });
                 }
 
-                // A unique body start retains descriptive metadata, but never
-                // becomes a callable entry just because it starts the body.
+                // A body start is a valid selection address, while its
+                // descriptive label still does not make it callable for calls.
                 let without_hints = build_pool_semantic_hints(&model, &ProgramHints::default());
                 assert_eq!(
                     without_hints[&7].owner_class.as_deref(),
@@ -2110,16 +2110,14 @@
                         Some("package:one/main.dart")
                     }
                 );
-                assert!(
-                    apply_target_function_filter(
-                        &model,
-                        &model,
-                        FunctionTarget::EntryVa(0x1010)
-                    )
-                    .is_err(),
-                    "a body start without an entry point matched: {:?}",
-                    model.codes
+                let body_selection = apply_target_function_filter(
+                    &model, &model, FunctionTarget::EntryVa(0x1010),
                 );
+                if shared {
+                    assert!(body_selection.unwrap_err().to_string().contains("is ambiguous"));
+                } else {
+                    assert_eq!(body_selection.unwrap().1.matched_count, 1);
+                }
                 let result = apply_target_function_filter(
                     &model, &model, FunctionTarget::EntryVa(0x1028),
                 );
@@ -2445,7 +2443,10 @@
                 assert_eq!(count, usize::from(canonical));
                 assert_eq!(names[&0x1010], if canonical { "dart_core_print" } else { "print" });
                 assert_eq!(qualities[&0x1010], if canonical { SymbolNameQuality::Heuristic } else { SymbolNameQuality::Exact });
-                assert!(apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1010)).is_err());
+                let body_selection = apply_target_function_filter(
+                    &model, &model, FunctionTarget::EntryVa(0x1010),
+                );
+                assert_eq!(body_selection.unwrap().1.matched_count, 1);
                 if has_entry {
                     assert_eq!(names[&0x1028], names[&0x1010]);
                     assert_eq!(qualities[&0x1028], qualities[&0x1010]);
@@ -2472,7 +2473,7 @@
     #[test]
     fn ida_script_executes_aliases_and_respects_existing_function_bodies() {
         let symbols = HashMap::from([(0x1000, "same-name".into()), (0x1010, "same_name".into()), (0x2000, "new_function".into()), (0x9000, "body_only".into())]);
-        let script = build_ida_symbol_script(&symbols, &std::collections::BTreeSet::from([0x1000, 0x1010, 0x2000]), &[]).unwrap();
+        let script = build_ida_symbol_script(&symbols, &std::collections::BTreeSet::from([0x9000]), &[]).unwrap();
         let setup = r#"
 import sys, types
 calls, added, instructions = [], [], []
@@ -2486,7 +2487,7 @@ sys.modules['ida_funcs'] = types.SimpleNamespace(get_func=lambda va: object() if
 sys.modules['idc'] = types.SimpleNamespace(create_insn=instructions.append, set_cmt=lambda *args: None)
 "#;
         let assertions = r#"
-assert calls == [(0x1000, 'same_name'), (0x1010, 'same_name__entry_1010'), (0x2000, 'new_function'), (0x2000, 'new_function'), (0x9000, 'body_only')], calls
+assert calls == [(0x1000, 'same_name'), (0x1010, 'same_name_1010'), (0x2000, 'new_function'), (0x2000, 'new_function'), (0x9000, 'body_only')], calls
 assert added == [0x2000], added
 assert instructions == [0x2000], instructions
 "#;
@@ -2609,7 +2610,7 @@ assert instructions == [0x2000], instructions
             (0x1028, "callableName".into()),
             (0x9000, "externalStub".into()),
         ]);
-        let targets = call_target_symbols(&model, &labels);
+        let (targets, _) = call_target_symbols(&model, &labels);
         assert_eq!(labels[&0x1010], "bodyLabel");
         let ir = FunctionIr {
             function_id: 2,

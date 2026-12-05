@@ -153,6 +153,9 @@ pub enum ValidationError {
         code: u32,
         va: u64,
     },
+    EmptyCodeEntryPoints {
+        code: u32,
+    },
     DuplicateCodeEntryPointAddress {
         code: u32,
         va: u64,
@@ -277,6 +280,7 @@ impl fmt::Display for ValidationError {
             Self::CodeBodySectionMismatch { code, code_section_va } => write!(f, "code body {} declares section base {:#x}, which does not contain the body", code, code_section_va),
             Self::InvalidCodeEntryPoint { code, va } => write!(f, "code body {} has entry point {:#x} outside its range", code, va),
             Self::EmptyCodeEntryPointKinds { code, va } => write!(f, "code body {} has no entry-point kinds for {:#x}", code, va),
+            Self::EmptyCodeEntryPoints { code } => write!(f, "code body {} has no callable entry points", code),
             Self::DuplicateCodeEntryPointAddress { code, va } => write!(f, "code body {} repeats entry-point address {:#x}", code, va),
             Self::SuperClassCycle { class } => {
                 write!(f, "class {} is in a superclass cycle", class)
@@ -926,6 +930,9 @@ fn check_addresses(model: &ProgramModel) -> Check {
                 start_va: code.range.start_va,
                 size: code.range.size,
             });
+        }
+        if code.entry_points.is_empty() {
+            return Err(ValidationError::EmptyCodeEntryPoints { code: code.id.0 });
         }
         let declared_section_contains_body = executable
             .iter()
