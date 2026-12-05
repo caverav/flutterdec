@@ -403,9 +403,10 @@ flutterdec decompile ./app.apk -o ./out --target va:0x613468 --emit-asm
 ```
 
 `--target` accepts `id:<N>`, `va:0x<ADDR>`, `0x<ADDR>`, or `<N>`. A bare number fails if it matches
-both an id and an address, so use an explicit `id:` or `va:` prefix when in doubt. Target mode emits
-only the matched function and reports selection details in `report.json.target_selection`; it can
-override the scope filter to keep an explicit match.
+both an id and an address, so use an explicit `id:` or `va:` prefix when in doubt. An entry address
+matching multiple declarations also fails, even with `va:`; use `id:<N>` to choose a declaration.
+Target mode emits only the matched function and reports selection details in
+`report.json.target_selection`; it can override the scope filter to keep an explicit match.
 
 ### Improve naming with engine symbols
 

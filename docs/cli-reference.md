@@ -65,7 +65,7 @@ General options:
 - `--layout <library|project>` (default `library`: one `.dart` file per library with owner-qualified
   declarations; `project`: one file per recovered function, named `<class>.<function>.dart`)
 - `--focus <FOCUS>`
-- `--target <TARGET>` (decompile/disassemble a specific function by selector: `id:<N>`, `va:0x<ADDR>`, `0x<ADDR>`, or `<N>`; ambiguous `<N>` matches fail and require explicit prefix)
+- `--target <TARGET>` (decompile/disassemble a specific function by selector: `id:<N>`, `va:0x<ADDR>`, `0x<ADDR>`, or `<N>`; ambiguous matches fail and require `id:<N>` to choose a declaration)
 - `--max-functions <N>`
 - `--function-scope <app-unknown|app|all>` (default `app-unknown`)
 - `--app-package <NAME>` (repeatable; restricts to selected `package:<NAME>/...` libraries)
@@ -124,6 +124,7 @@ Conflict rule:
 Target selection behavior:
 
 - when `--target` is set, output is narrowed to the matched function
+- entry addresses must be explicitly listed as callable; an address matching multiple declarations requires `id:<N>`, including when using `va:`
 - if scope filters exclude that function, target mode may override scope to keep the explicit match
 - selection diagnostics are written to `report.json.target_selection`
 
