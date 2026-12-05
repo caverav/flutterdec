@@ -1405,6 +1405,48 @@ fn unmodelled_flag_writer_does_not_inherit_an_older_compare() {
     );
 }
 
+/// `cond_from_cmp` only models the compare-shaped codes. A `b.vs` after a `cmp`
+/// tests V alone, which no relation between the compared operands expresses, so
+/// the condition was dropped and the branch printed as `if (/* cond */)`. The
+/// raw flag is what the branch reads; naming it keeps a true statement without
+/// inventing operands.
+#[test]
+fn an_unmapped_condition_code_names_the_flag() {
+    let ir = FunctionIr {
+        function_id: 1011,
+        name: "unmappedCond".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(
+                0,
+                0x1000,
+                vec![
+                    stmt(0x1000, "cmp x5, x6"),
+                    LlirInstr {
+                        va: 0x1004,
+                        op: IROp::Branch,
+                        src: "b.vs #0x1010".to_string(),
+                        target: "#0x1010".to_string(),
+                    },
+                ],
+                vec![1, 2],
+            ),
+            blk(1, 0x1008, vec![ret(0x1008)], vec![]),
+            blk(2, 0x1010, vec![ret(0x1010)], vec![]),
+        ],
+    };
+    let artifact = emit_pseudocode(&ir, &HashMap::new());
+    let out = &artifact.source;
+    assert!(
+        out.contains("if (flags.b_vs)"),
+        "an unmapped condition code names the flag it reads:\n{out}"
+    );
+    assert_eq!(
+        artifact.placeholder_ifs, 0,
+        "a condition the gate can read is not a placeholder:\n{out}"
+    );
+}
+
 /// An unmodelled instruction still writes its destination. Leaving the previous
 /// binding in place rendered it as that register's value at every later read.
 #[test]

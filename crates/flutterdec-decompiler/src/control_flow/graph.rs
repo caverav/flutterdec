@@ -2,7 +2,13 @@ impl<'a> FuncEmitter<'a> {
     pub(super) fn branch_condition(&self, mnemonic: &str, ops: &[String]) -> Option<String> {
         if mnemonic.starts_with("b.") {
             if let Some(cmp) = &self.state.last_cmp {
-                return cond_from_cmp(mnemonic, cmp);
+                if let Some(condition) = cond_from_cmp(mnemonic, cmp) {
+                    return Some(condition);
+                }
+                // `cond_from_cmp` only maps codes that read as `lhs <op> rhs`. `vs`, `vc`,
+                // `mi` and `pl` test V or N alone (after `fcmp`, `vs` is the unordered
+                // check), so a relation built from the compare's operands would state a
+                // test the branch never made. The flag it reads is named instead.
             }
             return Some(format!("flags.{}", mnemonic.replace('.', "_")));
         }
