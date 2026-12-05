@@ -344,9 +344,11 @@ Each compatibility record also lists the backends its adapter serves in
 `backends`: `serwalker` for Serwalker records, `blutter` and `r2flutter` for the
 reference producer. The host compares a pinned backend against that list before it
 resolves an artifact or spawns anything, so `--adapter-backend serwalker` is never
-handed to a producer whose only possible answer is a refusal. `auto` always runs the
-record's adapter, and the host refuses an `auto` result that resolved a backend the
-record does not list. The producer's own `internal` scan is the one exception.
+handed to a producer whose only possible answer is a refusal. `auto` runs the
+record's adapter when the store ledger records it as installed for that record, and
+otherwise recovers in core as described below. The host refuses an `auto` result that
+resolved a backend the record does not list; the producer's own `internal` scan is the
+one exception.
 
 ### When no adapter is authorized
 
