@@ -11,7 +11,9 @@ use runners_split::{split_inflated_records, SplitStats};
 
 #[path = "runners/stubs.rs"]
 mod runners_stubs;
-use runners_stubs::{prune_calls_that_never_return, shared_stub_names};
+use runners_stubs::{
+    non_returning_from_code, prune_calls_that_never_return, shared_stub_names,
+};
 
 /// Why the shared-stub naming produced the count it did, for the report.
 struct SharedStubNamingSummary {
@@ -1551,9 +1553,12 @@ pub fn run_decompile(
         scanned: stub_naming.scanned,
     };
     // A call that raises has no fall-through, so the edge the disassembler
-    // recorded after it is not real. Cut before the emitters see the CFG.
-    let noreturn_prune =
-        prune_calls_that_never_return(&mut ir, &stub_naming.non_returning);
+    // recorded after it is not real. Cut before the emitters see the CFG. The
+    // vendored tables cover two SDK builds; the code itself shows the rest.
+    let derived_non_returning = non_returning_from_code(&disasm);
+    let mut non_returning = stub_naming.non_returning.clone();
+    non_returning.extend(derived_non_returning.iter().copied());
+    let noreturn_prune = prune_calls_that_never_return(&mut ir, &non_returning);
     for (va, name) in stub_naming.names {
         merge_symbol_name(
             &mut symbol_names,
@@ -2197,6 +2202,7 @@ pub fn run_decompile(
             "noreturn_pruned_functions": noreturn_prune.functions,
             "noreturn_pruned_blocks": noreturn_prune.blocks_cut,
             "noreturn_pruned_instructions": noreturn_prune.instructions_cut,
+            "noreturn_derived_callees": derived_non_returning.len(),
             "resolved_backend": resolved_backend.as_str(),
             "snapshot_hash": &bundle.snapshot_hash,
             "product": bundle.identity.features.has("product"),
