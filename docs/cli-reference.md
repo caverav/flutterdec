@@ -69,14 +69,15 @@ General options:
 - `--max-functions <N>`
 - `--function-scope <app-unknown|app|all>` (default `app-unknown`)
 - `--app-package <NAME>` (repeatable; restricts to selected `package:<NAME>/...` libraries)
-- `--split-records` (split a function record that spans more than one real function). The adapter sizes a
-  record as the gap to the next start it recovered, so a function it **missed is swallowed by its
-  predecessor and never emitted at all**. On the two research samples that hides roughly three quarters of
-  the decoded blocks, which is why every figure in `docs/research-pseudocode-quality.md` is measured with
-  this on.
+- `--split-records` (split a function record that spans more than one real function). A record runs to
+  the next start the scan recovered, so a function it **missed is swallowed by its predecessor and never
+  emitted on its own**. Before core recovery started a record at every Dart frame push and every `bl`
+  target, that hid roughly three quarters of the decoded blocks on the two research samples, which is why
+  every figure in `docs/research-pseudocode-quality.md` is measured with this on (5,800 and 8,329 records
+  became 22,102 and 28,753 functions). On LocalSend 1.17.0 it now adds 14 functions to 32,340 records.
 
-  Off by default, and the reasons matter: it multiplies the emitted function count (5,800 and 8,329 declared
-  records yield 22,102 and 28,753 emitted functions), which **moves every absolute quality counter**, and it
+  Off by default, and the reasons matter: it changes the emitted function count, which **moves every
+  absolute quality counter**, and it
   makes `--max-functions` and `--function-scope` apply to *records* rather than to what is emitted.
   `disassembly_ratio` deliberately keeps the model's pre-split function list as its denominator, so the
   ratio is not inflated by split pieces. Comparing a split run against an unsplit one compares unlike
@@ -281,7 +282,7 @@ which of these it was:
 | `adapter_not_installed` | a record authorizes an artifact and none is installed |
 
 What core recovery produces: ARM64 code candidates from frame prologues and
-repeatedly-called targets, every one of them `heuristic` and unnamed. What it
+call targets, every one of them `heuristic` and unnamed. What it
 does not: libraries, classes, class relationships, function names, the original
 entry function, and any ObjectPool index space, all of which stay `unavailable`
 with a diagnostic saying why.

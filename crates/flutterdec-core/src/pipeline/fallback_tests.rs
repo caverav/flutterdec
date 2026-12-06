@@ -10,12 +10,13 @@ use flutterdec_loader::identity::{
     FeatureEvidence, HashSource, PointerCompression, SnapshotIdentity, SnapshotKind, TargetArch,
 };
 
-/// `stp x29, x30, [sp, #-16]!`
-const PROLOGUE: u32 = 0xA9BF_7BFD;
-/// `stp x29, x30, [sp, #16]`
-const PROLOGUE_OFFSET: u32 = 0xA901_7BFD;
+/// `stp x29, x30, [x15, #-16]!`
+const PROLOGUE: u32 = 0xA9BF_79FD;
+/// `stp x29, x30, [sp, #-16]!`: native code, not a Dart push.
+const SP_PROLOGUE: u32 = 0xA9BF_7BFD;
 const RET: u32 = 0xD65F_03C0;
 const NOP: u32 = 0xD503_201F;
+const B_NEXT: u32 = 0x1400_0001; // b .+4
 
 fn bl(from_word: i64, to_word: i64) -> u32 {
     let delta = to_word - from_word;
@@ -66,8 +67,8 @@ fn bundle_with(instr: Vec<u8>, base_va: u64) -> SnapshotBundle {
 
 #[test]
 fn a_frame_prologue_starts_a_candidate_and_the_next_start_ends_it() {
-    // Two functions: one at the base, one at word 4.
-    let words = [PROLOGUE, NOP, NOP, RET, PROLOGUE_OFFSET, NOP, RET, NOP];
+    // Two functions: one at the base, one at word 4, after the first returns.
+    let words = [PROLOGUE, NOP, NOP, RET, PROLOGUE, NOP, RET, NOP];
     let functions = recover_code_candidates(&stream(&words), 0x1000);
 
     assert_eq!(starts(&functions), vec![0x1000, 0x1010]);
@@ -92,24 +93,82 @@ fn a_frame_prologue_starts_a_candidate_and_the_next_start_ends_it() {
     );
 }
 
-/// A single `bl` is a tail call or a computed offset as easily as an entry
-/// point, so it is not enough on its own. Two independent calls to the same
-/// address are.
+/// Every in-region `bl` target is an entry point: `bl` sets the link register and
+/// expects the callee to return, so it never lands on intra-function control
+/// flow, which uses `b`.
 #[test]
-fn a_call_target_needs_a_second_caller_before_it_becomes_a_start() {
+fn a_single_call_is_enough_to_start_a_candidate() {
     let once = [PROLOGUE, bl(1, 3), RET, NOP, NOP, RET];
     assert_eq!(
         starts(&recover_code_candidates(&stream(&once), 0x1000)),
-        vec![0x1000],
-        "one call target invented a function boundary"
+        vec![0x1000, 0x100c],
+        "a target reached once was not a start"
     );
 
     let twice = [PROLOGUE, bl(1, 4), bl(2, 4), RET, NOP, RET];
     assert_eq!(
         starts(&recover_code_candidates(&stream(&twice), 0x1000)),
         vec![0x1000, 0x1010],
-        "a target reached twice was not promoted to a start"
+        "a target reached twice was not a start"
     );
+}
+
+/// A push only opens a function where the previous instruction cannot fall into
+/// it, and only the `x15` push is the one Dart emits.
+#[test]
+fn only_a_dart_frame_push_after_terminating_code_starts_a_candidate() {
+    let words = [
+        PROLOGUE, // 0: first word of the region
+        NOP,      // 1
+        RET,      // 2
+        SP_PROLOGUE, // 3: a native push after a return is still not a Dart one
+        NOP,      // 4
+        NOP,      // 5
+        RET,      // 6
+        PROLOGUE, // 7: after a return
+        NOP,      // 8
+        PROLOGUE, // 9: fall-through from the NOP, so not a function start
+        NOP,      // 10
+        RET,      // 11
+        PROLOGUE, // 12: after a return
+        NOP,      // 13
+        B_NEXT,   // 14: an unconditional branch, so nothing falls through
+        PROLOGUE, // 15: after a branch
+        0xD420_0000, // 16: brk #0
+        PROLOGUE, // 17: after a trap
+        NOP,      // 18
+        bl(19, 0), // 19: a call that does not return (target is the base, already a start)
+        PROLOGUE, // 20: after a call
+        0xD61F_0200, // 21: br x16
+        PROLOGUE, // 22: after an indirect branch
+        RET,      // 23
+    ];
+    let base = 0x1000;
+    let word_va = |index: u64| base + index * 4;
+    let functions = recover_code_candidates(&stream(&words), base);
+
+    assert_eq!(
+        starts(&functions),
+        vec![
+            word_va(0),
+            word_va(7),
+            word_va(12),
+            word_va(15),
+            word_va(17),
+            word_va(20),
+            word_va(22)
+        ],
+        "the push rule admitted or dropped a start"
+    );
+
+    // The three `bl` words that satisfied the old register-only matcher on
+    // LocalSend 1.17.0 are calls, not frame pushes.
+    for word in [0x941b_7bfd, 0x9405_fbfd, 0x97f2_fbfd] {
+        assert!(
+            !is_frame_prologue(word),
+            "{word:#010x} is a call and was read as a frame push"
+        );
+    }
 }
 
 /// A branch that leaves the region is not a start inside it, and a backwards
@@ -148,7 +207,7 @@ fn an_empty_region_recovers_nothing_rather_than_one_empty_candidate() {
 
 #[test]
 fn the_recovered_model_reports_code_and_refuses_every_semantic_domain() {
-    let words = [PROLOGUE, NOP, NOP, RET, PROLOGUE_OFFSET, NOP, RET, NOP];
+    let words = [PROLOGUE, NOP, NOP, RET, PROLOGUE, NOP, RET, NOP];
     let bundle = bundle_with(stream(&words), 0x1000);
     let model = core_recovered_model(&bundle, CoreFallbackReason::NoCompatibilityRecord)
         .expect("core recovery");
@@ -245,7 +304,7 @@ fn every_fallback_reason_carries_a_distinct_stable_token_and_detail() {
 /// instruction stream as AArch64.
 #[test]
 fn a_non_arm64_snapshot_recovers_no_candidates() {
-    let words = [PROLOGUE, NOP, NOP, RET, PROLOGUE_OFFSET, NOP, RET, NOP];
+    let words = [PROLOGUE, NOP, NOP, RET, PROLOGUE, NOP, RET, NOP];
     let mut bundle = bundle_with(stream(&words), 0x1000);
     // Same bytes, same recovery, one field different.
     let arm64 = core_recovered_model(&bundle, CoreFallbackReason::IdentityRejected)

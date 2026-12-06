@@ -81,11 +81,6 @@ impl fmt::Display for CoreFallbackReason {
 /// unexamined bytes is not a function candidate, it is the rest of the file.
 const MAX_CANDIDATE_SIZE: u64 = 0x8000;
 
-/// A call target has to be reached this often before it counts as a start on its
-/// own. One `bl` into the middle of a function is a tail call or a computed
-/// offset as easily as it is an entry point.
-const MIN_CALL_TARGET_HITS: usize = 2;
-
 /// `bl <label>`: opcode `100101`, signed 26-bit word displacement.
 fn decode_bl_target(pc: u64, word: u32) -> Option<u64> {
     if (word >> 26) != 0b100101 {
@@ -99,20 +94,28 @@ fn decode_bl_target(pc: u64, word: u32) -> Option<u64> {
     pc.checked_add_signed(signed)
 }
 
-/// `stp x29, x30, [sp, ...]`: the AArch64 frame-record store every non-leaf
-/// Dart function opens with.
+/// `stp x29, x30, [x15, #imm]!`: the frame-record push every Dart function with
+/// a frame opens with. Dart AOT keeps its stack pointer in x15, not `sp`.
 ///
-/// Matched on the register triple rather than on a byte pattern so pre-index,
-/// post-index and signed-offset encodings all count.
+/// Matched on the whole encoding (64-bit store pair, pre-index, the three
+/// registers) with any immediate. Checking only the register fields matched
+/// `bl` words whose immediate happened to set them, and never the real push.
 fn is_frame_prologue(word: u32) -> bool {
-    let rt = word & 0x1F;
-    let rn = (word >> 5) & 0x1F;
-    let rt2 = (word >> 10) & 0x1F;
-    let is_store_pair_64 = (word >> 30) & 0x3 == 0b10;
-    is_store_pair_64 && rt == 29 && rt2 == 30 && rn == 31
+    word & 0xFFC0_7FFF == 0xA980_79FD
 }
 
-/// Code ranges from frame prologues and call targets.
+/// Whether control cannot fall through `word` into the next instruction, or it
+/// is a call. A real frame push follows one of these; a push elsewhere is a
+/// second push inside a function or sits behind a monomorphic entry check.
+fn ends_previous_code(word: u32) -> bool {
+    let ret = word & 0xFFFF_FC1F == 0xD65F_0000;
+    let br = word & 0xFFFF_FC1F == 0xD61F_0000;
+    let brk = word & 0xFFE0_001F == 0xD420_0000;
+    let b_or_bl = matches!(word >> 26, 0b000101 | 0b100101);
+    ret || br || brk || b_or_bl
+}
+
+/// Code ranges from Dart frame pushes and call targets.
 ///
 /// Returned records carry no name and no owner: there is no name evidence in a
 /// prologue, and `sub_1234` was never one. Each is `heuristic`, in ascending
@@ -123,32 +126,32 @@ fn recover_code_candidates(instr: &[u8], base_va: u64) -> Vec<Function> {
     };
     let in_region = |va: u64| va >= base_va && va < end_va && (va - base_va).is_multiple_of(4);
 
-    let mut prologues: BTreeSet<u64> = BTreeSet::new();
-    let mut call_targets: BTreeMap<u64, usize> = BTreeMap::new();
+    let mut starts: BTreeSet<u64> = BTreeSet::new();
+    let mut call_targets: BTreeSet<u64> = BTreeSet::new();
+    let mut previous: Option<u32> = None;
     for (index, chunk) in instr.chunks_exact(4).enumerate() {
         let word = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         let pc = base_va + (index as u64 * 4);
         if let Some(target) = decode_bl_target(pc, word) {
             if in_region(target) {
-                *call_targets.entry(target).or_insert(0) += 1;
+                call_targets.insert(target);
             }
         }
-        if is_frame_prologue(word) {
-            prologues.insert(pc);
+        // A push opens a function only where the previous instruction cannot
+        // fall into it. The first word of the region has no predecessor here
+        // and counts.
+        if is_frame_prologue(word) && previous.is_none_or(ends_previous_code) {
+            starts.insert(pc);
         }
+        previous = Some(word);
     }
 
-    let mut starts = prologues.clone();
     // The region's own base is a start: whatever is at offset zero begins there
     // whether or not it opens with a frame record.
     if !instr.is_empty() {
         starts.insert(base_va);
     }
-    for (target, hits) in &call_targets {
-        if prologues.contains(target) || *hits >= MIN_CALL_TARGET_HITS {
-            starts.insert(*target);
-        }
-    }
+    starts.extend(call_targets);
 
     let ordered = starts.into_iter().collect::<Vec<_>>();
     let mut out = Vec::with_capacity(ordered.len());
@@ -275,7 +278,7 @@ fn fallback_diagnostics(reason: CoreFallbackReason, candidates: usize) -> Vec<Di
     diagnostics.push(if candidates == 0 {
         Diagnostic::unavailable(
             Domain::Functions,
-            "no frame prologue or repeated call target was found in the isolate instructions"
+            "no frame push or call target was found in the isolate instructions"
                 .to_string(),
         )
     } else {
@@ -284,7 +287,7 @@ fn fallback_diagnostics(reason: CoreFallbackReason, candidates: usize) -> Vec<Di
             severity: DiagnosticSeverity::Warning,
             subject: Some(Domain::Functions.as_str().to_string()),
             message: format!(
-                "{candidates} code ranges come from frame-prologue and call-target scanning, not from a snapshot parser, so each boundary is a guess"
+                "{candidates} code ranges come from frame-push and call-target scanning, not from a snapshot parser, so each boundary is a guess"
             ),
         }
     });

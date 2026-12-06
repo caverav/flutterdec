@@ -369,11 +369,11 @@ feature tuple, or a record authorizes an artifact the
 store ledger does not record as installed for it. None of those is a fact about a broken installation, and none
 of them is a reason to stop.
 
-Core recovers what instruction bytes can support: code ranges from AArch64 frame
-prologues (`stp x29, x30, [sp, ...]`) and from targets reached by two or more
-`bl` sites, each range bounded by the next start and capped at 32 KiB. Every one
-is `heuristic` and carries no name and no owner, because a prologue is evidence
-of a boundary and of nothing else. `libraries`, `classes`,
+Core recovers what instruction bytes can support: code ranges from Dart frame
+pushes (`stp x29, x30, [x15, #imm]!` right after a return, branch, trap or call)
+and from every `bl` target, each range bounded by the next start and capped at
+32 KiB. Every one is `heuristic` and carries no name and no owner, because a
+prologue is evidence of a boundary and of nothing else. `libraries`, `classes`,
 `class_relationships`, `function_names`, `object_pool` and `pool_index_space`
 stay `unavailable`, each with a diagnostic naming why, so nothing downstream can
 mistake a scan for a parse. The model has no compatibility binding at all
