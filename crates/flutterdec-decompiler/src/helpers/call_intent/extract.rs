@@ -12,28 +12,28 @@ fn extract_string_literals(s: &str) -> Vec<String> {
             continue;
         }
         let mut j = i + 1;
-        let mut cur = String::new();
+        let mut cur: Vec<u8> = Vec::new();
         while j < bytes.len() {
             let b = bytes[j];
             if b == b'\\' && j + 1 < bytes.len() {
-                let next = bytes[j + 1] as char;
+                let next = bytes[j + 1];
                 cur.push(match next {
-                    'n' => '\n',
-                    'r' => '\r',
-                    't' => '\t',
-                    '"' => '"',
-                    '\\' => '\\',
+                    b'n' => b'\n',
+                    b'r' => b'\r',
+                    b't' => b'\t',
+                    b'"' => b'"',
+                    b'\\' => b'\\',
                     _ => next,
                 });
                 j += 2;
                 continue;
             }
             if b == b'"' {
-                out.push(cur);
+                out.push(String::from_utf8_lossy(&cur).into_owned());
                 i = j + 1;
                 break;
             }
-            cur.push(b as char);
+            cur.push(b);
             j += 1;
         }
         if j >= bytes.len() {
@@ -41,6 +41,18 @@ fn extract_string_literals(s: &str) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod extract_string_literals_utf8_tests {
+    use super::*;
+
+    /// The literal scanner copied each kept byte of the source line, so a
+    /// recovered literal with non-ASCII text came back re-encoded as Latin-1.
+    #[test]
+    fn extract_string_literals_keeps_non_ascii_text() {
+        assert_eq!(extract_string_literals(r#"f("Možete")"#), vec!["Možete"]);
+    }
 }
 
 fn extract_selector_name(raw: &str) -> Option<String> {

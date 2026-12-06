@@ -218,7 +218,7 @@ impl<'a> FuncEmitter<'a> {
             return exact;
         }
 
-        let mut out = String::new();
+        let mut out: Vec<u8> = Vec::new();
         let bytes = normalized.as_bytes();
         let mut i = 0usize;
         while i < bytes.len() {
@@ -235,20 +235,20 @@ impl<'a> FuncEmitter<'a> {
                 }
                 if has_digit && j < bytes.len() && bytes[j] == b']' {
                     if let Some(value) = self.pool_value_hints.get(&idx) {
-                        out.push_str("pool[");
-                        out.push_str(&idx.to_string());
-                        out.push_str(" /* \"");
-                        out.push_str(&Self::escape_hint_text(value));
-                        out.push_str("\" */]");
+                        out.extend_from_slice(b"pool[");
+                        out.extend_from_slice(idx.to_string().as_bytes());
+                        out.extend_from_slice(b" /* \"");
+                        out.extend_from_slice(Self::escape_hint_text(value).as_bytes());
+                        out.extend_from_slice(b"\" */]");
                         i = j + 1;
                         continue;
                     }
                 }
             }
-            out.push(bytes[i] as char);
+            out.push(bytes[i]);
             i += 1;
         }
-        out
+        String::from_utf8_lossy(&out).into_owned()
     }
 
     fn extract_pool_indices(expr: &str) -> Vec<u64> {

@@ -294,18 +294,18 @@ fn try_parse_pool_page_field(bytes: &[u8], start: usize) -> Option<(usize, u64)>
 
 pub(super) fn normalize_pool_page_field_exprs(input: &str) -> String {
     let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
+    let mut out: Vec<u8> = Vec::with_capacity(input.len());
     let mut i = 0usize;
     while i < bytes.len() {
         if let Some((end, displacement)) = try_parse_pool_page_field(bytes, i) {
-            out.push_str(&format!("poolOff[{displacement}]"));
+            out.extend_from_slice(format!("poolOff[{displacement}]").as_bytes());
             i = end;
             continue;
         }
-        out.push(bytes[i] as char);
+        out.push(bytes[i]);
         i += 1;
     }
-    out
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 pub(super) fn collect_pool_indices(expr: &str) -> Vec<u64> {

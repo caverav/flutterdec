@@ -595,7 +595,7 @@ impl<'a> FuncEmitter<'a> {
 
     fn split_call_args(s: &str) -> Vec<String> {
         let mut out = Vec::new();
-        let mut cur = String::new();
+        let mut cur: Vec<u8> = Vec::new();
         let mut depth_paren = 0i32;
         let mut depth_bracket = 0i32;
         let mut depth_brace = 0i32;
@@ -606,9 +606,9 @@ impl<'a> FuncEmitter<'a> {
         while i < bytes.len() {
             let b = bytes[i];
             if in_string {
-                cur.push(b as char);
+                cur.push(b);
                 if b == b'\\' && i + 1 < bytes.len() {
-                    cur.push(bytes[i + 1] as char);
+                    cur.push(bytes[i + 1]);
                     i += 2;
                     continue;
                 }
@@ -622,31 +622,31 @@ impl<'a> FuncEmitter<'a> {
             match b {
                 b'"' => {
                     in_string = true;
-                    cur.push('"');
+                    cur.push(b'"');
                 }
                 b'(' => {
                     depth_paren += 1;
-                    cur.push('(');
+                    cur.push(b'(');
                 }
                 b')' => {
                     depth_paren -= 1;
-                    cur.push(')');
+                    cur.push(b')');
                 }
                 b'[' => {
                     depth_bracket += 1;
-                    cur.push('[');
+                    cur.push(b'[');
                 }
                 b']' => {
                     depth_bracket -= 1;
-                    cur.push(']');
+                    cur.push(b']');
                 }
                 b'{' => {
                     depth_brace += 1;
-                    cur.push('{');
+                    cur.push(b'{');
                 }
                 b'}' => {
                     depth_brace -= 1;
-                    cur.push('}');
+                    cur.push(b'}');
                 }
                 b','
                     if depth_paren == 0
@@ -654,18 +654,20 @@ impl<'a> FuncEmitter<'a> {
                         && depth_brace == 0
                         && !in_string =>
                 {
-                    let piece = cur.trim();
+                    let piece = String::from_utf8_lossy(&cur);
+                    let piece = piece.trim();
                     if !piece.is_empty() {
                         out.push(piece.to_string());
                     }
                     cur.clear();
                 }
-                _ => cur.push(b as char),
+                _ => cur.push(b),
             }
             i += 1;
         }
 
-        let piece = cur.trim();
+        let piece = String::from_utf8_lossy(&cur);
+        let piece = piece.trim();
         if !piece.is_empty() {
             out.push(piece.to_string());
         }
@@ -739,5 +741,15 @@ mod naming_support_utf8_tests {
         let out = FuncEmitter::replace_identifier_token(line, "local", "renamed");
         assert!(out.contains(r#""Možete""#));
         assert!(out.contains("renamed + 1"));
+    }
+
+    /// The argument splitter copied each kept byte as a Latin-1 char, so an
+    /// argument holding non-ASCII text came out re-encoded.
+    #[test]
+    fn split_call_args_keeps_non_ascii_text() {
+        assert_eq!(
+            FuncEmitter::split_call_args(r#""日本", x1"#),
+            vec![r#""日本""#.to_string(), "x1".to_string()]
+        );
     }
 }
