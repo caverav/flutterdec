@@ -613,6 +613,81 @@ pub(super) fn prune_calls_that_never_return(
     stats
 }
 
+/// Callees the binary itself shows never return, so their calls can be cut
+/// like those to a raising stub on an SDK with no vendored table.
+///
+/// A call site is evidence when nothing can follow it: the compiler put a `brk`
+/// right after the `bl`, or the `bl` is the last instruction of its function.
+/// The callee is accepted only if its own body agrees: it ends in `brk`, has no
+/// `ret` and no `br`, and no direct branch in it leaves it -- the shape every
+/// non-returning row of the vendored tables has. No path from its entry then
+/// gets out except through a call that does not come back. A boundary guess
+/// that merged two functions puts a `ret` in the body; one that cut a function
+/// short leaves the branch to the rest pointing past the end. Either way the
+/// callee is dropped rather than a call that returns being cut.
+pub(super) fn non_returning_from_code(disasm: &[FunctionDisassembly]) -> HashSet<u64> {
+    let by_entry: HashMap<u64, &FunctionDisassembly> =
+        disasm.iter().map(|f| (f.entry_va, f)).collect();
+    let mut candidates = HashSet::new();
+    for f in disasm {
+        for (i, ins) in f.instructions.iter().enumerate() {
+            if ins.mnemonic != "bl" {
+                continue;
+            }
+            let nothing_follows = match f.instructions.get(i + 1) {
+                Some(next) => next.mnemonic == "brk",
+                None => true,
+            };
+            if !nothing_follows {
+                continue;
+            }
+            if let Some(callee) = parse_target_va(&ins.op_str) {
+                candidates.insert(callee);
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .filter(|va| {
+            by_entry.get(va).is_some_and(|callee| {
+                callee
+                    .instructions
+                    .last()
+                    .is_some_and(|last| last.mnemonic == "brk")
+                    && !callee
+                        .instructions
+                        .iter()
+                        .any(|ins| ins.mnemonic == "ret" || ins.mnemonic == "br")
+                    && !branches_out_of(callee)
+            })
+        })
+        .collect()
+}
+
+/// Whether a direct branch in `f` targets an address outside its decoded
+/// instructions. Past a final `brk`, code is reachable only through such a
+/// branch, so a record with one was cut short -- a `bl` target inside the
+/// function, `MAX_CANDIDATE_SIZE`, or capstone stopping at an undecodable word --
+/// or it tail-calls out with `b`. Either way its `ret` can lie past the end. A
+/// target that does not parse counts as leaving.
+fn branches_out_of(f: &FunctionDisassembly) -> bool {
+    let (Some(first), Some(last)) = (f.instructions.first(), f.instructions.last()) else {
+        return true;
+    };
+    f.instructions.iter().any(|ins| {
+        let m = ins.mnemonic.as_str();
+        let direct =
+            m == "b" || m.starts_with("b.") || matches!(m, "cbz" | "cbnz" | "tbz" | "tbnz");
+        direct
+            && ins
+                .op_str
+                .rsplit(',')
+                .next()
+                .and_then(parse_target_va)
+                .is_none_or(|t| t < first.va || t > last.va)
+    })
+}
+
 /// Blocks reachable from the entry along successor edges.
 fn reachable_block_count(f: &FunctionIr) -> usize {
     let Some(entry) = f.blocks.first().map(|b| b.id) else {
@@ -1205,5 +1280,211 @@ mod allocation_tests {
             "an unshifted movk does not build a tag: {:?}",
             named.names
         );
+    }
+}
+
+#[cfg(test)]
+mod derived_noreturn_tests {
+    use super::tests::ins;
+    use super::*;
+    use flutterdec_disasm_arm64::AsmInstruction;
+
+    fn body(entry_va: u64, instrs: Vec<AsmInstruction>) -> FunctionDisassembly {
+        FunctionDisassembly {
+            function_id: entry_va,
+            function_name: None,
+            owner_class: None,
+            entry_va,
+            size: (instrs.len() as u64) * 4,
+            instructions: instrs,
+        }
+    }
+
+    /// A call site whose next instruction is `brk` says nothing follows it, and a
+    /// callee that ends in `brk` with no `ret`, no `br` and no branch out agrees.
+    /// Neither table is involved, which is the point: this works on any SDK.
+    #[test]
+    fn a_callee_ending_in_brk_with_no_return_is_derived() {
+        let disasm = vec![
+            body(
+                0x1000,
+                vec![ins(0x1000, "bl", "#0x2000"), ins(0x1004, "brk", "#0")],
+            ),
+            body(
+                0x2000,
+                vec![
+                    ins(0x2000, "stp", "x29, x30, [sp, #-0x10]!"),
+                    ins(0x2004, "bl", "#0x3000"),
+                    ins(0x2008, "brk", "#0"),
+                ],
+            ),
+        ];
+        assert_eq!(non_returning_from_code(&disasm), HashSet::from([0x2000]));
+
+        let bl_last = vec![
+            body(
+                0x1000,
+                vec![ins(0x1000, "mov", "x0, x1"), ins(0x1004, "bl", "#0x2000")],
+            ),
+            disasm[1].clone(),
+        ];
+        assert_eq!(non_returning_from_code(&bl_last), HashSet::from([0x2000]));
+    }
+
+    /// The same call shape, on a callee whose body does not agree. One that ends
+    /// in `ret` comes back. One that ends in `brk` but has a `ret` inside is a
+    /// merged boundary: a wrong boundary guess must drop the callee, not cut a
+    /// call that returns. One with a `br` tail-calls out instead of raising.
+    #[test]
+    fn a_callee_with_a_ret_is_never_derived() {
+        let caller = || {
+            body(
+                0x1000,
+                vec![ins(0x1000, "bl", "#0x2000"), ins(0x1004, "brk", "#0")],
+            )
+        };
+
+        let ends_in_ret = vec![
+            caller(),
+            body(
+                0x2000,
+                vec![
+                    ins(0x2000, "cbz", "x0, #0x2010"),
+                    ins(0x2004, "brk", "#0"),
+                    ins(0x2010, "ret", ""),
+                ],
+            ),
+        ];
+        assert!(non_returning_from_code(&ends_in_ret).is_empty());
+
+        let boundary_merged = vec![
+            caller(),
+            body(
+                0x2000,
+                vec![
+                    ins(0x2000, "cmp", "x0, #0"),
+                    ins(0x2004, "b.ne", "#0x2010"),
+                    ins(0x2008, "ret", ""),
+                    ins(0x2010, "brk", "#0"),
+                ],
+            ),
+        ];
+        assert!(
+            non_returning_from_code(&boundary_merged).is_empty(),
+            "a ret in the body means the boundary guess is wrong"
+        );
+
+        let branches = vec![
+            caller(),
+            body(
+                0x2000,
+                vec![ins(0x2000, "br", "x16"), ins(0x2004, "brk", "#0")],
+            ),
+        ];
+        assert!(non_returning_from_code(&branches).is_empty());
+
+        // No ret, no br, no branch, but it falls off its end after a call.
+        let falls_off = vec![
+            caller(),
+            body(
+                0x2000,
+                vec![
+                    ins(0x2000, "stp", "x29, x30, [x15, #-0x10]!"),
+                    ins(0x2004, "bl", "#0x3000"),
+                ],
+            ),
+        ];
+        assert!(non_returning_from_code(&falls_off).is_empty());
+    }
+
+    /// A record cut short ends on a mid-function `brk` with the `ret` past its
+    /// end: core recovery starts a record at every `bl` target and caps it at
+    /// `MAX_CANDIDATE_SIZE`. The branch to the rest leaves the record, as does a
+    /// `b` tail call. A branch that stays inside disqualifies nothing.
+    #[test]
+    fn a_callee_that_branches_past_its_end_is_never_derived() {
+        let caller = || {
+            body(
+                0x1000,
+                vec![ins(0x1000, "bl", "#0x2000"), ins(0x1004, "brk", "#0")],
+            )
+        };
+        let truncated = vec![
+            caller(),
+            body(
+                0x2000,
+                vec![
+                    ins(0x2000, "cbnz", "x0, #0x2010"),
+                    ins(0x2004, "bl", "#0x3000"),
+                    ins(0x2008, "brk", "#0"),
+                ],
+            ),
+        ];
+        assert!(non_returning_from_code(&truncated).is_empty());
+
+        let tail_call = vec![
+            caller(),
+            body(
+                0x2000,
+                vec![
+                    ins(0x2000, "cbz", "x0, #0x2008"),
+                    ins(0x2004, "b", "#0x5000"),
+                    ins(0x2008, "brk", "#0"),
+                ],
+            ),
+        ];
+        assert!(non_returning_from_code(&tail_call).is_empty());
+
+        let stays_inside = vec![
+            caller(),
+            body(
+                0x2000,
+                vec![
+                    ins(0x2000, "b.eq", "#0x2008"),
+                    ins(0x2004, "bl", "#0x3000"),
+                    ins(0x2008, "brk", "#0"),
+                ],
+            ),
+        ];
+        assert_eq!(
+            non_returning_from_code(&stays_inside),
+            HashSet::from([0x2000])
+        );
+    }
+
+    /// A call the caller continues after is no evidence: `mov` then `ret` means
+    /// the compiler expected control back, whatever the callee ends in.
+    #[test]
+    fn a_call_that_something_follows_is_no_evidence() {
+        let disasm = vec![
+            body(
+                0x1000,
+                vec![
+                    ins(0x1000, "bl", "#0x2000"),
+                    ins(0x1004, "mov", "x0, x1"),
+                    ins(0x1008, "ret", ""),
+                ],
+            ),
+            body(
+                0x2000,
+                vec![
+                    ins(0x2000, "stp", "x29, x30, [sp, #-0x10]!"),
+                    ins(0x2004, "brk", "#0"),
+                ],
+            ),
+        ];
+        assert!(non_returning_from_code(&disasm).is_empty());
+    }
+
+    /// `bl #0x9000` after which a `brk` follows, but the model has no function
+    /// entry there, so the body cannot corroborate the call site and the guess is
+    /// dropped.
+    #[test]
+    fn an_unknown_callee_is_never_derived() {
+        let disasm = vec![body(
+            0x1000,
+            vec![ins(0x1000, "bl", "#0x9000"), ins(0x1004, "brk", "#0")],
+        )];
+        assert!(non_returning_from_code(&disasm).is_empty());
     }
 }
