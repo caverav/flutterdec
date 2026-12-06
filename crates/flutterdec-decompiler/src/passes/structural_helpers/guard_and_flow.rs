@@ -218,8 +218,7 @@ impl<'a> FuncEmitter<'a> {
             if rel_depth == 1 && !t.is_empty() {
                 last_top_level_stmt = Some(t.to_string());
             }
-            rel_depth += line.chars().filter(|&c| c == '{').count() as i32;
-            rel_depth -= line.chars().filter(|&c| c == '}').count() as i32;
+            rel_depth += Self::brace_delta(line);
         }
 
         let Some(stmt) = last_top_level_stmt else {
@@ -257,8 +256,7 @@ impl<'a> FuncEmitter<'a> {
             if rel_depth == 1 && !t.is_empty() {
                 top_level.push(t.to_string());
             }
-            rel_depth += line.chars().filter(|&c| c == '{').count() as i32;
-            rel_depth -= line.chars().filter(|&c| c == '}').count() as i32;
+            rel_depth += Self::brace_delta(line);
         }
 
         if top_level.len() != 1 {

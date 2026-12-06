@@ -39,8 +39,7 @@ impl<'a> FuncEmitter<'a> {
             let mut depth = 0i32;
             let mut if_end = None;
             for (idx, line) in trimmed.iter().enumerate() {
-                depth += line.chars().filter(|&c| c == '{').count() as i32;
-                depth -= line.chars().filter(|&c| c == '}').count() as i32;
+                depth += Self::brace_delta(line);
                 if depth == 0 {
                     if_end = Some(idx);
                     break;
@@ -51,8 +50,7 @@ impl<'a> FuncEmitter<'a> {
                     depth = 0;
                     let mut else_end = None;
                     for (idx, line) in trimmed.iter().enumerate().skip(if_end + 1) {
-                        depth += line.chars().filter(|&c| c == '{').count() as i32;
-                        depth -= line.chars().filter(|&c| c == '}').count() as i32;
+                        depth += Self::brace_delta(line);
                         if depth == 0 {
                             else_end = Some(idx);
                             break;
@@ -85,8 +83,7 @@ impl<'a> FuncEmitter<'a> {
         let mut depth = 0i32;
         let mut balanced = true;
         for line in &trimmed {
-            depth += line.chars().filter(|&c| c == '{').count() as i32;
-            depth -= line.chars().filter(|&c| c == '}').count() as i32;
+            depth += Self::brace_delta(line);
             if depth < 0 {
                 balanced = false;
                 break;

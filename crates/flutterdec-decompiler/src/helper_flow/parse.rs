@@ -35,8 +35,7 @@ impl<'a> FuncEmitter<'a> {
             let mut j = i;
             while j < lines.len() {
                 let line = &lines[j];
-                depth += line.chars().filter(|&c| c == '{').count() as i32;
-                depth -= line.chars().filter(|&c| c == '}').count() as i32;
+                depth += Self::brace_delta(line);
                 if depth == 0 {
                     break;
                 }

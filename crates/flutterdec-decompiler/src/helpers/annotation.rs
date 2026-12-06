@@ -37,8 +37,8 @@ pub fn contains_candidate_separator(value: &str) -> bool {
 
 /// Whether a value carries a sequence no annotation may contain.
 ///
-/// Braces steer the brace-sensitive compaction pass, so one inside a comment
-/// makes a later structural rewrite read a block that is not there. A comment
+/// Braces are rejected because comment-blind checks (the `contains('{')` test in
+/// helper inlining) still read them; the block counters skip comments. A comment
 /// terminator inside the span ends it early and leaves the rest of the
 /// annotation on the line as code. The terminator is derived from the one
 /// constant rather than spelled again, so a reworded terminator moves this test
