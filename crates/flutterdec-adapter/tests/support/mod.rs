@@ -360,6 +360,12 @@ impl Authorized {
         let relative = format!("artifacts/{name}");
         let exec = store_root.join(&relative);
         fs::copy(source, &exec).expect("publish adapter artifact");
+        if let Ok(text) = fs::read_to_string(&exec) {
+            let rewritten = python_script(&text);
+            if rewritten != text {
+                fs::write(&exec, rewritten).expect("pin Python adapter interpreter");
+            }
+        }
         fs::set_permissions(&exec, fs::Permissions::from_mode(0o755)).expect("chmod");
         let bytes = fs::read(&exec).expect("read adapter artifact");
 
@@ -499,4 +505,44 @@ impl Authorized {
 
 pub fn hex_digest(bytes: &[u8]) -> String {
     Sha256Digest::of(bytes).as_str().to_string()
+}
+
+/// The real Python executable behind `python3`, rather than any environment
+/// manager shim that happens to be first in `PATH`.
+pub fn python_interpreter() -> &'static str {
+    use std::sync::OnceLock;
+
+    static PYTHON: OnceLock<String> = OnceLock::new();
+    PYTHON.get_or_init(|| {
+        let output = std::process::Command::new("python3")
+            .args(["-c", "import sys; print(sys.executable)"])
+            .output()
+            .expect("run python3 to resolve its executable");
+        assert!(
+            output.status.success(),
+            "python3 could not resolve its executable: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let path = String::from_utf8(output.stdout)
+            .expect("python3 executable path is UTF-8")
+            .trim()
+            .to_string();
+        assert!(
+            !path.is_empty() && !path.chars().any(char::is_whitespace),
+            "python3 executable path cannot be used in a shebang: {path:?}"
+        );
+        path
+    })
+}
+
+/// A Python fixture whose interpreter does not depend on the caller's `PATH`.
+pub fn python_script(script: &str) -> String {
+    const PATH_SHEBANG: &str = "#!/usr/bin/env python3\n";
+    if let Some(body) = script.strip_prefix(PATH_SHEBANG) {
+        return format!("#!{}\n{}", python_interpreter(), body);
+    }
+    if script.starts_with("#!") {
+        return script.to_string();
+    }
+    format!("#!{}\n{}", python_interpreter(), script)
 }

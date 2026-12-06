@@ -591,7 +591,8 @@ fn an_archive_member_is_materialized_into_a_real_path() {
     // the one location outside its private workspace that it knows about.
     fs::write(
         &recorder,
-        r#"#!/usr/bin/env python3
+        support::python_script(
+            r#"#!/usr/bin/env python3
 import argparse, pathlib
 
 p = argparse.ArgumentParser()
@@ -603,6 +604,7 @@ args = p.parse_args()
 pathlib.Path(args.input_path + ".libapp").write_text(args.libapp_path or "")
 raise SystemExit(1)
 "#,
+        ),
     )
     .expect("write recorder");
     fs::set_permissions(&recorder, fs::Permissions::from_mode(0o755)).expect("chmod");

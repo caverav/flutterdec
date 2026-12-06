@@ -40,8 +40,7 @@ const SECRET_VALUE: &str = "a-host-secret-no-adapter-may-read";
 ///
 /// It gives each one the request, a way to answer correctly, and a way to leave
 /// a probe beside `--input-path`. What each adapter does with them is the test.
-const PRELUDE: &str = r#"#!/usr/bin/env python3
-import argparse, json, os, pathlib, sys
+const PRELUDE: &str = r#"import argparse, json, os, pathlib, sys
 
 P = argparse.ArgumentParser()
 P.add_argument("--request", required=True)
@@ -83,6 +82,10 @@ def succeed(**over):
     write_result(**over)
 "#;
 
+fn prelude() -> String {
+    support::python_script(PRELUDE)
+}
+
 /// One hostile adapter, published as the artifact a record authorizes.
 struct Rig {
     dir: TempDir,
@@ -102,7 +105,7 @@ impl Rig {
     fn named(body: &str, file_name: Option<&str>) -> Self {
         let dir = TempDir::new().expect("tempdir");
         let source = dir.path().join("hostile_adapter");
-        fs::write(&source, format!("{PRELUDE}\n{body}")).expect("write hostile adapter");
+        fs::write(&source, format!("{}\n{body}", prelude())).expect("write hostile adapter");
         fs::set_permissions(&source, fs::Permissions::from_mode(0o755)).expect("chmod");
         Self::publish(dir, &source, file_name)
     }
