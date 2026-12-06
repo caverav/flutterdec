@@ -20,8 +20,7 @@ impl<'a> FuncEmitter<'a> {
     pub(super) fn find_block_end(lines: &[String], start: usize) -> Option<usize> {
         let mut depth = 0i32;
         for (idx, line) in lines.iter().enumerate().skip(start) {
-            depth += line.chars().filter(|&c| c == '{').count() as i32;
-            depth -= line.chars().filter(|&c| c == '}').count() as i32;
+            depth += Self::brace_delta(line);
             if depth == 0 {
                 return Some(idx);
             }

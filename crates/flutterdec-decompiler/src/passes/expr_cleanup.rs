@@ -35,6 +35,40 @@ impl<'a> FuncEmitter<'a> {
         None
     }
 
+    /// Net `{` minus `}` on `line`, counting only code. A brace inside a string
+    /// literal or a comment is text: a recovered pool string such as `"^\\s{0,"`
+    /// opened a block that never closed, so every block finder that counted it ran
+    /// to the end of the function.
+    pub(crate) fn brace_delta(line: &str) -> i32 {
+        let bytes = line.as_bytes();
+        let mut delta = 0i32;
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if let Some(len) = Self::string_literal_len(bytes, i) {
+                i += len;
+                continue;
+            }
+            match bytes[i] {
+                b'/' if bytes.get(i + 1) == Some(&b'/') => break,
+                b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                    // Pool hints nest a literal in a comment (`pool[7 /* "a*/b" */]`)
+                    // and the literal is not escaped for `*/`.
+                    i += 2;
+                    while i < bytes.len() && !bytes[i..].starts_with(b"*/") {
+                        i += Self::string_literal_len(bytes, i).unwrap_or(1);
+                    }
+                    i += 2;
+                    continue;
+                }
+                b'{' => delta += 1,
+                b'}' => delta -= 1,
+                _ => {}
+            }
+            i += 1;
+        }
+        delta
+    }
+
     fn simplify_wrapped_member_access_once(input: &str) -> String {
         let bytes = input.as_bytes();
         let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
@@ -392,5 +426,60 @@ mod expr_cleanup_utf8_tests {
         // The header sits below the tag and is named, not numbered.
         assert_eq!(FuncEmitter::field_expr("obj", -1), "obj._tag");
         assert_eq!(FuncEmitter::field_expr("obj", -8), "obj.m8");
+    }
+}
+
+#[cfg(test)]
+mod brace_delta_tests {
+    use super::FuncEmitter;
+
+    #[test]
+    fn braces_in_strings_and_comments_are_not_code() {
+        for (line, want) in [
+            ("if (x) {", 1),
+            ("}", -1),
+            ("} else {", 0),
+            (r#"if (s == "}" /* pool[3] */) {"#, 1),
+            (r#"tmp1 = "^\\s{0," /* pool[9] */;"#, 0),
+            (r#"tmp1 = "say \"{\" twice";"#, 0),
+            ("foo(); // {", 0),
+            ("/* { */ }", -1),
+            (r#"if (pool[7 /* "*/ //" */] == x) {"#, 1),
+            (r#"if (u == "http://x/*{") {"#, 1),
+        ] {
+            assert_eq!(FuncEmitter::brace_delta(line), want, "{line}");
+        }
+    }
+
+    /// A brace in a recovered string made the block finder stop at the opening
+    /// line, so callers treated an `if` with a body as empty.
+    #[test]
+    fn a_brace_in_a_string_does_not_end_the_block() {
+        let lines: Vec<String> = [r#"if (s == "}" /* pool[3] */) {"#, r#"  foo("{");"#, "}"]
+            .iter()
+            .map(|line| line.to_string())
+            .collect();
+        assert_eq!(FuncEmitter::find_block_end(&lines, 0), Some(2));
+    }
+
+    /// The measured failure: a `{` in a helper's string kept the helper scanner
+    /// from finding that helper's end, so it stopped and every later `_block_N`
+    /// helper stayed in the output.
+    #[test]
+    fn a_brace_in_a_string_does_not_hide_later_helpers() {
+        let lines: Vec<String> = [
+            "dynamic _block_1() {",
+            r#"  t1.f16 = "\"^\\\\s{0,\"" /* pool[47102] */;"#,
+            "  return t1;",
+            "}",
+            "dynamic _block_2() {",
+            "  return null;",
+            "}",
+        ]
+        .iter()
+        .map(|line| line.to_string())
+        .collect();
+        let ends: Vec<usize> = FuncEmitter::scan_helpers(&lines).iter().map(|h| h.end).collect();
+        assert_eq!(ends, vec![3, 6]);
     }
 }
