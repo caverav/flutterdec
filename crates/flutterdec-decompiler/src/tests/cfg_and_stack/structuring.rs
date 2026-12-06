@@ -1447,6 +1447,78 @@ fn an_unmapped_condition_code_names_the_flag() {
     );
 }
 
+/// An untracked x0 at `ret` is unknown. Printing `null` stated a value the
+/// decompiler never saw.
+#[test]
+fn an_untracked_return_value_is_not_null() {
+    // Nothing writes x0, and x0 is the return register rather than an argument,
+    // so the emitter holds no value for it at the `ret`.
+    let ir = FunctionIr {
+        function_id: 1013,
+        name: "unknownReturn".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![blk(0, 0x1000, vec![ret(0x1000)], vec![])],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        !out.contains("return null;"),
+        "an untracked return value is unknown, not null:\n{out}"
+    );
+    assert!(
+        out.contains("return reg0;"),
+        "an untracked return value prints the register it reads:\n{out}"
+    );
+}
+
+/// The same `ret` with a value in x0 still returns that value.
+#[test]
+fn a_tracked_return_value_is_still_returned() {
+    let ir = FunctionIr {
+        function_id: 1014,
+        name: "knownReturn".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![blk(
+            0,
+            0x1000,
+            vec![stmt(0x1000, "mov x0, x1"), ret(0x1004)],
+            vec![],
+        )],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("return slot0;"),
+        "a tracked return value is returned as itself:\n{out}"
+    );
+}
+
+/// The DFS emitter renders `ret` on its own arm, which carried the same `null`.
+/// It only runs when the structurer declines, and every fixture that makes it
+/// decline leaves omitted paths behind, which the helper collapse renders as
+/// `return null;` of its own. So this drives the fallback arm directly rather
+/// than reading a body where that second source would hide the difference.
+#[test]
+fn the_fallback_emitter_does_not_invent_a_null_return() {
+    let ir = FunctionIr {
+        function_id: 1015,
+        name: "fallbackReturn".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![blk(0, 0x1000, vec![ret(0x1000)], vec![])],
+    };
+    let symbols = HashMap::new();
+    let mut emitter = FuncEmitter::new(&ir, &symbols);
+    emitter.emit_block(0, 1, 0);
+    let out = emitter.lines.join("\n");
+    assert!(
+        !out.contains("return null;"),
+        "the fallback emitter must not invent a null return either:\n{out}"
+    );
+    assert!(
+        out.contains("return x0;"),
+        "the fallback emitter prints the register x0 reads, which the naming pass \
+         later spells reg0:\n{out}"
+    );
+}
+
 /// An unmodelled instruction still writes its destination. Leaving the previous
 /// binding in place rendered it as that register's value at every later read.
 #[test]

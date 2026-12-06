@@ -348,3 +348,27 @@ fn rejects_a_candidate_that_contains_the_separator() {
         "an ordinary expression is still recordable"
     );
 }
+
+/// A join's candidates belong on the join's own read. An untracked `return reg0;`
+/// elsewhere is the first line carrying x0, and relocation moved them onto it.
+#[test]
+fn a_join_annotation_does_not_move_onto_an_untracked_return() {
+    let ir = FunctionIr {
+        function_id: 1045,
+        name: "earlyUntrackedReturn".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x1010)], vec![1, 2]),
+            blk(1, 0x1010, vec![ret(0x1010)], Vec::new()),
+            blk(2, 0x1020, vec![cbz(0x1020, "x2", 0x1040)], vec![3, 4]),
+            blk(3, 0x1030, vec![stmt(0x1030, "mov x0, #7")], vec![5]),
+            blk(4, 0x1040, vec![stmt(0x1040, "mov x0, #9")], vec![5]),
+            blk(5, 0x1050, vec![stmt(0x1050, "stur x0, [x29, #-0x10]"), ret(0x1054)], Vec::new()),
+        ],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    let annotation = EXHAUSTIVE_JOIN_ANNOTATION.render(&["7", "9"]);
+    let annotated: Vec<&str> = out.lines().filter(|l| l.contains(&annotation)).collect();
+    assert_eq!(annotated.len(), 1, "one annotation, on the join's own store:\n{out}");
+    assert!(!annotated[0].trim_start().starts_with("return "), "not on a return:\n{out}");
+}

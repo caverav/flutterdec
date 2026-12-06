@@ -1415,9 +1415,9 @@ impl<'a> FuncEmitter<'a> {
                     return;
                 }
                 IROp::Return => {
-                    let ret = self
-                        .capped_reg_value("x0")
-                        .unwrap_or_else(|| "null".to_string());
+                    // An untracked x0 is unknown, not null: print the register
+                    // like every other read, and show a pool constant's value.
+                    let ret = self.lookup_reg("x0");
                     self.push_line(indent, &format!("return {};", ret));
                     self.active_stack.pop();
                     return;

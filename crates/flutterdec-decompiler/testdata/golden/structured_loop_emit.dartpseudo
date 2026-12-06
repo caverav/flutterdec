@@ -5,5 +5,5 @@ dynamic goldenSimpleLoop(dynamic slot0, dynamic slot1, dynamic slot2, dynamic sl
     }
     continue;
   }
-  return null;
+  return reg0;
 }
