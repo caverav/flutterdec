@@ -7,7 +7,7 @@ Describe what changed and why.
 - [ ] `cargo fmt --all --check`
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings`
 - [ ] `cargo test --workspace`
-- [ ] Real-binary check completed (for decompiler behavior changes)
+- [ ] Real-binary check completed (for decompiler behavior changes; `testdata/quality/localsend-1.17.0.json` updated if recovered output changed on purpose)
 
 ## Scope
 
