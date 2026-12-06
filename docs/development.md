@@ -83,6 +83,19 @@ Real-binary regression helpers:
 - `scripts/real-golden-matrix.sh`
 - baselines now also capture `report_metrics.json`, a focused subset of `report.json` covering startup evidence, bootflow coverage, bootstrap-chain source/path counts, manifest-anchored startup-path counts, entrypoint recovery, and engine-symbol-ingestion metrics
 
+Real-binary quality baseline (checked by the Real Snapshot CI job):
+
+```bash
+./scripts/fetch-real-snapshot.sh >/dev/null
+FLUTTERDEC_SYMBOL_CACHE="$(mktemp -d)" nix develop -c cargo run --release --locked -q -p flutterdec-cli -- \
+  decompile target/serwalker-real-snapshot/LocalSend-1.17.0-android-arm64v8.apk -o target/quality \
+  --adapter-backend internal --max-placeholder-ifs 999999 --max-unresolved-cf 999999 \
+  --max-indirect-call-ratio 1.0 --min-disassembly-ratio 0.0
+cp target/quality/quality.json testdata/quality/localsend-1.17.0.json
+```
+
+Copy the file byte for byte: it has no trailing newline and CI compares it with an exact `diff`.
+
 ## Quality and Reports
 
 `decompile` writes:
@@ -117,8 +130,10 @@ Workflow checks:
 - `cargo clippy` with warnings denied
 - `cargo test --workspace`
 - `cargo build -p flutterdec-cli --release`
+- the Real Snapshot job (`test-suite.yml`, Linux only) decompiles the pinned LocalSend 1.17.0 fixture with `--adapter-backend internal` and diffs its `quality.json` against `testdata/quality/localsend-1.17.0.json`; an intended change in recovered output updates that file in the same pull request (see "Real-binary quality baseline")
 
 See: `.github/workflows/ci.yml`
+See also: `.github/workflows/test-suite.yml` (full test suite and the Real Snapshot job)
 Tag pushes matching `v*` build release CLI artifacts for Linux and macOS and publish them in a GitHub release via `.github/workflows/release.yml`.
 
 Issue and PR templates live under `.github/` and should be used for all external contributions.

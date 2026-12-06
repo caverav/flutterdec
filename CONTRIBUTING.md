@@ -28,6 +28,7 @@ For decompiler behavior changes, validate with real binaries using:
 
 - `scripts/real-golden.sh`
 - `scripts/real-golden-matrix.sh`
+- CI's Real Snapshot job diffs `quality.json` for the pinned LocalSend fixture against `testdata/quality/localsend-1.17.0.json`; regenerate it as described in `docs/development.md`
 
 ## Commit Style
 

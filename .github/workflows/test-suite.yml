@@ -70,3 +70,19 @@ jobs:
         run: |
           nix develop -c cargo test -p flutterdec-serwalker --test protocol_adapter -- --ignored
           nix develop -c cargo test -p flutterdec-serwalker --lib v4_real_snapshot_round_trips_and_passes_host_validation -- --ignored
+
+      # quality.json is deterministic for a given build, so any change in what
+      # the decompiler recovers from the pinned fixture shows up as a diff. When
+      # the change is intended, copy the new quality.json over the baseline in the
+      # same pull request.
+      - name: Real-binary quality gate
+        env:
+          FLUTTERDEC_DATA_DIR: ${{ github.workspace }}
+          FLUTTERDEC_SYMBOL_CACHE: ${{ runner.temp }}/no-symbol-cache
+        run: |
+          apk="$RUNNER_TEMP/serwalker-real-snapshot/LocalSend-1.17.0-android-arm64v8.apk"
+          nix develop -c cargo run --release --locked -q -p flutterdec-cli -- decompile "$apk" \
+            -o "$RUNNER_TEMP/quality" --adapter-backend internal \
+            --max-placeholder-ifs 999999 --max-unresolved-cf 999999 \
+            --max-indirect-call-ratio 1.0 --min-disassembly-ratio 0.0
+          diff -u testdata/quality/localsend-1.17.0.json "$RUNNER_TEMP/quality/quality.json"
