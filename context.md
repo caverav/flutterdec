@@ -48,10 +48,6 @@ Current module layout:
     - readability pass pipeline entry in `src/passes.rs`
     - pass internals in `src/passes/compaction.rs`, `src/passes/structural_helpers.rs`, `src/passes/naming.rs`, and `src/passes/expr_cleanup.rs`
     - structural helper details in `src/passes/structural_helpers/block_and_conditions.rs`, `src/passes/structural_helpers/guard_and_flow.rs`, and `src/passes/structural_helpers/naming_support.rs`
-    - helper-flow entry in `src/helper_flow.rs`
-    - helper parsing in `src/helper_flow/parse.rs`
-    - helper inlining and collapse in `src/helper_flow/inlining.rs`
-    - helper summary and visit-limit logic in `src/helper_flow/summary.rs`
     - helper utility entry in `src/helpers.rs`
     - register parsing in `src/helpers/registers.rs`
     - expression simplification in `src/helpers/expr.rs`
@@ -139,8 +135,7 @@ Readability wins over low level fidelity when there is a tradeoff. For example:
 - preserve branch semantics but hide register noise when possible
 - normalize raw tokens into stable placeholders
 - simplify noisy arithmetic forms into cleaner constants and offsets when safe
-- inline helper fragments where practical and collapse remaining helper scaffolding
-- represent very complex unresolved paths as a single summary comment per function plus safe fallbacks
+- render functions the structurer declines as a flat listing of every reachable block, once each, with L<n>: labels and gotos, instead of summarizing paths or inventing fallback returns
 - avoid synthetic "alternative path" branches that duplicate control flow noise
 - label indirect call targets with semantic placeholders instead of raw register names
 - render stack accesses as indexed slots instead of synthetic field names
@@ -176,9 +171,7 @@ The CLI writes `quality.json` and fails the run when strict thresholds are viola
 - selector fallback diagnostics in `report.json` (`total`, `unique`, top unresolved `selector:` names, and sample call lines)
 - call fallback diagnostics in `report.json` (`dynamicCall`, `dispatch.invoke`, `dispatchTarget` non-dispatch fallback calls, and generic `indirectTargetN(...)` fallback counts)
 - prioritization diagnostics in `report.json` (`prioritization.enabled`, `selected_count`, and per-function component score breakdown for selected capped functions)
-- readability regressions such as helper block leakage and raw token leakage
-- omitted path marker count for complex regions that are currently summarized
-- residual loop back-edge summary marker count for loops that are not yet structured
+- readability regressions such as raw token leakage, plus the three markers of the removed depth-first fallback (`_block_` helpers, omitted-path and loop back-edge summaries), which current output no longer emits
 
 This makes progress measurable and keeps regressions visible in automation.
 

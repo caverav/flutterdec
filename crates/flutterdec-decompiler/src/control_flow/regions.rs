@@ -1,11 +1,13 @@
 // Control-flow structuring that emits every reachable block exactly once.
 //
-// The DFS emitter in `emit.rs` inlines both successors of every branch, which
-// expands a DAG into a tree: 33% of basic blocks in a real Flutter AOT binary
-// are join points, so each is re-emitted once per incoming path until a visit
-// budget cuts it off and the remainder is dropped. Measured on a 5,800-function
-// `libapp.so`, half of all emitted lines were exact duplicates and 55% of
-// machine calls never appeared at all.
+// The flat listing in `graph.rs` renders blocks in address order, so it never
+// duplicates one - but it cannot nest either, and every branch becomes a `goto`.
+// The depth-first emitter it replaced inlined both successors of every branch,
+// which expands a DAG into a tree: 33% of basic blocks in a real Flutter AOT
+// binary are join points, so each was re-emitted once per incoming path until a
+// visit budget cut it off and the remainder was dropped. Measured on a
+// 5,800-function `libapp.so`, half of all emitted lines were exact duplicates
+// and 55% of machine calls never appeared at all.
 //
 // This pass drives emission from the dominator and post-dominator trees
 // instead. Every conditional in that binary falls into one of three shapes the
@@ -71,7 +73,7 @@ impl Regions {
         let dom = dominators(&succs, &preds, &reachable);
         // Irreducible control flow has a retreating edge whose target does not
         // dominate its source. Structuring it needs node splitting, so those
-        // functions stay on the DFS emitter.
+        // functions take the flat listing.
         if is_irreducible(&succs, &dom, &reachable) {
             return None;
         }

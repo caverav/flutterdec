@@ -1,6 +1,6 @@
 use flutterdec_ir::{BasicBlock, FunctionIr, IROp};
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Debug, Clone, Serialize)]
@@ -20,7 +20,7 @@ pub struct PseudocodeArtifact {
     /// from pool metadata. Provable from the instruction stream alone.
     pub dispatch_table_calls: usize,
     /// Blocks emitted more than once because a shared continuation could not be
-    /// named. Bounded by budget; the DFS fallback's duplication is not.
+    /// named. Bounded by budget, and only the structurer repeats a block.
     pub repeated_blocks: usize,
     /// Instructions on a branch arm that the lifter does not model, counted where
     /// that would otherwise have let the branch be elided as having no effect.
@@ -182,17 +182,6 @@ struct FuncEmitter<'a> {
     /// `write_function_provenance` walks a stream in output order and a
     /// concatenation of two sites' rows is not in output order.
     loop_provenance: FunctionProvenance,
-    emitted: HashSet<usize>,
-    active_stack: Vec<usize>,
-    inline_visits: HashMap<usize, usize>,
-    omitted_blocks: BTreeSet<usize>,
-    loop_back_edges: BTreeSet<usize>,
-    loop_context: Vec<usize>,
-    /// Built once on first use by the DFS emitter, which has no `Regions` to ask.
-    /// Predecessors, per-block written registers, and which blocks have more
-    /// than one predecessor, for merging state where paths converge.
-    dfs_preds: Option<HashMap<usize, Vec<usize>>>,
-    dfs_block_writes: HashMap<usize, HashSet<String>>,
     lines: Vec<String>,
     /// Identifier renames the naming pass applied to the body, longest key first.
     ///
@@ -218,21 +207,6 @@ struct FuncEmitter<'a> {
     target_va_symbol_calls: usize,
 }
 
-#[derive(Debug, Clone)]
-struct HelperMeta {
-    id: usize,
-    start: usize,
-    end: usize,
-    body_lines: Vec<String>,
-    return_expr: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-struct InlineHelperPlan {
-    lines: Vec<String>,
-    append_null_return: bool,
-}
-
 #[derive(Debug, Default, Clone)]
 struct IdentStats {
     field_access: usize,
@@ -243,7 +217,6 @@ struct IdentStats {
 }
 
 mod control_flow;
-mod helper_flow;
 mod helpers;
 mod passes;
 
@@ -376,14 +349,6 @@ impl<'a> FuncEmitter<'a> {
                 loss_site: LOOP_LOSS_SITE,
                 ..FunctionProvenance::default()
             },
-            emitted: HashSet::new(),
-            active_stack: Vec::new(),
-            inline_visits: HashMap::new(),
-            omitted_blocks: BTreeSet::new(),
-            loop_back_edges: BTreeSet::new(),
-            loop_context: Vec::new(),
-            dfs_preds: None,
-            dfs_block_writes: HashMap::new(),
             lines: Vec::new(),
             identifier_renames: Vec::new(),
             state: init_state(),
@@ -437,35 +402,15 @@ impl<'a> FuncEmitter<'a> {
             self.lines.push(String::new());
         }
 
-        let body_start = self.lines.len();
         // Structured emission first: it emits every reachable block exactly
         // once. It declines on irreducible control flow, and verifies the
         // emit-once invariant rather than assuming it, so a failure rolls back
-        // and the DFS emitter runs instead.
+        // and the flat listing runs instead. `emit_flat` emits the header line
+        // unconditionally, so a function with a non-empty IR can never come out
+        // with an empty body and need no second fallback.
         let structured = self.try_emit_structured();
         if !structured {
-            if let Some(entry) = self.ir.blocks.first() {
-                self.emit_block(entry.id, 1, 0);
-            }
-        }
-
-        // Last resort for a body that came out empty, which means the DFS emitter
-        // above declined every path. Gated on the structured attempt having
-        // failed: a successful one has already emitted every reachable block, and
-        // running this anyway would let both emitters contribute to one body,
-        // because `emitted` tracks the DFS emitter alone and is empty after a
-        // structured success. Not currently reachable, since no function on either
-        // sample has an entry block with no instructions, but the guard states the
-        // intent rather than relying on that.
-        let body_lines = self.lines.len().saturating_sub(body_start);
-        if !structured && body_lines == 0 {
-            for b in &self.ir.blocks {
-                if self.emitted.contains(&b.id) {
-                    continue;
-                }
-                self.emit_block(b.id, 1, 0);
-                break;
-            }
+            self.emit_flat();
         }
 
         // The rendered body, before a single rewrite touches it. Every call
@@ -473,14 +418,13 @@ impl<'a> FuncEmitter<'a> {
         self.render_lines = self.lines.clone();
 
         self.lines.push("}".to_string());
-        if !self.omitted_blocks.is_empty() {
-            self.lines.push(String::new());
-            self.append_helper_functions();
-            self.inline_trivial_helpers();
-            self.collapse_remaining_helpers();
+        if structured {
+            // `compact_lines` reads nesting: retry-flag loops, `while (true)`
+            // wrappers and `continue` guards. A flat body has none of those
+            // shapes, so the rules would match nothing at best and the wrong
+            // `goto` at worst.
+            self.compact_lines();
         }
-        self.insert_loop_summary_comment();
-        self.compact_lines();
         for line in &mut self.lines {
             *line = Self::clean_expr(line.clone());
         }
@@ -527,15 +471,6 @@ impl<'a> FuncEmitter<'a> {
         // the emitter may bind, drop or restore any of it.
         self.record_call_annotation_anchors(&line);
         self.lines.push(line);
-    }
-
-    fn emit_omitted_path(&mut self, indent: usize, block_id: Option<usize>) {
-        if let Some(id) = block_id {
-            self.omitted_blocks.insert(id);
-            self.push_line(indent, &format!("return _block_{}();", id));
-        } else {
-            self.push_line(indent, "/* path omitted */");
-        }
     }
 }
 

@@ -1127,73 +1127,6 @@ fn rename_function_declaration(source: &str, old: &str, new: &str) -> String {
     out
 }
 
-/// Rename `_block_<n>` helpers so several functions can share one file. The
-/// scanner skips comments and strings; a body's block helper names are an
-/// emitter detail, not a claim about the source program.
-fn rename_block_helpers(source: &str, function_id: u64) -> String {
-    let bytes = source.as_bytes();
-    let mut out = String::with_capacity(source.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-            let start = i;
-            i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            out.push_str(&source[start..i]);
-            continue;
-        }
-        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-            let start = i;
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(bytes.len());
-            out.push_str(&source[start..i]);
-            continue;
-        }
-        if bytes[i] == b'"' || bytes[i] == b'\'' {
-            let quote = bytes[i];
-            let start = i;
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' {
-                    i = (i + 2).min(bytes.len());
-                } else if bytes[i] == quote {
-                    i += 1;
-                    break;
-                } else {
-                    i += 1;
-                }
-            }
-            out.push_str(&source[start..i]);
-            continue;
-        }
-        if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
-            let start = i;
-            i += 1;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                i += 1;
-            }
-            let identifier = &source[start..i];
-            if let Some(number) = identifier.strip_prefix("_block_") {
-                if !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()) {
-                    out.push_str(&format!("_block_{function_id}_{number}"));
-                    continue;
-                }
-            }
-            out.push_str(identifier);
-            continue;
-        }
-        let ch = source[i..].chars().next().expect("in bounds");
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
-}
-
 fn write_library_layout(
     out_dir: &Path,
     plan: &LayoutPlan,
@@ -1343,8 +1276,8 @@ fn write_library_layout(
                 )
             })?;
             let declared = composed_declaration_name(entry, &mut used_names);
-            let mut source = rename_block_helpers(&artifact.source, entry.function_id);
-            source = rename_function_declaration(&source, &artifact.function_name, &declared);
+            let source =
+                rename_function_declaration(&artifact.source, &artifact.function_name, &declared);
             let source = source.trim_end_matches('\n');
             let header = format!(
                 "// function_id: {} | class: {} | function: {} | entry_va: {}\n",
@@ -1842,7 +1775,7 @@ mod output_layout_tests {
     }
 
     #[test]
-    fn composes_one_file_per_library_and_renames_helpers() {
+    fn composes_one_file_per_library() {
         let directory = tempfile::tempdir().expect("temp dir");
         let out = directory.path();
         let functions = vec![
@@ -1865,16 +1798,8 @@ mod output_layout_tests {
         ];
         let plan = plan_layout(&functions, Some("app"), "flag");
         let pseudo = vec![
-            artifact(
-                1,
-                "build",
-                "dynamic build() {\n  return _block_1();\n}\n\ndynamic _block_1() {\n  return null;\n}\n",
-            ),
-            artifact(
-                2,
-                "initState",
-                "dynamic initState() {\n  return _block_1();\n}\n\ndynamic _block_1() {\n  return null;\n}\n",
-            ),
+            artifact(1, "build", "dynamic build() {\n  return 0;\n}\n"),
+            artifact(2, "initState", "dynamic initState() {\n  return 0;\n}\n"),
             artifact(3, "build", "dynamic build() {}\n"),
             artifact(4, "fn_0x40", "dynamic fn_0x40() {}\n"),
         ];
@@ -1900,7 +1825,6 @@ mod output_layout_tests {
         let main = fs::read_to_string(out.join("lib/main.dart")).unwrap();
         assert!(main.contains("dynamic HomePage_build("));
         assert!(main.contains("dynamic HomePage_initState("));
-        assert!(main.contains("_block_1_1"));
         assert!(!main.contains("dynamic build("));
         assert!(!main.contains("dynamic initState("));
         let other = fs::read_to_string(out.join("lib/pages/other.dart")).unwrap();
@@ -1916,30 +1840,18 @@ mod output_layout_tests {
         assert_eq!(entries[0]["path"], "lib/main.dart");
         assert_eq!(entries[0]["declared_name"], "HomePage_build");
         assert_eq!(entries[0]["line_start"], 6);
-        assert_eq!(entries[0]["line_end"], 12);
+        assert_eq!(entries[0]["line_end"], 8);
         assert_eq!(entries[1]["path"], "lib/main.dart");
         assert_eq!(entries[1]["declared_name"], "HomePage_initState");
-        assert_eq!(entries[1]["line_start"], 15);
+        assert_eq!(entries[1]["line_start"], 11);
         let main_lines: Vec<&str> = main.lines().collect();
         assert!(main_lines[5].starts_with("dynamic HomePage_build("));
-        assert!(main_lines[11].trim() == "}");
-        assert!(main_lines[14].starts_with("dynamic HomePage_initState("));
+        assert!(main_lines[7].trim() == "}");
+        assert!(main_lines[10].starts_with("dynamic HomePage_initState("));
         assert_eq!(entries[2]["path"], "lib/pages/other.dart");
         assert_eq!(entries[2]["declared_name"], "OtherPage_build");
         assert_eq!(entries[2]["line_start"], 6);
         assert_eq!(entries[3]["path"], "unattributed/fn_0x40.dart");
         assert!(entries[3].get("declared_name").is_none());
     }
-
-    #[test]
-    fn helper_rename_skips_comments_and_strings_and_preserves_unicode() {
-        let source = "// _block_1\nlet x = \"_block_1\";\ndynamic _block_1() {}\nlet y = _block_1(); // ü\n";
-        let renamed = rename_block_helpers(source, 7);
-        assert!(renamed.contains("// _block_1"));
-        assert!(renamed.contains("\"_block_1\""));
-        assert!(renamed.contains("dynamic _block_7_1()"));
-        assert!(renamed.contains("let y = _block_7_1();"));
-        assert!(renamed.contains("// ü"));
-    }
-
 }

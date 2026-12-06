@@ -387,8 +387,8 @@ fn a_value_is_not_annotated_once_something_else_has_written_the_register() {
 /// The annotation goes on the line the read was rendered on, not on the first
 /// line that looks like it.
 ///
-/// This is the corpus defect, reduced. The DFS emitter duplicates a shared
-/// continuation, so `if (reg2 <= 0) {` can occur six times in one function, and
+/// This is the corpus defect, reduced. The structured emitter repeats a small
+/// shared region, so `if (reg2 <= 0) {` can occur six times in one function, and
 /// re-finding the anchor by content put a call's value on the first of them -
 /// a line whose register was dropped by a merge rather than by that call. The
 /// value was genuine, the site was not, and nothing in the output said so.
