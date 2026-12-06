@@ -480,25 +480,4 @@ mod brace_delta_tests {
             .collect();
         assert_eq!(FuncEmitter::find_block_end(&lines, 0), Some(2));
     }
-
-    /// The measured failure: a `{` in a helper's string kept the helper scanner
-    /// from finding that helper's end, so it stopped and every later `_block_N`
-    /// helper stayed in the output.
-    #[test]
-    fn a_brace_in_a_string_does_not_hide_later_helpers() {
-        let lines: Vec<String> = [
-            "dynamic _block_1() {",
-            r#"  t1.f16 = "\"^\\\\s{0,\"" /* pool[47102] */;"#,
-            "  return t1;",
-            "}",
-            "dynamic _block_2() {",
-            "  return null;",
-            "}",
-        ]
-        .iter()
-        .map(|line| line.to_string())
-        .collect();
-        let ends: Vec<usize> = FuncEmitter::scan_helpers(&lines).iter().map(|h| h.end).collect();
-        assert_eq!(ends, vec![3, 6]);
-    }
 }

@@ -38,33 +38,4 @@ fn assert_golden(name: &str, actual: &str) {
     );
 }
 
-fn branch_block(id: usize, va: u64, true_va: u64, false_id: usize, true_id: usize) -> BasicBlock {
-    BasicBlock {
-        id,
-        start_va: va,
-        instrs: vec![LlirInstr {
-            va,
-            op: IROp::Branch,
-            src: format!("cbz x0, #0x{true_va:x}"),
-            target: format!("#0x{true_va:x}"),
-        }],
-        succs: vec![true_id, false_id],
-        preds: Vec::new(),
-    }
-}
-
-fn jump_block(id: usize, va: u64, to_id: usize, to_va: u64) -> BasicBlock {
-    BasicBlock {
-        id,
-        start_va: va,
-        instrs: vec![LlirInstr {
-            va,
-            op: IROp::Jump,
-            src: format!("b #0x{to_va:x}"),
-            target: format!("#0x{to_va:x}"),
-        }],
-        succs: vec![to_id],
-        preds: Vec::new(),
-    }
-}
 

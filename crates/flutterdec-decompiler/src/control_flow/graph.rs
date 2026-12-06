@@ -42,82 +42,240 @@ impl<'a> FuncEmitter<'a> {
         self.va_to_id.get(&parsed).copied()
     }
 
-    pub(super) fn can_inline(&self, to: usize, depth: usize) -> bool {
-        if depth >= 12 {
-            return false;
-        }
-        if self.active_stack.contains(&to) {
-            return false;
-        }
-        if self.inline_visits.get(&to).copied().unwrap_or(0) >= self.visit_limit(to) {
-            return false;
-        }
-        self.block_by_id.contains_key(&to)
-    }
-
-    pub(super) fn has_backedge_pred(&self, id: usize) -> bool {
-        let Some(block) = self.block_by_id.get(&id) else {
-            return false;
+    /// Emit every reachable block exactly once, in address order, with `L<n>:`
+    /// labels and `goto`s.
+    ///
+    /// This is the fallback for control flow the structurer declines: it is
+    /// linear, it is complete, and it claims nothing the CFG does not say. Dart
+    /// has no `goto`, so the listing is not source - but a back edge rendered as
+    /// `goto L<header>;` is a true statement about the IR, where a loop summary
+    /// comment and a `_block_N` helper that renders as `return null;` are not.
+    ///
+    /// The cost is register state. Blocks are rendered in address order rather
+    /// than along paths, so a block's single predecessor is only the state to
+    /// start from when that predecessor was emitted earlier; at a block with
+    /// several predecessors, or whose one predecessor is a later back edge, no
+    /// single path describes the block and the bindings are dropped.
+    pub(super) fn emit_flat(&mut self) {
+        let Some(entry) = self.ir.blocks.first().map(|b| b.id) else {
+            return;
         };
-        for pred in &block.preds {
-            if let Some(pb) = self.block_by_id.get(pred) {
-                if pb.succs.contains(&id) && pb.start_va >= block.start_va {
-                    return true;
+        let mut reachable: HashSet<usize> = HashSet::new();
+        let mut pending = vec![entry];
+        while let Some(id) = pending.pop() {
+            if !reachable.insert(id) {
+                continue;
+            }
+            if let Some(block) = self.block_by_id.get(&id) {
+                pending.extend(block.succs.iter().copied());
+            }
+        }
+        // IR order is address order, so filtering it is the listing order and
+        // needs no second sort.
+        let order: Vec<usize> = self
+            .ir
+            .blocks
+            .iter()
+            .map(|b| b.id)
+            .filter(|id| reachable.contains(id))
+            .collect();
+
+        // Predecessors, and which blocks a `goto` names. A block that control
+        // only ever reaches by falling through from the block before it needs no
+        // label; every other one does.
+        let mut predecessors: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut labels: HashSet<usize> = HashSet::new();
+        for (pos, id) in order.iter().enumerate() {
+            let Some(block) = self.block_by_id.get(id) else {
+                continue;
+            };
+            let fallthrough = order.get(pos + 1).copied();
+            // One edge per distinct predecessor: a branch whose two targets are
+            // the same block has one predecessor, not two.
+            for succ in &block.succs {
+                let entry = predecessors.entry(*succ).or_default();
+                if !entry.contains(id) {
+                    entry.push(*id);
+                }
+            }
+            match block.instrs.last().map(|i| (&i.op, &i.target)) {
+                Some((IROp::Branch, target)) => {
+                    let taken = self.branch_target_block(target);
+                    labels.extend(taken);
+                    let not_taken = block.succs.iter().copied().find(|s| Some(*s) != taken);
+                    labels.extend(not_taken.filter(|f| Some(*f) != fallthrough));
+                }
+                Some((IROp::Jump, target)) => {
+                    labels.extend(
+                        self.branch_target_block(target)
+                            .filter(|t| Some(*t) != fallthrough),
+                    );
+                }
+                Some((IROp::Return, _)) => {}
+                _ => {
+                    if let [only] = block.succs[..] {
+                        if Some(only) != fallthrough {
+                            labels.insert(only);
+                        }
+                    }
                 }
             }
         }
-        false
-    }
 
-    pub(super) fn has_forward_pred(&self, id: usize) -> bool {
-        let Some(block) = self.block_by_id.get(&id) else {
-            return false;
-        };
-        for pred in &block.preds {
-            if let Some(pb) = self.block_by_id.get(pred) {
-                if pb.succs.contains(&id) && pb.start_va < block.start_va {
-                    return true;
+        self.push_line(1, "// unstructured control flow: blocks in address order");
+        let mut end_states: HashMap<usize, LiftState> = HashMap::new();
+        for (pos, id) in order.iter().enumerate() {
+            let fallthrough = order.get(pos + 1).copied();
+            let block_predecessors = predecessors.get(id).cloned().unwrap_or_default();
+            if pos > 0 {
+                match block_predecessors.as_slice() {
+                    [only] if end_states.contains_key(only) => {
+                        self.state = end_states[only].clone();
+                    }
+                    _ => {
+                        // `merge_state_at_join` with every register treated as
+                        // written: only a reserved register, which holds the same
+                        // value everywhere, and the stack pointer, which is
+                        // balanced, survive. Stricter than the structurer, which
+                        // keeps registers no path into the merge writes. Losing the
+                        // pre-call values and comparison flags is deliberate - each
+                        // describes one path in. The entry block (`pos == 0`) is
+                        // never a branch target in Dart AOT, so it keeps init state.
+                        let stack_pointer = block_predecessors
+                            .iter()
+                            .filter_map(|p| end_states.get(p))
+                            .find_map(|s| s.reg_values.get("x15").cloned());
+                        let mut state = LiftState::default();
+                        for (reg, value) in PINNED_REGISTERS {
+                            state.reg_values.insert((*reg).to_string(), (*value).to_string());
+                        }
+                        if let Some(value) = stack_pointer {
+                            state.reg_values.insert("x15".to_string(), value);
+                        }
+                        self.state = state;
+                    }
                 }
             }
-        }
-        false
-    }
 
-    pub(super) fn should_wrap_loop_header(&self, id: usize, depth: usize) -> bool {
-        if depth >= 10 {
-            return false;
+            if labels.contains(id) {
+                self.push_line(1, &format!("L{id}:"));
+            }
+            let Some(block) = self.block_by_id.get(id).copied() else {
+                continue;
+            };
+            let mut terminated = false;
+            for ins in &block.instrs {
+                match ins.op {
+                    IROp::Call => self.emit_call(&ins.target, ins.va, 1),
+                    IROp::LoadPool => {
+                        let ops = split_operands(&ins.src);
+                        if let Some(dst) = ops.first().and_then(|o| canonical_reg(o)) {
+                            let rhs = if ins.target.is_empty() {
+                                "pool[?]".to_string()
+                            } else {
+                                ins.target.clone()
+                            };
+                            // A pool load rebinds the register, so whatever a
+                            // call took from it earlier no longer describes it.
+                            self.state.call_clobbers.remove(&dst);
+                            self.state.reg_values.insert(dst, Self::clean_expr(rhs));
+                        }
+                    }
+                    IROp::RuntimeCheck => {}
+                    IROp::Other => self.apply_other_lift(&ins.src, 1),
+                    IROp::Return => {
+                        // An untracked x0 is unknown, not null: print the
+                        // register like every other read.
+                        let ret = self.lookup_reg("x0");
+                        self.push_line(1, &format!("return {};", ret));
+                        terminated = true;
+                        break;
+                    }
+                    IROp::Jump => {
+                        match self.branch_target_block(&ins.target) {
+                            Some(t) => {
+                                if Some(t) != fallthrough {
+                                    self.push_line(1, &format!("goto L{t};"));
+                                }
+                            }
+                            None => {
+                                let normalized = normalize_target(&ins.target);
+                                if normalized.starts_with("0x") {
+                                    self.push_line(
+                                        1,
+                                        &format!("return tailCall_{}();", normalized),
+                                    );
+                                } else {
+                                    self.unresolved_cf += 1;
+                                    self.push_line(1, "// unresolved jump");
+                                }
+                            }
+                        }
+                        terminated = true;
+                        break;
+                    }
+                    IROp::Branch => {
+                        let (mnemonic, ops) = split_instruction(&ins.src);
+                        let condition = match self.branch_condition(&mnemonic, &ops) {
+                            Some(c) => Self::clean_expr(c),
+                            None => {
+                                self.placeholder_ifs += 1;
+                                "/* cond */".to_string()
+                            }
+                        };
+                        let taken = self.branch_target_block(&ins.target);
+                        match taken {
+                            Some(t) => {
+                                self.push_line(1, &format!("if ({condition}) goto L{t};"))
+                            }
+                            None => {
+                                let target = normalize_target(&ins.target);
+                                if target.starts_with("0x") {
+                                    self.push_line(
+                                        1,
+                                        &format!("if ({condition}) /* external branch */;"),
+                                    );
+                                } else {
+                                    self.unresolved_cf += 1;
+                                    self.push_line(
+                                        1,
+                                        &format!(
+                                            "if ({condition}) /* unresolved branch target */;"
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                        let not_taken = block.succs.iter().copied().find(|s| Some(*s) != taken);
+                        if let Some(f) = not_taken {
+                            if Some(f) != fallthrough {
+                                self.push_line(1, &format!("goto L{f};"));
+                            }
+                        }
+                        terminated = true;
+                        break;
+                    }
+                }
+            }
+            // A block whose last instruction is not a terminator falls through
+            // to its single successor, which is the next block unless control
+            // reaches it another way as well.
+            if !terminated {
+                match block.succs.as_slice() {
+                    [only] if Some(*only) != fallthrough => {
+                        self.push_line(1, &format!("goto L{only};"));
+                    }
+                    // No terminator and no successor: `prune_calls_that_never_return`
+                    // cut this block after a call that does not come back. The next
+                    // listed block is not reached from here, and adjacency in a goto
+                    // listing says it is.
+                    [] if fallthrough.is_some() => {
+                        self.push_line(1, "// no successor: control does not continue below");
+                    }
+                    _ => {}
+                }
+            }
+            end_states.insert(*id, self.state.clone());
         }
-        if !self.loop_context.is_empty() {
-            return false;
-        }
-        if self.loop_context.contains(&id) {
-            return false;
-        }
-        if self.active_stack.contains(&id) {
-            return false;
-        }
-        if self.inline_visits.get(&id).copied().unwrap_or(0) >= self.visit_limit(id) {
-            return false;
-        }
-        let Some(block) = self.block_by_id.get(&id) else {
-            return false;
-        };
-        let tail = block.instrs.last().map(|i| &i.op);
-        if !matches!(tail, Some(IROp::Branch)) {
-            return false;
-        }
-        if block.succs.len() < 2 {
-            return false;
-        }
-        self.has_backedge_pred(id) && self.has_forward_pred(id)
-    }
-
-    pub(super) fn emit_wrapped_loop(&mut self, id: usize, indent: usize, depth: usize) {
-        self.loop_context.push(id);
-        self.push_line(indent, "while (true) {");
-        self.emit_block(id, indent + 1, depth + 1);
-        self.push_line(indent + 1, "break;");
-        self.push_line(indent, "}");
-        self.loop_context.pop();
     }
 }

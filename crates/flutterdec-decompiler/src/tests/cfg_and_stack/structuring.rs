@@ -35,9 +35,8 @@ fn ret(va: u64) -> LlirInstr {
     }
 }
 
-/// A diamond is the shape the DFS emitter duplicates: it inlines both arms, so
-/// the join block is emitted once per incoming path. Structured emission renders
-/// the join once, after the `if`.
+/// Structured emission renders a diamond's join once, after the `if`, rather
+/// than once per incoming path.
 #[test]
 fn emits_a_join_block_exactly_once() {
     let ir = FunctionIr {
@@ -581,7 +580,7 @@ fn structures_a_natural_loop_without_duplicating_its_body() {
 }
 
 /// Irreducible control flow, two entries into one cycle, is declined rather than
-/// mis-structured, and the DFS emitter still produces output.
+/// mis-structured, and the flat listing still produces output.
 #[test]
 fn declines_irreducible_control_flow_and_still_emits() {
     let ir = FunctionIr {
@@ -699,7 +698,7 @@ fn does_not_reissue_a_temporary_name_across_arms() {
 
 /// A shared continuation that is not the branch's follow node cannot be named in
 /// Dart, which has no `goto`. A small one is repeated, which is bounded, rather
-/// than sending the function to the DFS emitter, whose duplication is not.
+/// than dropping the whole function to the flat listing.
 ///
 /// Here one arm can reach an exit without passing through the shared block, so
 /// the shared block is nobody's post-dominator and the follow-node rule cannot
@@ -1491,31 +1490,188 @@ fn a_tracked_return_value_is_still_returned() {
     );
 }
 
-/// The DFS emitter renders `ret` on its own arm, which carried the same `null`.
-/// It only runs when the structurer declines, and every fixture that makes it
-/// decline leaves omitted paths behind, which the helper collapse renders as
-/// `return null;` of its own. So this drives the fallback arm directly rather
-/// than reading a body where that second source would hide the difference.
+/// The fallback renders every reachable block once, in address order, with
+/// `L<n>:` labels and `goto`s. Duplicating a block, deferring one to a
+/// `_block_N` helper, or summarizing a path as omitted are all claims the CFG
+/// does not make, and this listing makes none of them.
 #[test]
-fn the_fallback_emitter_does_not_invent_a_null_return() {
+fn an_irreducible_function_emits_every_block_once() {
+    let call = |va: u64, target: u64| LlirInstr {
+        va,
+        op: IROp::Call,
+        src: format!("bl #0x{target:x}"),
+        target: format!("#0x{target:x}"),
+    };
     let ir = FunctionIr {
         function_id: 1015,
-        name: "fallbackReturn".to_string(),
+        name: "flatIrreducible".to_string(),
         entry_va: 0x1000,
-        blocks: vec![blk(0, 0x1000, vec![ret(0x1000)], vec![])],
+        blocks: vec![
+            blk(
+                0,
+                0x1000,
+                vec![call(0x1000, 0x9001), cbz(0x1004, "x1", 0x2000)],
+                vec![1, 2],
+            ),
+            // Two entries into the 1 <-> 2 cycle, so the structurer declines.
+            blk(
+                1,
+                0x1008,
+                vec![call(0x1008, 0x9002), cbz(0x100c, "x2", 0x2000)],
+                vec![2, 3],
+            ),
+            blk(
+                2,
+                0x2000,
+                vec![call(0x2000, 0x9003), cbz(0x2004, "x3", 0x1008)],
+                vec![1, 3],
+            ),
+            blk(3, 0x3000, vec![call(0x3000, 0x9004), ret(0x3004)], Vec::new()),
+        ],
     };
-    let symbols = HashMap::new();
-    let mut emitter = FuncEmitter::new(&ir, &symbols);
-    emitter.emit_block(0, 1, 0);
-    let out = emitter.lines.join("\n");
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
     assert!(
-        !out.contains("return null;"),
-        "the fallback emitter must not invent a null return either:\n{out}"
+        out.contains("// unstructured control flow: blocks in address order"),
+        "an irreducible CFG takes the flat listing:\n{out}"
+    );
+    for callee in ["fn_0x9001", "fn_0x9002", "fn_0x9003", "fn_0x9004"] {
+        assert_eq!(
+            out.matches(callee).count(),
+            1,
+            "{callee} belongs to exactly one block, so it must be emitted once:\n{out}"
+        );
+    }
+    assert!(
+        out.contains("goto L1;"),
+        "a jump back to block 1 is a goto naming its label:\n{out}"
     );
     assert!(
-        out.contains("return x0;"),
-        "the fallback emitter prints the register x0 reads, which the naming pass \
-         later spells reg0:\n{out}"
+        out.lines().any(|line| line.trim() == "L1:"),
+        "every goto target carries its own label:\n{out}"
+    );
+    assert!(
+        !out.contains("_block_"),
+        "no block is deferred to a helper function:\n{out}"
+    );
+    assert!(
+        !out.contains("omitted complex paths"),
+        "no path is summarized as omitted:\n{out}"
+    );
+}
+
+/// A call that never returns ends its block with no successor. Adjacency in a
+/// goto listing reads as fall-through, so that block has to say control stops.
+#[test]
+fn a_block_with_no_successor_does_not_fall_into_the_next() {
+    let call = |va: u64, target: u64| LlirInstr {
+        va,
+        op: IROp::Call,
+        src: format!("bl #0x{target:x}"),
+        target: format!("#0x{target:x}"),
+    };
+    let ir = FunctionIr {
+        function_id: 1017,
+        name: "flatNoSuccessor".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x2000)], vec![1, 2]),
+            // Two entries into the 1 <-> 2 cycle, so the structurer declines.
+            blk(1, 0x1004, vec![cbz(0x1004, "x2", 0x3004)], vec![2, 4]),
+            blk(2, 0x2000, vec![cbz(0x2000, "x3", 0x1004)], vec![1, 3]),
+            // Cut after a call that never returns: no terminator, no successor.
+            blk(3, 0x3000, vec![call(0x3000, 0x9005)], Vec::new()),
+            blk(4, 0x3004, vec![ret(0x3004)], Vec::new()),
+        ],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    let lines: Vec<&str> = out.lines().map(str::trim).collect();
+    let at_call = lines.iter().position(|l| l.contains("fn_0x9005")).expect("call rendered");
+    let at_label = lines.iter().position(|l| *l == "L4:").expect("block 4 labelled");
+    assert!(
+        lines[at_call + 1..at_label].iter().any(|l| l.starts_with("// no successor")),
+        "a block with no successor must not read as falling into the next:\n{out}"
+    );
+}
+
+/// Dart has no `goto`, so the flat listing is not source. It is a true statement
+/// about the IR all the same: a back edge is rendered as the jump it is, not as
+/// a per-function summary comment naming the block.
+#[test]
+fn a_back_edge_in_flat_output_is_a_goto() {
+    let jump = |va: u64, target: u64| LlirInstr {
+        va,
+        op: IROp::Jump,
+        src: format!("b #0x{target:x}"),
+        target: format!("#0x{target:x}"),
+    };
+    let ir = FunctionIr {
+        function_id: 1014,
+        name: "flatBackEdge".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x2000)], vec![1, 2]),
+            blk(1, 0x1004, vec![stmt(0x1004, "mov x9, x2"), jump(0x1008, 0x2000)], vec![2]),
+            // The latch jumps back to the earlier header.
+            blk(2, 0x2000, vec![stmt(0x2000, "mov x10, x3"), jump(0x2004, 0x1004)], vec![1]),
+        ],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("// unstructured control flow: blocks in address order"),
+        "a cycle entered twice takes the flat listing:\n{out}"
+    );
+    assert!(
+        out.contains("goto L1;"),
+        "the back edge to the header is a goto naming its label:\n{out}"
+    );
+    assert!(
+        !out.contains("// loop back-edges:"),
+        "no back edge is reduced to a summary comment:\n{out}"
+    );
+}
+
+/// The flat listing has no second source of `return null;`: the `ret` arm
+/// prints the register x0 reads, and nothing here summarizes a path it gave up
+/// on. An irreducible CFG is what routes this function to that emitter, so the
+/// assertion is about the body the fallback actually renders.
+#[test]
+fn flat_output_never_invents_a_null_return() {
+    let jump = |va: u64, target: u64| LlirInstr {
+        va,
+        op: IROp::Jump,
+        src: format!("b #0x{target:x}"),
+        target: format!("#0x{target:x}"),
+    };
+    let ir = FunctionIr {
+        function_id: 1016,
+        name: "flatReturn".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x3000)], vec![1, 2]),
+            // Two entries into the 1 <-> 2 cycle, so the structurer declines.
+            blk(1, 0x1004, vec![stmt(0x1004, "mov x9, x2"), jump(0x1008, 0x2000)], vec![2]),
+            blk(
+                2,
+                0x2000,
+                vec![stmt(0x2000, "mov x10, x3"), cbz(0x2004, "x2", 0x1004)],
+                vec![1, 3],
+            ),
+            // Nothing writes x0, the return register, on any path here.
+            blk(3, 0x3000, vec![ret(0x3000)], Vec::new()),
+        ],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("// unstructured control flow: blocks in address order"),
+        "an irreducible CFG takes the flat listing:\n{out}"
+    );
+    assert!(
+        !out.contains("return null;"),
+        "the flat listing must not invent a null return:\n{out}"
+    );
+    assert!(
+        out.contains("return reg0;"),
+        "an untracked return value prints the register it reads:\n{out}"
     );
 }
 
@@ -1892,14 +2048,14 @@ fn a_binding_written_early_in_an_arm_does_not_survive_the_join() {
         "a write earlier in the arm must still be dropped at the join:\n{out}"
     );
 }
-/// The DFS emitter emits a block once, guarded by `emitted`, under whichever
-/// path reached it first. Without a merge there, a register set on that path
-/// reads as its value on every other path: `mov x0, x22` before a branch left
-/// x0 bound to `null`, and a shared successor rendered `null._tag`, a header
-/// read off the null object.
+/// The flat listing renders blocks in address order, so a block reached from
+/// more than one path has no single predecessor state to start from. Keeping the
+/// bindings anyway would let a register set on one path read as its value on
+/// every other: `mov x0, x22` before a branch left x0 bound to `null`, and a
+/// shared successor rendered `null._tag`, a header read off the null object.
 ///
 /// The CFG here is irreducible, two entries into the 3-4 cycle, so `Regions`
-/// declines to build and emission must take the DFS route. That is what makes
+/// declines to build and emission must take the flat route. That is what makes
 /// this test cover the fallback rather than the structurer.
 #[test]
 fn the_fallback_emitter_merges_state_where_paths_converge() {
@@ -2482,4 +2638,36 @@ fn a_self_feeding_expression_stops_growing() {
         out.contains("reg1") || out.contains("reg2") || out.contains("reg3"),
         "past the cap the register reads as itself:\n{out}"
     );
+}
+
+/// A pre- or post-indexed access writes its base register back, so the base is a
+/// destination even for a store, which otherwise writes nothing at all.
+///
+/// This feeds the join merge through `registers_written_between`, so a missed
+/// base write left that register's binding alive across a join that had
+/// redefined it. 2,346 and 1,394 such instructions on the two sample binaries
+/// have a base outside the pinned set, where the omission is observable.
+#[test]
+fn a_writeback_access_writes_its_base_register() {
+    let cases = [
+        // pre-indexed: offset inside the brackets, writeback marked with `!`
+        ("str x1, [x0, #8]!", vec!["x0"]),
+        ("stp x2, x3, [x15, #-0x10]!", vec!["x15"]),
+        // post-indexed: brackets close first, offset is the next operand
+        ("ldr x1, [x0], #8", vec!["x0", "x1"]),
+        ("ldp x1, x2, [x0], #16", vec!["x0", "x1", "x2"]),
+        // no writeback: a plain store writes no register, a plain load its dest
+        ("str x1, [x0, #8]", vec![]),
+        ("ldr x1, [x0, #8]", vec!["x1"]),
+        ("stp x2, x3, [x15, #16]", vec![]),
+    ];
+    for (src, expected) in cases {
+        let (mnemonic, ops) = split_instruction(src);
+        let mut got = written_registers(&mnemonic, &ops);
+        got.sort();
+        got.dedup();
+        let mut want: Vec<String> = expected.iter().map(|s| s.to_string()).collect();
+        want.sort();
+        assert_eq!(got, want, "written registers for `{src}`");
+    }
 }

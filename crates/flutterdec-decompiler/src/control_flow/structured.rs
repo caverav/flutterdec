@@ -4,7 +4,7 @@
 // The emit-once invariant is checked rather than assumed: reaching a block that
 // has already been emitted, and that is neither the enclosing loop's header nor
 // its exit, is a structural failure. The whole function then falls back to the
-// DFS emitter, so this pass can only improve output, never truncate it.
+// flat listing, so this pass can only improve output, never truncate it.
 
 /// Quality counters, saved and restored around a structuring attempt.
 pub(super) struct Counters {
@@ -521,8 +521,8 @@ fn register_tokens(line: &str) -> Vec<String> {
 impl<'a> FuncEmitter<'a> {
     /// Emit the whole function from its region structure. Returns false when the
     /// function is irreducible or the walk would have to emit a block twice, in
-    /// which case nothing has been appended and the caller should use the DFS
-    /// emitter instead.
+    /// which case nothing has been appended and the caller should render the
+    /// flat listing instead.
     pub(super) fn try_emit_structured(&mut self) -> bool {
         let Some(regions) = Regions::build(self.ir) else {
             return false;
@@ -533,8 +533,8 @@ impl<'a> FuncEmitter<'a> {
         let saved_counters = self.counter_snapshot();
         // A call anchor holds the index of the line it was rendered on, so an
         // abandoned attempt leaves indices pointing into a body that no longer
-        // exists. Left in place they resolve against the DFS emitter's lines and
-        // annotate whatever happens to be there.
+        // exists. Left in place they resolve against the flat listing's lines
+        // and annotate whatever happens to be there.
         let saved_call_anchors = self.call_annotation_anchors.len();
         let saved_call_snapshots = self.call_provenance.snapshots.len();
 
@@ -560,10 +560,10 @@ impl<'a> FuncEmitter<'a> {
         self.join_candidate_regs.clear();
         self.join_annotation_anchors.clear();
         self.loop_annotation_sites.clear();
-        // The DFS emitter annotates nothing, so a rollback must also drop the
-        // snapshots and the audit rows the abandoned structuring captured: a
-        // snapshot no surviving annotation cites is a record of a site that is
-        // not in the output.
+        // The flat listing annotates no join, loop entry or pre-call read a
+        // merge dropped, so a rollback must also drop the snapshots and the
+        // audit rows the abandoned structuring captured: a snapshot no
+        // surviving annotation cites is a record of a site not in the output.
         self.block_snapshots.clear();
         self.join_provenance.snapshots.clear();
         self.call_annotation_anchors.truncate(saved_call_anchors);
@@ -575,8 +575,8 @@ impl<'a> FuncEmitter<'a> {
         false
     }
 
-    /// Counters saved before a structuring attempt, so a rollback to the DFS
-    /// emitter does not double count. Named rather than positional: the first
+    /// Counters saved before a structuring attempt, so a rollback to the flat
+    /// listing does not double count. Named rather than positional: the first
     /// version was an array, and inserting three fields silently rotated four of
     /// them onto each other's values.
     pub(super) fn counter_snapshot(&self) -> Counters {
@@ -743,9 +743,9 @@ impl<'a> FuncEmitter<'a> {
 
                     // Each arm starts from the state at the branch, and neither
                     // arm's bindings escape it. Without this a value defined in
-                    // an arm that returns is still referenced afterwards, which
-                    // is how the DFS emitter avoided the problem: by duplicating
-                    // the continuation per path instead of merging.
+                    // an arm that returns is still referenced afterwards. The
+                    // depth-first emitter this replaced avoided the problem by
+                    // duplicating the continuation per path instead of merging.
                     let state_at_branch = self.state.clone();
                     let mut arm_ends = Vec::with_capacity(2);
                     
@@ -970,9 +970,9 @@ impl<'a> FuncEmitter<'a> {
     ///
     /// Dart has no `goto`, so a shared continuation that is not the follow node
     /// of the branch being structured cannot be named at all: the only choices
-    /// are to repeat it, to hoist it into a helper, or to give up on structuring
-    /// the function. Giving up means the DFS emitter, whose duplication is
-    /// unbounded, so repeating a small region is strictly the smaller cost.
+    /// are to repeat it or to give up on restructuring the whole function.
+    /// Giving up costs the nesting this function's other regions have, so
+    /// repeating a small region is the smaller cost.
     ///
     /// The commonest instance is Dart's shared non-returning slow path for null,
     /// bounds and type checks: a few instructions ending in a throw or deopt

@@ -596,8 +596,8 @@ pub(super) fn prune_calls_that_never_return(
             if !dropped_succs.is_empty() || tail > 0 {
                 cut_any = true;
             }
-            // Keep `preds` consistent: `helper_flow/summary.rs` reads it directly
-            // to score a block, without cross-checking the successor side.
+            // Keep `preds` consistent with `succs`: the IR artifact serializes
+            // both, and a stale entry names an edge that no longer exists.
             for succ in dropped_succs {
                 if let Some(sb) = f.blocks.iter_mut().find(|b| b.id == succ) {
                     sb.preds.retain(|p| *p != id);
@@ -1111,7 +1111,7 @@ mod prune_tests {
         assert_eq!(blocks[1].instrs.len(), 1, "the call itself is kept");
         assert!(
             blocks[2].preds.is_empty(),
-            "preds must not go stale: helper_flow reads it directly"
+            "preds must not go stale: the IR artifact serializes it"
         );
     }
 

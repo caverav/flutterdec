@@ -762,8 +762,6 @@ The decompiler has two layers:
 - call emission for direct and indirect targets
 
 2. post processing passes:
-- helper inlining and helper collapse
-- loop header wrapping into preliminary `while (true)` scaffolds
 - unwrapping synthetic single-iteration `while (true)` wrappers with no `continue`
 - hoisting `else` blocks after terminating `if` branches
 - collapsing redundant guarded returns with identical fallthrough returns
@@ -783,19 +781,15 @@ The decompiler has two layers:
 
 Important pass ordering:
 
-1. emit base pseudocode from block walk
-2. append helper bodies for omitted blocks
-3. inline trivial helpers
-4. collapse remaining helper scaffolding
-5. insert loop back-edge summaries
-6. compact empty or redundant patterns (iterative, up to 16 passes)
-7. clean expressions
-8. apply naming and type hints
-9. extract repeated stable arithmetic aliases
+1. emit base pseudocode: structured regions, or the flat listing when the structurer declines
+2. compact empty or redundant patterns (structured bodies only; iterative, up to 16 passes)
+3. clean expressions
+4. apply naming and type hints
+5. extract repeated stable arithmetic aliases
 
 Why this ordering matters:
 
-- helper and loop summaries must run before compaction
+- compaction reads nesting, so it runs on structured bodies only; its tail pruning would delete every block after the first return of a flat listing
 - naming should run near the end so it sees near-final text
 - expression cleanup should run before naming aliases to avoid odd token interactions
 
@@ -848,16 +842,18 @@ Recent readability features include:
   - remove `while (true)` wrappers that have no `continue` and end with a plain `break`
   - remove `while (true)` wrappers with no `continue` when the body already terminates at top level
 
-Fallback policy for complex unresolved regions:
+Fallback for functions the structurer declines (irreducible control flow, or a shared region too large to repeat):
 
-- summarize omitted paths once per function
-- return safe fallback values where needed
-- do not emit fake structure that implies false confidence
+- the body opens with `// unstructured control flow: blocks in address order`
+- every reachable block is listed once, in address order; a block not reached by falling through from the previous one is labelled `L<block id>:`
+- branches render as `if (cond) goto L<n>;`, jumps and back edges as `goto L<n>;` - this is not Dart source
+- a block with several predecessors starts from the reserved registers and the stack pointer only, so a value that differs by path reads as `regN`
+- a block with no successor (a call that never returns) ends with `// no successor: control does not continue below`
 
 Key functions:
 
 - `emit_pseudocode`
-- `emit_block`
+- `emit_flat`
 - `emit_call`
 - `compact_lines`
 - `apply_name_and_type_hints`
@@ -909,8 +905,7 @@ Default strict profile comes from CLI defaults in `DecompileCmd`.
 
 Interpretation guidance:
 
-- high `omitted_path_markers` usually means structuring depth limits were hit
-- high `loop_backedge_markers` means loop recovery still needs work for unstructured cases
+- `block_helper_refs`, `omitted_path_markers` and `loop_backedge_markers` count markers of the removed depth-first fallback; current output emits none, so a non-zero value is a regression
 - high `raw_register_name_refs` means naming pass regressed
 
 ## Output layout
@@ -1063,10 +1058,10 @@ Symptom: capped `--max-functions` output is dominated by runtime helper paths
 - note: scorer downranks explicit `no isolate` markers and `dart:isolate*` library paths by default
 - capped mode also seeds one function per discovered bootflow category (`main`, `runapp`, `deeplink`, `activity`, `bootstrap`) before normal diversity selection
 
-Symptom: pseudocode has too many omitted path summaries
+Symptom: many functions come out as flat `goto` listings
 
-- inspect large CFG functions in IR output (`--emit-ir`)
-- tune decompiler visit limits or helper inlining logic
+- these are functions the structurer declined (irreducible control flow, or a shared region too large to repeat)
+- inspect their CFG in IR output (`--emit-ir`)
 
 Symptom: function names are too synthetic
 
@@ -1120,8 +1115,7 @@ scripts/real-golden-matrix.sh check --strict
 
 - ARM64 only
 - no full Dart syntax reconstruction yet
-- some complex loops are summarized, not fully structured
-- some complex branches are summarized as omitted paths
+- functions the structurer declines are emitted as a flat `goto` listing, not nested Dart
 - naming is heuristic when metadata is obfuscated
 
 ## Suggested reading order
@@ -1147,8 +1141,8 @@ Decompiler source layout:
 - `crates/flutterdec-decompiler/src/lib.rs`: top-level orchestration and artifact assembly
 - `crates/flutterdec-decompiler/src/control_flow.rs`: CFG flow entrypoint
 - `crates/flutterdec-decompiler/src/control_flow/expression_lift.rs`: instruction lifting and operand reconstruction
-- `crates/flutterdec-decompiler/src/control_flow/graph.rs`: branch conditions, target resolution, and loop-header wrapping decisions
-- `crates/flutterdec-decompiler/src/control_flow/emit.rs`: call emission and recursive block emission
+- `crates/flutterdec-decompiler/src/control_flow/graph.rs`: branch conditions, target resolution, and the flat block listing for functions the structurer declines
+- `crates/flutterdec-decompiler/src/control_flow/emit.rs`: call emission and pre-call value annotations
 - `crates/flutterdec-decompiler/src/passes.rs`: readability pass entrypoint
 - `crates/flutterdec-decompiler/src/passes/compaction.rs`: loop/guard compaction and structural simplification
 - `crates/flutterdec-decompiler/src/passes/structural_helpers.rs`: structural helper entrypoint
@@ -1157,10 +1151,6 @@ Decompiler source layout:
 - `crates/flutterdec-decompiler/src/passes/structural_helpers/naming_support.rs`: identifier replacement/stats and alias-support helpers
 - `crates/flutterdec-decompiler/src/passes/naming.rs`: variable naming, alias extraction, and type hints
 - `crates/flutterdec-decompiler/src/passes/expr_cleanup.rs`: expression cleanup and comparison rewrites
-- `crates/flutterdec-decompiler/src/helper_flow.rs`: helper-flow entrypoint
-- `crates/flutterdec-decompiler/src/helper_flow/parse.rs`: helper parsing and helper-shape detection
-- `crates/flutterdec-decompiler/src/helper_flow/inlining.rs`: helper inlining/collapse flow
-- `crates/flutterdec-decompiler/src/helper_flow/summary.rs`: loop-summary insertion, visit-limit policy, and helper function materialization
 - `crates/flutterdec-decompiler/src/helpers.rs`: helper utility entrypoint
 - `crates/flutterdec-decompiler/src/helpers/registers.rs`: register canonicalization and zero-register helpers
 - `crates/flutterdec-decompiler/src/helpers/expr.rs`: integer parsing and expression simplification helpers
