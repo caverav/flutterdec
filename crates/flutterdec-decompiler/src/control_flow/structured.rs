@@ -481,6 +481,19 @@ fn contains_identifier_token(line: &str, needle: &str) -> bool {
     false
 }
 
+/// `return x0;` as both emitters print it when nothing is tracked, in any of
+/// the register's spellings.
+fn is_untracked_return(line: &str) -> bool {
+    line.trim()
+        .strip_prefix("return ")
+        .and_then(|rest| rest.strip_suffix(';'))
+        .is_some_and(|value| {
+            unrecovered_value_spellings("x0")
+                .iter()
+                .any(|spelling| spelling == value)
+        })
+}
+
 fn register_tokens(line: &str) -> Vec<String> {
     let bytes = line.as_bytes();
     let mut tokens = Vec::new();
@@ -895,9 +908,9 @@ impl<'a> FuncEmitter<'a> {
                 IROp::RuntimeCheck => {}
                 IROp::Other => self.apply_other_lift(&ins.src, indent),
                 IROp::Return => {
-                    let ret = self
-                        .capped_reg_value("x0")
-                        .unwrap_or_else(|| "null".to_string());
+                    // An untracked x0 is unknown, not null: print the register
+                    // like every other read, and show a pool constant's value.
+                    let ret = self.lookup_reg("x0");
                     self.push_line(indent, &format!("return {};", ret));
                     return Flow::Ends;
                 }
@@ -1429,16 +1442,25 @@ impl<'a> FuncEmitter<'a> {
         for anchor in &self.join_annotation_anchors {
             let mut next_line = 0usize;
             for original in &anchor.lines {
+                // ponytail: an untracked return is neither an anchor nor a target.
+                // Relocation takes the first line from the top carrying the anchor's
+                // registers, so `return reg0;` let a join's candidates land on an
+                // unrelated earlier read or displace a correct one. Lift once
+                // relocation is bounded to the join's own lines.
+                if is_untracked_return(original) {
+                    continue;
+                }
                 let original_tokens = register_tokens(original);
                 if original_tokens.is_empty() {
                     continue;
                 }
                 let Some(relative) = self.lines[next_line..].iter().position(|line| {
-                    original_tokens.iter().all(|reg| {
-                        unrecovered_value_spellings(reg).iter().any(|spelling| {
-                            contains_identifier_token(line, spelling)
+                    !is_untracked_return(line)
+                        && original_tokens.iter().all(|reg| {
+                            unrecovered_value_spellings(reg).iter().any(|spelling| {
+                                contains_identifier_token(line, spelling)
+                            })
                         })
-                    })
                 }) else {
                     // No emitted line carries this anchor's registers, so a candidate
                     // set that exists is never offered to any gate. This is the only
