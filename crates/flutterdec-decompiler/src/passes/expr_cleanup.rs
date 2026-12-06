@@ -430,6 +430,25 @@ mod expr_cleanup_utf8_tests {
 }
 
 #[cfg(test)]
+mod non_ascii_text_tests {
+    use super::FuncEmitter;
+    use crate::helpers::normalize_pool_page_field_exprs;
+    use crate::strip_join_annotation_span;
+
+    const LINE: &str = r#"tmp1 = "Možete 日本 ↩" /* pool[7] */; // ↩"#;
+
+    /// Every byte scanner copied kept bytes as Latin-1 chars, so each multi-byte
+    /// character came out as several wrong ones. `strip_join_annotation_span` did
+    /// it only outside string literals, hence the trailing comment.
+    #[test]
+    fn byte_scanners_keep_non_ascii_text() {
+        assert_eq!(normalize_pool_page_field_exprs(LINE), LINE);
+        assert_eq!(strip_join_annotation_span(LINE), LINE);
+        assert_eq!(FuncEmitter::clean_expr(LINE.to_string()), LINE);
+    }
+}
+
+#[cfg(test)]
 mod brace_delta_tests {
     use super::FuncEmitter;
 

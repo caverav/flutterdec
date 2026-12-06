@@ -261,7 +261,7 @@ pub use helpers::{
 /// historical quality ruler.
 pub fn strip_join_annotation_span(line: &str) -> String {
     let bytes = line.as_bytes();
-    let mut out = String::with_capacity(line.len());
+    let mut out: Vec<u8> = Vec::with_capacity(line.len());
     let mut index = 0usize;
     while index < bytes.len() {
         if bytes[index] == b'"' {
@@ -276,22 +276,22 @@ pub fn strip_join_annotation_span(line: &str) -> String {
                     _ => end += 1,
                 }
             }
-            out.push_str(&line[index..end.min(bytes.len())]);
+            out.extend_from_slice(&bytes[index..end.min(bytes.len())]);
             index = end.min(bytes.len());
             continue;
         }
         let Some(literal) = annotation_at(&bytes[index..]) else {
-            out.push(bytes[index] as char);
+            out.push(bytes[index]);
             index += 1;
             continue;
         };
         let Some(span) = literal.span_len(&bytes[index..]) else {
-            out.push_str(&line[index..]);
+            out.extend_from_slice(&bytes[index..]);
             break;
         };
         index += span;
     }
-    out
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Return the code span before a value annotation, whichever loss site emitted
