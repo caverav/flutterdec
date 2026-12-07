@@ -23,6 +23,13 @@ fn is_ident_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
+/// The counting rule `counted_identifier_refs` had to reproduce in one pass.
+///
+/// Nothing on the production path asks per token any more, so this survives as
+/// the oracle those counters are checked against: the single-pass test asserts
+/// the two agree line for line, which is what makes the faster scan a rewrite and
+/// not a ruler change.
+#[cfg(test)]
 fn count_ident_token(hay: &str, token: &str) -> usize {
     if token.is_empty() {
         return 0;
