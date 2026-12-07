@@ -847,7 +847,7 @@ Fallback for functions the structurer declines (irreducible control flow, or a s
 - the body opens with `// unstructured control flow: blocks in address order`
 - every reachable block is listed once, in address order; a block not reached by falling through from the previous one is labelled `L<block id>:`
 - branches render as `if (cond) goto L<n>;`, jumps and back edges as `goto L<n>;` - this is not Dart source
-- a block with several predecessors starts from the reserved registers and the stack pointer only, so a value that differs by path reads as `regN`
+- a block with several predecessors (or reached only by a later back edge) starts from the reserved registers, the stack pointer, and each argument register no block that can reach it writes; a register some path writes reads as regN
 - a block with no successor (a call that never returns) ends with `// no successor: control does not continue below`
 
 Key functions:
