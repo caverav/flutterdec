@@ -1063,6 +1063,30 @@ impl<'a> FuncEmitter<'a> {
         unmodelled
     }
 
+    /// Registers one IR instruction overwrites, for both emitters' merge rules.
+    ///
+    /// A pool load's `src` is its operand list alone (`x5, [x27, #0x10]`), so its
+    /// destination is read from there; parsed as an instruction, the register is
+    /// taken for the mnemonic and the write is lost. A call clobbers the volatile
+    /// set (`(0..18)` swept in SPREG, which a call preserves, and omitted x18, which
+    /// it does not), and so does `br`: it never falls through, but the IR gives its
+    /// block a fall-through edge, so whatever follows was entered from elsewhere.
+    fn instruction_writes(op: &IROp, src: &str) -> Vec<String> {
+        if matches!(op, IROp::LoadPool) {
+            return split_operands(src)
+                .first()
+                .and_then(|o| canonical_reg(o))
+                .into_iter()
+                .collect();
+        }
+        let (mnemonic, ops) = split_instruction(src);
+        let mut written = written_registers(&mnemonic, &ops);
+        if matches!(op, IROp::Call) || mnemonic == "br" {
+            written.extend(CALL_CLOBBERED_REGISTERS.iter().map(|r| (*r).to_string()));
+        }
+        written
+    }
+
     /// Registers written by any block reachable from `roots` before `stop`.
     ///
     /// A binding survives a merge only if no path into it redefines the
@@ -1081,14 +1105,10 @@ impl<'a> FuncEmitter<'a> {
             }
             if let Some(block) = self.block_by_id.get(&id) {
                 for ins in &block.instrs {
-                    let (mnemonic, ops) = split_instruction(&ins.src);
-                    written.extend(written_registers(&mnemonic, &ops));
-                    if matches!(ins.op, IROp::Call) {
-                        // The same set the lifter drops at a call, so the two
-                        // cannot disagree: `(0..18)` swept in SPREG, which a call
-                        // preserves, and omitted x18, which it does not.
-                        written.extend(CALL_CLOBBERED_REGISTERS.iter().map(|r| (*r).to_string()));
-                    }
+                    // The same rule `emit_flat` applies, so the two cannot
+                    // disagree: `instruction_writes` counts a call's clobbers,
+                    // which the lifter drops, as a write.
+                    written.extend(Self::instruction_writes(&ins.op, &ins.src));
                 }
             }
             stack.extend(regions.successors(id).iter().copied());

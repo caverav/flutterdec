@@ -1675,6 +1675,255 @@ fn flat_output_never_invents_a_null_return() {
     );
 }
 
+/// A register no path into a merge block writes still holds the value the
+/// function was entered with, so the flat listing reads it as the argument it
+/// is. The reset arm kept only the pinned registers and the stack pointer, so an
+/// argument that reached a merge read as `regN` where the path-ordered emitter
+/// read it as the argument. Nothing here writes x1, which is the first argument
+/// register.
+#[test]
+fn a_register_no_path_writes_keeps_its_entry_value_in_flat_output() {
+    let ir = FunctionIr {
+        function_id: 1018,
+        name: "flatKeptArgument".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(0, 0x1000, vec![cbz(0x1000, "x2", 0x2000)], vec![1, 2]),
+            // Two entries into the 1 <-> 2 cycle, so the structurer declines.
+            blk(
+                1,
+                0x1004,
+                vec![stmt(0x1004, "mov x9, x3"), cbz(0x1008, "x3", 0x3000)],
+                vec![2, 3],
+            ),
+            blk(
+                2,
+                0x2000,
+                vec![stmt(0x2000, "mov x10, x3"), cbz(0x2004, "x4", 0x1004)],
+                vec![1, 3],
+            ),
+            // Reached from both arms of the cycle; x1 is written on neither.
+            blk(
+                3,
+                0x3000,
+                vec![stmt(0x3000, "mov x0, x1"), ret(0x3004)],
+                Vec::new(),
+            ),
+        ],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("// unstructured control flow: blocks in address order"),
+        "an irreducible CFG takes the flat listing:\n{out}"
+    );
+    assert!(
+        out.contains("return slot0;"),
+        "a register no path writes keeps its entry value, so the merge reads the \
+         argument rather than the register:\n{out}"
+    );
+    assert!(
+        !out.contains("reg1"),
+        "x1 holds the argument at the merge, not an unknown value:\n{out}"
+    );
+}
+
+/// The same shape with one path into the merge writing x1: which value reaches
+/// the merge is then exactly what no single path answers, so the register reads
+/// as itself. This guards the kept-entry-value rule against over-keeping.
+#[test]
+fn a_register_written_on_one_path_is_dropped_at_the_merge() {
+    let ir = FunctionIr {
+        function_id: 1019,
+        name: "flatWrittenArgument".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(0, 0x1000, vec![cbz(0x1000, "x2", 0x2000)], vec![1, 2]),
+            // Two entries into the 1 <-> 2 cycle, so the structurer declines,
+            // and this arm overwrites the argument.
+            blk(
+                1,
+                0x1004,
+                vec![stmt(0x1004, "mov x1, #7"), cbz(0x1008, "x3", 0x3000)],
+                vec![2, 3],
+            ),
+            blk(
+                2,
+                0x2000,
+                vec![stmt(0x2000, "mov x10, x3"), cbz(0x2004, "x4", 0x1004)],
+                vec![1, 3],
+            ),
+            // x1 is written on the arm above, so its binding is not kept here.
+            blk(
+                3,
+                0x3000,
+                vec![stmt(0x3000, "mov x0, x1"), ret(0x3004)],
+                Vec::new(),
+            ),
+        ],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("// unstructured control flow: blocks in address order"),
+        "an irreducible CFG takes the flat listing:\n{out}"
+    );
+    assert!(
+        out.contains("return reg1;"),
+        "a register one path writes reads as itself at the merge:\n{out}"
+    );
+}
+
+/// A pool load on one path into the merge writes its destination. The IR gives a
+/// pool load its operand list as `src`, without the mnemonic, so parsing it as an
+/// instruction reads the destination as the mnemonic and the write is lost: the
+/// merge then printed the argument where a pool object was loaded.
+#[test]
+fn a_pool_load_on_one_path_is_dropped_at_the_merge() {
+    let ir = FunctionIr {
+        function_id: 1020,
+        name: "flatPoolLoadArgument".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(0, 0x1000, vec![cbz(0x1000, "x2", 0x2000)], vec![1, 2]),
+            // Two entries into the 1 <-> 2 cycle, so the structurer declines,
+            // and this arm overwrites the argument with a pool object.
+            blk(
+                1,
+                0x1004,
+                vec![
+                    LlirInstr {
+                        va: 0x1004,
+                        op: IROp::LoadPool,
+                        src: "x1, [x27, #0x40]".to_string(),
+                        target: "pool[8]".to_string(),
+                    },
+                    cbz(0x1008, "x3", 0x3000),
+                ],
+                vec![2, 3],
+            ),
+            blk(
+                2,
+                0x2000,
+                vec![stmt(0x2000, "mov x10, x3"), cbz(0x2004, "x4", 0x1004)],
+                vec![1, 3],
+            ),
+            // x1 holds a pool object on one path in, so no single path describes
+            // its value here.
+            blk(
+                3,
+                0x3000,
+                vec![stmt(0x3000, "mov x0, x1"), ret(0x3004)],
+                Vec::new(),
+            ),
+        ],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("// unstructured control flow: blocks in address order"),
+        "an irreducible CFG takes the flat listing:\n{out}"
+    );
+    assert!(
+        out.contains("return reg1;"),
+        "a pool load on one path writes x1, so the merge reads the register rather \
+         than the argument:\n{out}"
+    );
+}
+
+/// A `br` on one path into the merge clobbers the volatile registers, like a
+/// call. It never falls through, but the IR gives its block a fall-through edge,
+/// so whatever follows was entered from elsewhere, with those registers already
+/// overwritten.
+#[test]
+fn a_br_on_one_path_is_dropped_at_the_merge() {
+    let ir = FunctionIr {
+        function_id: 1021,
+        name: "flatIndirectBranchArgument".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(0, 0x1000, vec![cbz(0x1000, "x2", 0x2000)], vec![1, 2]),
+            // Two entries into the 1 <-> 2 cycle, so the structurer declines,
+            // and this arm leaves through a register instead of the argument.
+            blk(
+                1,
+                0x1004,
+                vec![stmt(0x1004, "br x16"), cbz(0x1008, "x3", 0x3000)],
+                vec![2, 3],
+            ),
+            blk(
+                2,
+                0x2000,
+                vec![stmt(0x2000, "mov x10, x3"), cbz(0x2004, "x4", 0x1004)],
+                vec![1, 3],
+            ),
+            blk(
+                3,
+                0x3000,
+                vec![stmt(0x3000, "mov x0, x1"), ret(0x3004)],
+                Vec::new(),
+            ),
+        ],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("// unstructured control flow: blocks in address order"),
+        "an irreducible CFG takes the flat listing:\n{out}"
+    );
+    assert!(
+        out.contains("return reg1;"),
+        "a `br` clobbers x1 on one path, so the merge reads the register rather \
+         than the argument:\n{out}"
+    );
+}
+
+/// A call on one path into the merge clobbers the volatile registers, so the
+/// argument binding is dropped there. Guards the call-clobber half of the rule.
+#[test]
+fn a_call_on_one_path_is_dropped_at_the_merge() {
+    let call = |va: u64, target: u64| LlirInstr {
+        va,
+        op: IROp::Call,
+        src: format!("bl #0x{target:x}"),
+        target: format!("#0x{target:x}"),
+    };
+    let ir = FunctionIr {
+        function_id: 1022,
+        name: "flatCallArgument".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(0, 0x1000, vec![cbz(0x1000, "x2", 0x2000)], vec![1, 2]),
+            // Two entries into the 1 <-> 2 cycle, so the structurer declines,
+            // and this arm calls before reaching the merge.
+            blk(
+                1,
+                0x1004,
+                vec![call(0x1004, 0x9000), cbz(0x1008, "x3", 0x3000)],
+                vec![2, 3],
+            ),
+            blk(
+                2,
+                0x2000,
+                vec![stmt(0x2000, "mov x10, x3"), cbz(0x2004, "x4", 0x1004)],
+                vec![1, 3],
+            ),
+            blk(
+                3,
+                0x3000,
+                vec![stmt(0x3000, "mov x0, x1"), ret(0x3004)],
+                Vec::new(),
+            ),
+        ],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("// unstructured control flow: blocks in address order"),
+        "an irreducible CFG takes the flat listing:\n{out}"
+    );
+    assert!(
+        out.contains("return reg1;"),
+        "a call clobbers x1 on one path, so the merge reads the register rather \
+         than the argument:\n{out}"
+    );
+}
+
 /// An unmodelled instruction still writes its destination. Leaving the previous
 /// binding in place rendered it as that register's value at every later read.
 #[test]

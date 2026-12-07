@@ -55,7 +55,8 @@ impl<'a> FuncEmitter<'a> {
     /// than along paths, so a block's single predecessor is only the state to
     /// start from when that predecessor was emitted earlier; at a block with
     /// several predecessors, or whose one predecessor is a later back edge, no
-    /// single path describes the block and the bindings are dropped.
+    /// single path describes the block, and every binding some path in could
+    /// have redefined is dropped.
     pub(super) fn emit_flat(&mut self) {
         let Some(entry) = self.ir.blocks.first().map(|b| b.id) else {
             return;
@@ -123,6 +124,21 @@ impl<'a> FuncEmitter<'a> {
         }
 
         self.push_line(1, "// unstructured control flow: blocks in address order");
+        // One write set per block, parsed once. The reset arm walks
+        // predecessors backward for every merge in the function, and parsing
+        // each ancestor's instructions again there made that walk the expensive
+        // part of the listing.
+        let mut written_by_block: HashMap<usize, Vec<String>> = HashMap::new();
+        for id in &order {
+            let mut written: Vec<String> = Vec::new();
+            if let Some(block) = self.block_by_id.get(id) {
+                for ins in &block.instrs {
+                    written.extend(Self::instruction_writes(&ins.op, &ins.src));
+                }
+            }
+            written_by_block.insert(*id, written);
+        }
+
         let mut end_states: HashMap<usize, LiftState> = HashMap::new();
         for (pos, id) in order.iter().enumerate() {
             let fallthrough = order.get(pos + 1).copied();
@@ -133,14 +149,26 @@ impl<'a> FuncEmitter<'a> {
                         self.state = end_states[only].clone();
                     }
                     _ => {
-                        // `merge_state_at_join` with every register treated as
-                        // written: only a reserved register, which holds the same
+                        // `merge_state_at_join`'s rule, with the written set
+                        // computed backward from this block instead of forward
+                        // from its predecessors. A register no path into the
+                        // block writes still holds its entry value - an argument
+                        // is the common case - so its binding is kept; a
+                        // register some path writes is dropped, since which
+                        // write reaches here is exactly what no single path
+                        // answers. Only a reserved register, which holds the same
                         // value everywhere, and the stack pointer, which is
-                        // balanced, survive. Stricter than the structurer, which
-                        // keeps registers no path into the merge writes. Losing the
-                        // pre-call values and comparison flags is deliberate - each
+                        // balanced, survive regardless. Losing the pre-call
+                        // values and comparison flags is deliberate - each
                         // describes one path in. The entry block (`pos == 0`) is
-                        // never a branch target in Dart AOT, so it keeps init state.
+                        // never a branch target in Dart AOT, so it keeps init
+                        // state.
+                        let entry_state = init_state();
+                        let written = Self::registers_written_before(
+                            &written_by_block,
+                            &predecessors,
+                            &block_predecessors,
+                        );
                         let stack_pointer = block_predecessors
                             .iter()
                             .filter_map(|p| end_states.get(p))
@@ -148,6 +176,11 @@ impl<'a> FuncEmitter<'a> {
                         let mut state = LiftState::default();
                         for (reg, value) in PINNED_REGISTERS {
                             state.reg_values.insert((*reg).to_string(), (*value).to_string());
+                        }
+                        for (reg, value) in entry_state.reg_values {
+                            if reg != "x15" && !written.contains(&reg) {
+                                state.reg_values.insert(reg, value);
+                            }
                         }
                         if let Some(value) = stack_pointer {
                             state.reg_values.insert("x15".to_string(), value);
@@ -277,5 +310,40 @@ impl<'a> FuncEmitter<'a> {
             }
             end_states.insert(*id, self.state.clone());
         }
+    }
+
+    /// Registers written by any block that can reach `roots`, found by walking
+    /// `predecessors` backward from them and unioning `written_by_block`.
+    ///
+    /// `emit_flat` renders blocks in address order, not along paths, so this is
+    /// the set no single incoming path determines: a binding for a register
+    /// outside it still holds whatever the function was entered with. A block a
+    /// back edge reaches is included through the walk reaching it as its own
+    /// predecessor, which is why the roots alone are seeded.
+    ///
+    /// `written_by_block` holds each block's own set, and that set is
+    /// `instruction_writes` per instruction - the same rule
+    /// `registers_written_between` applies, so the two merges cannot disagree
+    /// about what a write is.
+    fn registers_written_before(
+        written_by_block: &HashMap<usize, Vec<String>>,
+        predecessors: &HashMap<usize, Vec<usize>>,
+        roots: &[usize],
+    ) -> HashSet<String> {
+        let mut written: HashSet<String> = HashSet::new();
+        let mut seen: HashSet<usize> = HashSet::new();
+        let mut pending: Vec<usize> = roots.to_vec();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            if let Some(block_written) = written_by_block.get(&id) {
+                written.extend(block_written.iter().cloned());
+            }
+            if let Some(block_predecessors) = predecessors.get(&id) {
+                pending.extend(block_predecessors.iter().copied());
+            }
+        }
+        written
     }
 }
