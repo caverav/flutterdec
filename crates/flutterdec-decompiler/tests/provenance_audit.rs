@@ -96,7 +96,8 @@ fn field<'a>(row: &'a str, name: &str) -> &'a str {
 
 #[test]
 fn the_pre_call_audit_traces_each_candidate_and_its_checker_catches_a_wrong_path() {
-    let dir = std::env::temp_dir().join("flutterdec-prov-audit-test");
+    let dir =
+        std::env::temp_dir().join(format!("flutterdec-prov-audit-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch directory");
     let audit = dir.join("audit.jsonl");
