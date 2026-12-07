@@ -1,5 +1,6 @@
 use flutterdec_ir::{BasicBlock, FunctionIr, IROp};
 use serde::Serialize;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -124,11 +125,11 @@ struct CallAnnotationAnchor {
 struct FuncEmitter<'a> {
     ir: &'a FunctionIr,
     symbol_names: &'a HashMap<u64, String>,
-    pool_value_hints: HashMap<u64, String>,
-    pool_semantic_hints: HashMap<u64, PoolSemanticHint>,
+    pool_value_hints: Cow<'a, HashMap<u64, String>>,
+    pool_semantic_hints: Cow<'a, HashMap<u64, PoolSemanticHint>>,
     /// Per-target facts for calls into known runtime stubs; empty when the SDK
     /// table did not apply, in which case every call is modelled as a Dart call.
-    runtime_stubs: HashMap<u64, RuntimeStubEffect>,
+    runtime_stubs: Cow<'a, HashMap<u64, RuntimeStubEffect>>,
     locals: BTreeMap<i64, String>,
     block_by_id: HashMap<usize, &'a BasicBlock>,
     va_to_id: HashMap<u64, usize>,
@@ -314,9 +315,9 @@ impl<'a> FuncEmitter<'a> {
         Self {
             ir,
             symbol_names,
-            pool_value_hints: HashMap::new(),
-            pool_semantic_hints: HashMap::new(),
-            runtime_stubs: HashMap::new(),
+            pool_value_hints: Cow::Owned(HashMap::new()),
+            pool_semantic_hints: Cow::Owned(HashMap::new()),
+            runtime_stubs: Cow::Owned(HashMap::new()),
             locals,
             block_by_id,
             va_to_id,
@@ -508,8 +509,8 @@ pub fn emit_pseudocode_with_pool_context(
     pool_semantic_hints: &HashMap<u64, PoolSemanticHint>,
 ) -> PseudocodeArtifact {
     let mut emitter = FuncEmitter::new(ir, symbol_names);
-    emitter.pool_value_hints = pool_value_hints.clone();
-    emitter.pool_semantic_hints = pool_semantic_hints.clone();
+    emitter.pool_value_hints = Cow::Borrowed(pool_value_hints);
+    emitter.pool_semantic_hints = Cow::Borrowed(pool_semantic_hints);
     emitter.emit()
 }
 
@@ -585,11 +586,13 @@ fn emit_program_with_workers(
     workers: usize,
 ) -> Vec<PseudocodeArtifact> {
     let workers = workers.min(ir.len()).max(1);
+    // Every function reads the same three tables, so they are borrowed rather
+    // than deep-copied into each emitter.
     let emit = |f: &FunctionIr| {
         let mut emitter = FuncEmitter::new(f, symbol_names);
-        emitter.pool_value_hints = pool_value_hints.clone();
-        emitter.pool_semantic_hints = pool_semantic_hints.clone();
-        emitter.runtime_stubs = runtime_stubs.clone();
+        emitter.pool_value_hints = Cow::Borrowed(pool_value_hints);
+        emitter.pool_semantic_hints = Cow::Borrowed(pool_semantic_hints);
+        emitter.runtime_stubs = Cow::Borrowed(runtime_stubs);
         emitter.emit_with_provenance()
     };
     let (mut artifacts, provenance): (Vec<_>, Vec<_>) = if workers <= 1 {

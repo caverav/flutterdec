@@ -20,7 +20,10 @@ mod annotate_pool_refs_utf8_tests {
         };
         let symbols = HashMap::new();
         let mut emitter = FuncEmitter::new(&ir, &symbols);
-        emitter.pool_value_hints.insert(7, "日本".to_string());
+        emitter
+            .pool_value_hints
+            .to_mut()
+            .insert(7, "日本".to_string());
         assert_eq!(
             emitter.annotate_pool_refs(r#"f("é", pool[7])"#),
             r#"f("é", pool[7 /* "日本" */])"#
