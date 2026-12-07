@@ -212,6 +212,12 @@ fn run_once(installed: &support::Authorized, identity: &SnapshotIdentity) -> Hos
 #[test]
 fn an_attacker_who_walks_the_invocation_workspace_finds_no_executable_to_subvert() {
     let dir = TempDir::new().expect("tempdir");
+    // The attacker walks every `flutterdec-adapter-*` under the temp root, so
+    // the root must be this test's own: in the shared one it attacks, and is
+    // failed by, any other flutterdec process on the machine.
+    let private_tmp = dir.path().join("tmp");
+    fs::create_dir(&private_tmp).expect("mkdir tmp");
+    std::env::set_var("TMPDIR", &private_tmp);
     let authorized_log = dir.path().join("authorized.log");
     let impostor_log = dir.path().join("impostor.log");
 
