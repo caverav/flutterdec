@@ -440,10 +440,11 @@ fn no_candidate_value_may_carry_an_annotation_delimiter() {
 }
 
 /// Mechanical source check for the rejected-spelling authority: inside the
-/// capture module no site names a register spelling of its own, and every
-/// spelling test routes through `unrecovered_value_spellings` or one of the two
-/// recognisers built on it. The three capture paths - join, loop entry and
-/// pre-call - share those recognisers, so a site cannot hold a partial subset.
+/// capture module no site names a register spelling of its own, every spelling
+/// test routes through `unrecovered_value_spellings` or the single table built on
+/// it, and both recognisers read that table rather than the helper directly. The
+/// three capture paths - join, loop entry and pre-call - share those
+/// recognisers, so a site cannot hold a partial subset.
 #[test]
 fn the_capture_module_gets_every_spelling_from_the_shared_helper() {
     let structured = source_of("control_flow/structured.rs");
@@ -459,14 +460,15 @@ fn the_capture_module_gets_every_spelling_from_the_shared_helper() {
 
     let authority = "unrecovered_value_spellings";
     let recognisers = [
-        "fn is_unrecovered_value_spelling",
-        "fn canonical_register_spelling",
+        ("fn register_spelling_table", authority),
+        ("fn is_unrecovered_value_spelling", "register_spelling_table"),
+        ("fn canonical_register_spelling", "register_spelling_table"),
     ];
-    for recogniser in recognisers {
+    for (recogniser, source) in recognisers {
         let body = function_body(&structured, recogniser);
         assert!(
-            body.contains(authority),
-            "`{recogniser}` must obtain its spellings from `{authority}`"
+            body.contains(source),
+            "`{recogniser}` must obtain its spellings from `{source}`"
         );
     }
 
