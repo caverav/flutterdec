@@ -6,6 +6,8 @@
 // its exit, is a structural failure. The whole function then falls back to the
 // flat listing, so this pass can only improve output, never truncate it.
 
+use std::sync::OnceLock;
+
 /// Quality counters, saved and restored around a structuring attempt.
 pub(super) struct Counters {
     placeholder_ifs: usize,
@@ -410,12 +412,25 @@ fn candidate_names_only_live_locals(value: &str, live: &HashSet<String>) -> bool
     true
 }
 
-fn is_unrecovered_value_spelling(token: &str) -> bool {
-    (0..=30).any(|index| {
-        unrecovered_value_spellings(&format!("x{index}"))
-            .iter()
-            .any(|spelling| token == spelling)
+/// Every unrecovered-value spelling of x0..x30, mapped to its canonical register.
+/// Built once from `unrecovered_value_spellings`; the recognisers below used to
+/// rebuild it for every token they were asked about.
+fn register_spelling_table() -> &'static HashMap<String, String> {
+    static TABLE: OnceLock<HashMap<String, String>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table = HashMap::new();
+        for index in 0..=30 {
+            let canonical = format!("x{index}");
+            for spelling in unrecovered_value_spellings(&canonical) {
+                table.entry(spelling).or_insert_with(|| canonical.clone());
+            }
+        }
+        table
     })
+}
+
+fn is_unrecovered_value_spelling(token: &str) -> bool {
+    register_spelling_table().contains_key(token)
 }
 
 /// Prefixes for a value whose name states nothing about where it came from.
@@ -457,13 +472,7 @@ pub(crate) fn is_recordable_annotation_candidate(value: &str) -> bool {
 }
 
 fn canonical_register_spelling(token: &str) -> Option<String> {
-    (0..=30).find_map(|index| {
-        let canonical = format!("x{index}");
-        unrecovered_value_spellings(&canonical)
-            .iter()
-            .any(|spelling| spelling == token)
-            .then_some(canonical)
-    })
+    register_spelling_table().get(token).cloned()
 }
 
 fn contains_identifier_token(line: &str, needle: &str) -> bool {
