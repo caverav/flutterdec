@@ -288,6 +288,12 @@ fn run_once(
 #[test]
 fn an_owner_who_rewrites_the_frozen_image_in_place_is_not_caught_by_the_identity_check() {
     let dir = TempDir::new().expect("tempdir");
+    // The attacker walks every `flutterdec-adapter-*` under the temp root, so
+    // the root must be this test's own: in the shared one it attacks, and is
+    // failed by, any other flutterdec process on the machine.
+    let private_tmp = dir.path().join("tmp");
+    fs::create_dir(&private_tmp).expect("mkdir tmp");
+    std::env::set_var("TMPDIR", &private_tmp);
     let authorized_log = dir.path().join("authorized.log");
     let impostor_log = dir.path().join("impostor.log");
     let model_path = dir.path().join("model.json");
