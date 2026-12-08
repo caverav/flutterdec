@@ -396,6 +396,9 @@ pub fn error_category(error: &anyhow::Error) -> &'static str {
         if let Some(refused) = cause.downcast_ref::<PinnedBackendRefused>() {
             return refused.reason.as_str();
         }
+        if cause.downcast_ref::<QualityGateFailed>().is_some() {
+            return "quality_gate_failed";
+        }
     }
     "unclassified"
 }

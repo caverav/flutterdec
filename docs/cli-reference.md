@@ -339,6 +339,7 @@ The message is for a human and may be reworded; the token is stable.
   command runs: `layout_executable_unknown`,
   `layout_data_dir_override_invalid`, `layout_no_data_directory`,
   `layout_no_data_home`
+- the run finished and a quality gate failed: `quality_gate_failed`
 - `unclassified` for anything else
 
 The category does not depend on which command hit the condition. A registry
