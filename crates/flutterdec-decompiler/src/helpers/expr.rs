@@ -81,6 +81,15 @@ pub(super) fn parse_base_offset_expr(expr: &str) -> Option<(String, i64)> {
     Some((lhs.to_string(), signed_off))
 }
 
+/// The stack address an expression names, as the base and its offset.
+///
+/// An address and a slot's contents are different things and are spelled
+/// differently: this reads `sp` and `(sp - 0x10)`, while `sp[-0x10]` is the
+/// value that slot holds. Accepting the bracket form here as well is what let a
+/// loaded value fold as an address: `ldr x0, [x15]; ldur x4, [x0, #-1]` took the
+/// load's value as a base and the `-1` as an offset from it, which names a slot
+/// no store reaches. All 17 `classId(sp[N])` reads on the LocalSend 1.17.0
+/// sample carry an odd offset for exactly that reason.
 pub(super) fn parse_stack_base_offset(expr: &str) -> Option<(String, i64)> {
     let t = expr.trim();
     if t.is_empty() {
@@ -88,16 +97,6 @@ pub(super) fn parse_stack_base_offset(expr: &str) -> Option<(String, i64)> {
     }
     if t == "sp" || t == "stack" {
         return Some((t.to_string(), 0));
-    }
-    if let Some(inner) = t.strip_suffix(']') {
-        if let Some((base, index)) = inner.split_once('[') {
-            let base = base.trim();
-            if (base == "sp" || base == "stack") && !index.trim().is_empty() {
-                if let Some(off) = parse_expr_int(index) {
-                    return Some((base.to_string(), off));
-                }
-            }
-        }
     }
     if let Some(inner) = t.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
         if let Some((base, off)) = parse_stack_base_offset(inner) {
@@ -143,11 +142,6 @@ pub(super) fn simplify_bin_expr(lhs: String, op: &str, rhs: String) -> String {
             if let (Some(a), Some(b)) = (l_int, r_int) {
                 return fmt_int(a.wrapping_add(b));
             }
-            if let (Some((stack_base, stack_off)), Some(delta)) =
-                (parse_stack_base_offset(lt), r_int)
-            {
-                return format!("{stack_base}[{}]", fmt_int(stack_off.wrapping_add(delta)));
-            }
             if let (Some((base, off)), Some(delta)) = (parse_base_offset_expr(lt), r_int) {
                 let sum = off.wrapping_add(delta);
                 if sum == 0 {
@@ -165,11 +159,6 @@ pub(super) fn simplify_bin_expr(lhs: String, op: &str, rhs: String) -> String {
             }
             if let (Some(a), Some(b)) = (l_int, r_int) {
                 return fmt_int(a.wrapping_sub(b));
-            }
-            if let (Some((stack_base, stack_off)), Some(delta)) =
-                (parse_stack_base_offset(lt), r_int)
-            {
-                return format!("{stack_base}[{}]", fmt_int(stack_off.wrapping_sub(delta)));
             }
             if let (Some((base, off)), Some(delta)) = (parse_base_offset_expr(lt), r_int) {
                 let sum = off.wrapping_sub(delta);

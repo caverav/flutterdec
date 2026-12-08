@@ -21,9 +21,13 @@ impl<'a> FuncEmitter<'a> {
                 .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '.')
     }
 
+    /// One key for one stack slot's value: a store destination `sp[-0x10]` and
+    /// a load that reads it back. An address, `(sp - 0x10)`, is not that value
+    /// and gets no key; a dereference of it reaches here already folded to
+    /// `sp[-0x10]` by `field_expr`.
     fn canonical_stack_slot_expr(expr: &str) -> Option<String> {
-        let (base, off) = parse_stack_base_offset(expr.trim())?;
-        Some(format!("{base}[{}]", fmt_int(off)))
+        let inner = expr.trim().strip_prefix("sp[")?.strip_suffix(']')?;
+        Some(format!("sp[{}]", fmt_int(parse_expr_int(inner)?)))
     }
 
     fn selector_binding_key(expr: &str) -> Option<String> {

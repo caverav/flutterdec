@@ -39,9 +39,12 @@ fn folds_nested_stack_offset_arithmetic() {
     };
 
     let artifact = emit_pseudocode(&ir, &HashMap::new());
+    // x1 is `sp - 0x20`, so x2 is `sp - 0x10`: the nested arithmetic has to fold,
+    // and under the address notation the sum is written as arithmetic, not as a
+    // slot index. `sp[-0x10]` would be the contents of that slot.
     assert!(
-        artifact.source.contains("sp[-0x10]"),
-        "stack-offset expression should fold into slot notation:\n{}",
+        artifact.source.contains("(sp - 0x10)"),
+        "stack-offset expression should fold to one address:\n{}",
         artifact.source
     );
     assert!(
@@ -195,5 +198,42 @@ fn collapses_stack_pointer_offset_base_into_indexed_slot() {
         !artifact.source.contains("((sp - 0x30)).f0"),
         "legacy synthetic field form should not remain:\n{}",
         artifact.source
+    );
+}
+
+/// A value loaded from a stack slot is that slot's contents, not an address.
+/// Both used to print `sp[N]`, so the next dereference folded the loaded value
+/// as an address: `ldr x0, [x15]; ldur x4, [x0, #-1]` printed `sp[-0x29]`, a
+/// slot no store reaches. The machine reads the tag word of whatever object
+/// SP-0x28 holds.
+#[test]
+fn a_loaded_stack_slot_is_not_folded_as_an_address() {
+    let ir = FunctionIr {
+        function_id: 32,
+        name: "loadedSlotIsNotAnAddress".to_string(),
+        entry_va: 0x9000,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0x9000,
+            instrs: vec![
+                stmt(0x9000, "sub x15, x15, #0x28"),
+                stmt(0x9004, "ldr x0, [x15]"),
+                stmt(0x9008, "ldur x4, [x0, #-1]"),
+                stmt(0x900c, "mov x0, x4"),
+                ret(0x9010),
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        !out.contains("sp[-0x29]"),
+        "the loaded value must not be folded as an address:\n{out}"
+    );
+    assert!(
+        out.contains("(sp[-0x28])._tag"),
+        "the tag word of the object in SP-0x28:\n{out}"
     );
 }

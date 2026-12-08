@@ -2165,6 +2165,79 @@ fn propagates_selector_hint_through_stack_slot_assignment() {
     );
 }
 
+/// A stored selector names the slot's contents, not the slot's address. Handing
+/// the address to a call is a different value, and reading that call through the
+/// stored string would claim the callee is the value that was written: Serwalker
+/// `_nativeApiFunctionPointer` printed `selector candidate, unverified:
+/// Dart_PostCObject` on an argument that is only where the string was copied.
+#[test]
+fn does_not_propagate_selector_hint_through_a_stack_slot_address() {
+    let ir = FunctionIr {
+        function_id: 512,
+        name: "indirectSelectorViaStackSlotAddress".to_string(),
+        entry_va: 0xc4f0,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0xc4f0,
+            instrs: vec![
+                LlirInstr {
+                    va: 0xc4f0,
+                    op: IROp::LoadPool,
+                    src: "x1".to_string(),
+                    target: "pool[16]".to_string(),
+                },
+                LlirInstr {
+                    va: 0xc4f4,
+                    op: IROp::Other,
+                    src: "stur x1, [x15, #-0x10]".to_string(),
+                    target: String::new(),
+                },
+                LlirInstr {
+                    va: 0xc4f8,
+                    op: IROp::Other,
+                    src: "mov x1, xzr".to_string(),
+                    target: String::new(),
+                },
+                LlirInstr {
+                    va: 0xc4fc,
+                    op: IROp::Other,
+                    src: "sub x2, x15, #0x10".to_string(),
+                    target: String::new(),
+                },
+                LlirInstr {
+                    va: 0xc500,
+                    op: IROp::Call,
+                    src: "blr x9".to_string(),
+                    target: "x9".to_string(),
+                },
+                LlirInstr {
+                    va: 0xc504,
+                    op: IROp::Return,
+                    src: "ret".to_string(),
+                    target: String::new(),
+                },
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+
+    let symbols = HashMap::new();
+    let mut pool = HashMap::new();
+    pool.insert(16u64, "String: \"icon\"".to_string());
+    let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
+    assert!(
+        artifact.source.contains("(sp - 0x10)"),
+        "the call argument is the slot's address:\n{}",
+        artifact.source
+    );
+    assert!(
+        !artifact.source.contains("selector candidate, unverified: icon"),
+        "an address is not the value stored through it, so it carries no selector:\n{}",
+        artifact.source
+    );
+}
+
 #[test]
 fn propagates_selector_hint_through_object_field_assignment() {
     let ir = FunctionIr {
