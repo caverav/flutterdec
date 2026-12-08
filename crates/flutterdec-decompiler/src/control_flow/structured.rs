@@ -527,6 +527,36 @@ fn register_tokens(line: &str) -> Vec<String> {
     tokens
 }
 
+/// The x15 and x29 offsets from a loop header's entry address at one point in
+/// the loop, as far as the loop's own offset arithmetic follows them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct StackPointerOffsets {
+    /// x15's offset. This is the one the loop's decision reads.
+    pointer: Option<i64>,
+    /// x29's offset from the same address. Nothing is decided on it: it is
+    /// carried because a native call is reached by saving x15 to the frame
+    /// pointer and restoring it afterwards, and that pair only cancels when both
+    /// ends of the save are followed.
+    frame: Option<i64>,
+}
+
+impl StackPointerOffsets {
+    /// Offsets no path describes.
+    const UNKNOWN: StackPointerOffsets = StackPointerOffsets {
+        pointer: None,
+        frame: None,
+    };
+
+    /// The offset `reg` holds, when the loop follows it.
+    fn followed(&self, reg: &str) -> Option<i64> {
+        match reg {
+            "x15" => self.pointer,
+            "x29" => self.frame,
+            _ => None,
+        }
+    }
+}
+
 impl<'a> FuncEmitter<'a> {
     /// Emit the whole function from its region structure. Returns false when the
     /// function is irreducible or the walk would have to emit a block twice, in
@@ -710,7 +740,15 @@ impl<'a> FuncEmitter<'a> {
                     self.record_join_candidates(id, &preds, &written);
                 }
                 self.merge_state_at_join(&written);
-                self.resolve_join_stack_pointer(id, &preds);
+                // A loop header is not resolved here, for the same reason it is
+                // not captured here: `render_loop` resolved it before this merge,
+                // from the state its entries agree on and with the frame offset
+                // read there. Asking again would read a state the loop's own
+                // writes have replaced, and could answer differently. A join that
+                // heads no loop is never asked about the loop.
+                if annotatable_join {
+                    self.resolve_join_stack_pointer(&preds);
+                }
             }
             let annotation_start = self.lines.len();
             let flow = self.render_block_body(id, indent);
@@ -875,16 +913,22 @@ impl<'a> FuncEmitter<'a> {
         // The header is re-entered by the back edge, so only bindings the loop
         // body never writes survive into it, and the same holds after the loop.
         let written = self.registers_written_between(&[header], None);
-        // The follow is reached from the header's entries, so it starts from the
-        // address they agree on, not the branch point's. The header resolves the
-        // same way again when it renders.
         let entry_preds = self
             .regions
             .as_ref()
             .filter(|regions| regions.is_join(header))
             .map(|regions| regions.predecessors(header).to_vec());
         if let Some(preds) = entry_preds {
-            self.resolve_join_stack_pointer(header, &preds);
+            self.resolve_join_stack_pointer(&preds);
+        }
+        // Measured from the x15 the entries agreed on above, not the branch
+        // point's, and before the merge below drops x29. Both decisions on this
+        // loop take this one answer.
+        let header_frame = self.header_frame_offset();
+        // The header also runs after every back edge, whose end state is not
+        // recorded yet: the entry address holds only if the loop brings x15 back.
+        if !self.loop_preserves_stack_pointer(header, header_frame) {
+            self.state.reg_values.remove("x15");
         }
         let state_before = self.state.clone();
         // Before the merge below, and from the same write set it uses: a register
@@ -902,7 +946,7 @@ impl<'a> FuncEmitter<'a> {
         self.merge_state_at_join(&written);
         // The loop may leave after any iteration, so the entry address holds past
         // it only on the paths that bring x15 back to it.
-        if !self.loop_preserves_stack_pointer(header) {
+        if !self.loop_preserves_stack_pointer(header, header_frame) {
             self.state.reg_values.remove("x15");
         }
         Some(loop_follow)
@@ -1198,12 +1242,19 @@ impl<'a> FuncEmitter<'a> {
     /// exits from. The displacement from the entry address is tracked over the
     /// loop's blocks in an order where every in-loop predecessor that is not a
     /// back edge comes first, following offset arithmetic only (`add`/`sub` of
-    /// an immediate on x15, and a writeback whose base is x15). Any other x15
-    /// write ends that path's offset as unknown, which also keeps no name. An
-    /// inner loop's header is entered from its forward edges the same way, so
-    /// its back edges, like this header's, must arrive at the offset it was
-    /// entered with.
-    fn loop_preserves_stack_pointer(&self, header: usize) -> bool {
+    /// an immediate on x15 or x29 from either, a `mov` between them, and a
+    /// writeback whose base is x15). Any other x15 write ends that path's offset
+    /// as unknown, which also keeps no name. An inner loop's header is entered
+    /// from its forward edges the same way, so its back edges, like this
+    /// header's, must arrive at the offset it was entered with.
+    ///
+    /// x29 is carried rather than decided on: a native call aligns x15 with an
+    /// `and` the offset arithmetic cannot follow, and the frame pointer is what
+    /// brings the address back, so following x15 across a call means following
+    /// the save into x29 too. `header_frame` is x29's offset at the header's
+    /// entry, read there by the caller because the loop's own write to x29 does
+    /// not describe that entry.
+    fn loop_preserves_stack_pointer(&self, header: usize, header_frame: Option<i64>) -> bool {
         let Some(regions) = self.regions.as_ref() else {
             return true;
         };
@@ -1211,23 +1262,36 @@ impl<'a> FuncEmitter<'a> {
             return true;
         }
         let order = self.loop_blocks_after_their_entries(header, regions);
-        let offsets = self.loop_stack_pointer_offsets(header, &order, regions);
         let position: HashMap<usize, usize> =
             order.iter().enumerate().map(|(index, block)| (*block, index)).collect();
-        // A block with no successor constrains nothing: it returns, or the call
-        // that ends it does not return.
-        order.iter().enumerate().all(|(index, block)| {
-            let exit = offsets[block].1;
-            regions.successors(*block).iter().all(|next| match position.get(next) {
-                // Out of the loop: the follow is given the entry address.
-                None => exit == Some(0),
-                // A back edge, to this header or to an inner loop's: its target's
-                // entry came from forward edges alone, so the edge must match it.
-                Some(&target) if target <= index => exit.is_some() && exit == offsets[next].0,
-                // A forward edge, already part of its target's agreement.
-                Some(_) => true,
+        let returns = |frame: Option<i64>| {
+            let offsets = self.loop_stack_pointer_offsets(header, &order, regions, frame);
+            // A block with no successor constrains nothing: it returns, or the
+            // call that ends it does not return.
+            order.iter().enumerate().all(|(index, block)| {
+                let exit = offsets[block].1;
+                regions.successors(*block).iter().all(|next| match position.get(next) {
+                    // Out of the loop: the follow is given the entry address.
+                    None => exit.pointer == Some(0),
+                    // A back edge, to this header or to an inner loop's: its
+                    // target's entry came from forward edges alone, so the edge
+                    // must bring x15 back to them, and x29 too where one is
+                    // known.
+                    Some(&target) if target <= index => {
+                        let entry = offsets[next].0;
+                        exit.pointer.is_some()
+                            && exit.pointer == entry.pointer
+                            && (entry.frame.is_none() || exit.frame == entry.frame)
+                    }
+                    // A forward edge, already part of its target's agreement.
+                    Some(_) => true,
+                })
             })
-        })
+        };
+        // A frame offset read at the entry that the back edges do not restore
+        // holds on the first iteration only; a save inside the body does not
+        // need it.
+        returns(header_frame) || (header_frame.is_some() && returns(None))
     }
 
     /// The blocks of the natural loop headed by `header`, in an order where a
@@ -1251,76 +1315,154 @@ impl<'a> FuncEmitter<'a> {
         postorder
     }
 
-    /// The x15 offsets from the header's entry address at the entry and at the
-    /// end of each loop block, listed in `order`; `None` where no single offset
-    /// describes it.
+    /// The x15 and x29 offsets from the header's entry address at the entry and
+    /// at the end of each loop block, listed in `order`; `None` per register
+    /// where no single offset describes it.
     fn loop_stack_pointer_offsets(
         &self,
         header: usize,
         order: &[usize],
         regions: &Regions,
-    ) -> HashMap<usize, (Option<i64>, Option<i64>)> {
-        let mut offsets: HashMap<usize, (Option<i64>, Option<i64>)> =
+        header_frame: Option<i64>,
+    ) -> HashMap<usize, (StackPointerOffsets, StackPointerOffsets)> {
+        let mut offsets: HashMap<usize, (StackPointerOffsets, StackPointerOffsets)> =
             HashMap::with_capacity(order.len());
         for &block in order {
             let entry = if block == header {
-                Some(0)
+                StackPointerOffsets {
+                    pointer: Some(0),
+                    frame: header_frame,
+                }
             } else {
                 // A predecessor already in the map is a forward edge. One that
                 // is not is a back edge, to this header or to an inner loop's,
                 // which `loop_preserves_stack_pointer` checks against this
                 // entry.
-                let mut entries = regions
+                let entries: Vec<StackPointerOffsets> = regions
                     .predecessors(block)
                     .iter()
                     .filter(|pred| regions.in_loop(header, **pred))
-                    .filter_map(|pred| offsets.get(pred).map(|&(_, exit)| exit));
-                let first = entries.next().flatten();
-                first.filter(|first| entries.all(|offset| offset == Some(*first)))
+                    .filter_map(|pred| offsets.get(pred).map(|&(_, exit)| exit))
+                    .collect();
+                // The two registers agree independently, so predecessors that
+                // disagree about x29 alone leave x15 known.
+                StackPointerOffsets {
+                    pointer: Self::agreed_offset(entries.iter().map(|entry| entry.pointer)),
+                    frame: Self::agreed_offset(entries.iter().map(|entry| entry.frame)),
+                }
             };
-            let exit = entry.and_then(|entry| self.stack_pointer_after_block(block, entry));
+            let exit = self.stack_pointer_after_block(block, entry);
             offsets.insert(block, (entry, exit));
         }
         offsets
     }
 
-    /// The x15 offset at the end of `block`, given its offset at entry, or
-    /// `None` once a write the offset arithmetic cannot follow happens.
-    fn stack_pointer_after_block(&self, block: usize, entry: i64) -> Option<i64> {
-        let mut offset = entry;
-        for ins in self.block_by_id.get(&block)?.instrs.iter() {
-            offset = Self::stack_pointer_after(offset, &ins.op, &ins.src)?;
-        }
-        Some(offset)
+    /// The offset all of `offsets` share, or `None` where one of them is unknown
+    /// or any two disagree. A block with no entry in the list is entered from no
+    /// block of this loop, so nothing is known about it.
+    fn agreed_offset(offsets: impl Iterator<Item = Option<i64>>) -> Option<i64> {
+        let offsets: Vec<Option<i64>> = offsets.collect();
+        let first = (*offsets.first()?)?;
+        offsets.iter().all(|offset| *offset == Some(first)).then_some(first)
     }
 
-    /// The x15 offset after one instruction, or `None` if it can no longer be
-    /// followed.
+    /// The x15 and x29 offsets at the end of `block`, given the offsets at its
+    /// entry, with `None` for each once a write the offset arithmetic cannot
+    /// follow reaches it.
+    fn stack_pointer_after_block(
+        &self,
+        block: usize,
+        entry: StackPointerOffsets,
+    ) -> StackPointerOffsets {
+        let Some(block) = self.block_by_id.get(&block) else {
+            return StackPointerOffsets::UNKNOWN;
+        };
+        let mut offsets = entry;
+        for ins in block.instrs.iter() {
+            offsets = Self::stack_pointer_after(offsets, &ins.op, &ins.src);
+        }
+        offsets
+    }
+
+    /// The x15 and x29 offsets after one instruction.
     ///
-    /// `add`/`sub` of an immediate on x15 and a writeback whose base is x15 are
-    /// the forms that move the stack pointer by an amount this can add. Any
-    /// other write leaves an address the offset does not describe, and carrying
-    /// the offset past it would name a slot from a value that no longer holds.
-    fn stack_pointer_after(offset: i64, op: &IROp, src: &str) -> Option<i64> {
+    /// `add`/`sub` of an immediate on one of the two from either of them, a
+    /// `mov` between them and a writeback whose base is x15 are the forms that
+    /// carry an offset over. Any other write leaves an address the offset does
+    /// not describe, and carrying the offset past it would name a slot from a
+    /// value that no longer holds. A call writes neither register: the clobbered
+    /// set is R0 to R14, R16 to R18 and LR, and a Dart call preserves the stack
+    /// and frame pointers.
+    fn stack_pointer_after(
+        offsets: StackPointerOffsets,
+        op: &IROp,
+        src: &str,
+    ) -> StackPointerOffsets {
         let (mnemonic, ops) = split_instruction(src);
-        if let Some((base, Some(displacement))) = index_writeback(&ops) {
-            if base == "x15" {
-                return offset.checked_add(displacement);
+        let written = Self::instruction_writes(op, src);
+        StackPointerOffsets {
+            pointer: Self::offset_after(offsets, "x15", &mnemonic, &ops, &written),
+            frame: Self::offset_after(offsets, "x29", &mnemonic, &ops, &written),
+        }
+    }
+
+    /// The offset `reg` holds after one instruction, given the offsets before it.
+    fn offset_after(
+        offsets: StackPointerOffsets,
+        reg: &str,
+        mnemonic: &str,
+        ops: &[String],
+        written: &[String],
+    ) -> Option<i64> {
+        if let Some((base, Some(displacement))) = index_writeback(ops) {
+            if base == "x15" && reg == "x15" {
+                return offsets.followed(reg)?.checked_add(displacement);
             }
         }
-        if matches!(mnemonic.as_str(), "add" | "sub")
-            && ops.len() == 3
-            && ops[0] == "x15"
-            && ops[1] == "x15"
+        if mnemonic == "mov"
+            && ops.len() == 2
+            && ops[0] == reg
+            && (ops[1] == "x15" || ops[1] == "x29")
         {
-            let immediate = parse_int(&ops[2])?;
-            let immediate = if mnemonic == "sub" { -immediate } else { immediate };
-            return offset.checked_add(immediate);
+            return offsets.followed(&ops[1]);
         }
-        if Self::instruction_writes(op, src).iter().any(|reg| reg == "x15") {
+        if matches!(mnemonic, "add" | "sub") && ops.len() == 3 && ops[0] == reg {
+            if let (Some(base), Some(immediate)) = (offsets.followed(&ops[1]), parse_int(&ops[2]))
+            {
+                let immediate = if mnemonic == "sub" { -immediate } else { immediate };
+                return base.checked_add(immediate);
+            }
+        }
+        if written.iter().any(|write| write == reg) {
             return None;
         }
-        Some(offset)
+        offsets.followed(reg)
+    }
+
+    /// The x29 offset at the loop header's entry, relative to the x15 the header
+    /// holds there, when the state binds both to addresses from one stack base.
+    ///
+    /// The header's entry address is its x15 binding, so x29 is only usable to
+    /// the extent that it stands in a known relation to that address. Where the
+    /// state says nothing about x29, or binds it to another base, the loop starts
+    /// with no frame offset and the save into x29 is not followed. Read at the
+    /// header's entry: once the loop body has run, the state describes the exit
+    /// rather than the entry, and the merge that drops x29 hides it entirely.
+    fn header_frame_offset(&self) -> Option<i64> {
+        let pointer = self
+            .state
+            .reg_values
+            .get("x15")
+            .and_then(|value| parse_stack_base_offset(value))?;
+        let frame = self
+            .state
+            .reg_values
+            .get("x29")
+            .and_then(|value| parse_stack_base_offset(value))?;
+        if !same_stack_address(&pointer.0, &frame.0) {
+            return None;
+        }
+        Some(frame.1 - pointer.1)
     }
 
     /// Name the stack pointer at a join from the predecessors that reach it.
@@ -1334,14 +1476,7 @@ impl<'a> FuncEmitter<'a> {
     /// takes the address from the predecessors, and this is the same rule. Where
     /// they disagree no single path describes the slot, and a name taken from one
     /// of them is a wrong address rather than a missing one, so it is dropped.
-    fn resolve_join_stack_pointer(&mut self, join: usize, preds: &[usize]) {
-        // A loop header also runs after every back edge, and no latch has a
-        // recorded end state when the header renders. The entry address holds on
-        // every iteration only if the loop brings x15 back to it.
-        if !self.loop_preserves_stack_pointer(join) {
-            self.state.reg_values.remove("x15");
-            return;
-        }
+    fn resolve_join_stack_pointer(&mut self, preds: &[usize]) {
         // The first recorded predecessor, bound or not: one that left x15 unbound
         // is an unknown address and cannot agree with anything.
         let Some(first) = preds
@@ -2155,9 +2290,10 @@ impl<'a> FuncEmitter<'a> {
     /// stack slot references, which degrade to `reg15` for no correctness gain.
     ///
     /// The join site then takes x15 from the predecessors' recorded end states,
-    /// by `resolve_join_stack_pointer`, and drops it where they disagree, where
-    /// one of them left it unbound, or where the join heads a loop that does not
-    /// bring the stack pointer back to its entry address.
+    /// by `resolve_join_stack_pointer`, and drops it where they disagree or
+    /// where one of them left it unbound. A loop header drops it separately, in
+    /// `render_loop`, where the loop does not bring the stack pointer back to
+    /// its entry address.
     fn merge_state_at_join(&mut self, written: &HashSet<String>) {
         self.state.reg_values.retain(|reg, _| {
             pinned_value(reg).is_some() || reg == "x15" || !written.contains(reg)
