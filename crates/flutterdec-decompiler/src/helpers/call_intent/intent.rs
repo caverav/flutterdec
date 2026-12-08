@@ -139,14 +139,6 @@ pub(super) fn is_generic_symbol_placeholder(name: &str) -> bool {
     false
 }
 
-pub(super) fn fallback_call_name_from_selector(selector: &str) -> (String, bool) {
-    let normalized = sanitize_name(selector);
-    if looks_constructor_like_selector(selector) {
-        return (format!("{}.new", normalized), true);
-    }
-    (format!("dispatch.{}", normalized), false)
-}
-
 fn infer_flutter_framework_intent(call_name: &str) -> Option<String> {
     if !call_name.to_ascii_lowercase().starts_with("flutter_") {
         return None;
@@ -273,10 +265,7 @@ pub(super) fn readable_call_name_from_intent(
 }
 
 fn intent_display_path(intent: &str) -> Option<String> {
-    let trimmed = intent
-        .trim()
-        .trim_end_matches(" [selector]")
-        .trim_end_matches(" [library]");
+    let trimmed = intent.trim().trim_end_matches(" [selector]");
     for prefix in [
         "framework:",
         "stdlib:",

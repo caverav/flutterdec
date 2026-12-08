@@ -1414,8 +1414,8 @@ fn preserves_package_owner_and_method_tokens_with_underscores() {
 
 /// A string in an argument register is what the call passes, not what it calls.
 ///
-/// Every value below is a selector the standard table recognizes, and every one
-/// of them used to rename the unnamed direct call it was passed to, printing a
+/// Every value below is a selector-shaped name, and every one of them used to
+/// rename the unnamed direct call it was passed to, printing a
 /// `framework:`/`stdlib:`/`runtime:` path where the instruction stream only
 /// shows `bl #<address>`. The recovered name stays, and nothing claims what the
 /// callee is.

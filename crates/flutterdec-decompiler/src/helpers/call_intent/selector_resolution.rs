@@ -13,8 +13,8 @@ pub(super) fn infer_selector_intent_from_context(
     infer_selector_intent_from_pool_metadata(target_exprs, pool_value_hints, pool_semantic_hints)
 }
 
-/// Selector name from pool metadata on the slot itself. Callers apply it only
-/// to the call's own target expression.
+/// Selector name from pool metadata on the slot itself. It only feeds the
+/// `selector candidate, unverified:` comment; no call is named from it.
 pub(super) fn infer_selector_name_from_context(
     target_exprs: &[String],
     pool_value_hints: &HashMap<u64, String>,
@@ -66,10 +66,8 @@ fn infer_selector_name_from_pool_metadata(
             let Some(hint) = pool_semantic_hints.get(&idx) else {
                 continue;
             };
-            // The same bar the intent path applies, for the same reason: a
-            // bare selector name would come back out as `dispatch.<name>`,
-            // which is still a callee named from a string that only says
-            // where the call branched.
+            // Metadata naming neither an owner class nor a library is not read.
+            // The result only reaches the unverified-candidate comment.
             if !hint_names_owner_or_library(hint) {
                 continue;
             }
@@ -94,20 +92,13 @@ fn infer_selector_intent_from_pool_metadata(
             let Some(sel) = selector_from_pool_hint(hint, pool_value_hints.get(&idx)) else {
                 continue;
             };
+            // A name alone does not say which class declares it, so a table of
+            // well known selectors cannot name the callee: Serwalker's
+            // `Map._fromLiteral@0150898`, a function with no class edge, matched
+            // `map` and printed `dart.core.map()`. The slot names a callee only
+            // through the owner class the metadata carries.
             if let Some(tag) = semantic_intent_from_pool_hint(hint, &sel) {
                 return Some(format!("{} [selector]", tag));
-            }
-            // The standard table tries every token of a name, so Serwalker's
-            // `Map._fromLiteral@0150898`, a function with no class edge,
-            // matched `map` and printed `dart.core.map()` (52
-            // `strings_*_g.dart` files on LocalSend 1.17.0). A name alone does
-            // not say which class declares it, so the slot names a callee only
-            // when the metadata also carries the owner class or the library.
-            if !hint_names_owner_or_library(hint) {
-                continue;
-            }
-            if let Some(tag) = classify_standard_selector(&sel) {
-                return Some(tag);
             }
         }
     }
@@ -180,38 +171,6 @@ fn constructor_like_selector(selector: &str, owner_class: &str) -> bool {
     let sel = normalize(selector);
     let owner = normalize(owner_class);
     !sel.is_empty() && sel == owner
-}
-
-fn looks_constructor_like_selector(selector: &str) -> bool {
-    let token = sanitize_semantic_token(selector);
-    if token.is_empty() {
-        return false;
-    }
-    let lower = token.to_ascii_lowercase();
-    if matches!(
-        lower.as_str(),
-        "function" | "object" | "type" | "dynamic" | "null" | "never"
-    ) {
-        return false;
-    }
-    let mut chars = token.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !first.is_ascii_uppercase() {
-        return false;
-    }
-    let has_upper_after_first = chars.any(|c| c.is_ascii_uppercase());
-    if !has_upper_after_first {
-        return false;
-    }
-    if token
-        .chars()
-        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
-    {
-        return false;
-    }
-    true
 }
 
 fn sanitize_semantic_token(input: &str) -> String {

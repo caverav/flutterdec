@@ -1,39 +1,7 @@
-/// Library intent from pool metadata on the slot the call branches through.
-/// A `dart:`/`package:` string the slot merely holds is a String object and
-/// names nothing.
-pub(super) fn infer_library_intent_from_context(
-    target_exprs: &[String],
-    pool_semantic_hints: &HashMap<u64, crate::PoolSemanticHint>,
-) -> Option<String> {
-    for expr in target_exprs {
-        for idx in extract_pool_indices(expr) {
-            if let Some(uri) = pool_semantic_hints
-                .get(&idx)
-                .and_then(|hint| hint.library_uri.as_deref())
-                .map(str::trim)
-            {
-                if let Some(tag) = library_intent_from_uri(uri) {
-                    return Some(tag);
-                }
-            }
-        }
-    }
-    None
-}
-
-fn library_intent_from_uri(uri: &str) -> Option<String> {
-    if let Some(seg) = dart_library_segment(uri) {
-        return Some(format!("stdlib:dart.{}.invoke [library]", seg));
-    }
-    if let Some(seg) = flutter_library_segment(uri) {
-        return Some(format!("framework:flutter.{}.invoke [library]", seg));
-    }
-    if let Some(seg) = package_library_segment(uri) {
-        return Some(format!("package:{}.invoke [library]", seg));
-    }
-    None
-}
-
+/// The `package:` segments of a library URI, joined with dots.
+///
+/// Only a caller that already knows the slot names a callee reads this: the URI
+/// alone says which library a value came from, never which method a call reaches.
 fn package_library_segment(uri: &str) -> Option<String> {
     let rest = uri.strip_prefix("package:")?;
     let mut parts = Vec::new();

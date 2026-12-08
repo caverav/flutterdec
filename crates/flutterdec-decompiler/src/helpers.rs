@@ -8,7 +8,8 @@ include!("helpers/registers.rs");
 include!("helpers/expr.rs");
 include!("helpers/instruction_parse.rs");
 include!("helpers/naming.rs");
-include!("helpers/call_intent.rs");
 include!("helpers/state_and_flow.rs");
 include!("helpers/dispatch_table.rs");
-include!("helpers/selector_table.rs");
+// Last, because `call_intent/extract.rs` ends with a `#[cfg(test)]` module and
+// clippy::items_after_test_module rejects items after one.
+include!("helpers/call_intent.rs");

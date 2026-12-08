@@ -152,8 +152,8 @@ fn keeps_recovered_name_at_every_site_when_the_selector_is_an_argument() {
     );
 }
 
-/// An unnamed callee whose argument happens to be a string the selector table
-/// recognizes keeps the address it was recovered at.
+/// An unnamed callee whose argument happens to be a selector-shaped string
+/// keeps the address it was recovered at.
 ///
 /// On a real Serwalker decompile of LocalSend this read
 /// `dart.core.contains(receiver, "contains-task-list") // was: fn_0xc61608`:
@@ -215,8 +215,8 @@ fn keeps_recovered_name_when_a_pool_string_argument_looks_like_a_selector() {
 }
 
 /// The callee's own symbol name is evidence about the callee, so a named direct
-/// call still gets its intent rewrite even when an argument carries a pool
-/// string the selector table would recognize on its own.
+/// call still gets its intent rewrite even when an argument carries a
+/// selector-shaped pool string.
 #[test]
 fn rewrites_named_direct_call_from_its_symbol_name() {
     let ir = FunctionIr {
@@ -696,8 +696,8 @@ fn keeps_dispatch_target_slot_alias_with_a_library_uri_argument() {
 /// A selector-shaped string in an argument register is reported as an unverified
 /// candidate, never used as the callee's name.
 ///
-/// Every value below is in the standard selector table, and every one of them
-/// used to rename the indirect call it was passed to (`dart.core.List.removeAt`,
+/// Every value below is a selector-shaped string, and every one of them used to
+/// rename the indirect call it was passed to (`dart.core.List.removeAt`,
 /// `flutter.widgets.Navigator.pushNamed`, `flutter.widgets.KeyedSubtree.new`)
 /// and tag it `[selector]`. A selector that arrives in an argument is a value the
 /// callee receives.
@@ -1092,12 +1092,11 @@ fn names_the_callee_from_pool_selector_metadata_on_the_target_slot() {
     );
 }
 
-/// A selector name on its own says nothing about the class that declares it.
-///
-/// The standard table tries every token of a name, so Serwalker's
-/// `Map._fromLiteral@0150898`, a function with no class edge, matched `map` and
-/// printed `dart.core.map()` (52 `strings_*_g.dart` files on LocalSend 1.17.0).
-/// The slot's `target_va` names the callee, so that is what stays.
+/// A selector name on its own says nothing about the class that declares it:
+/// Serwalker's `Map._fromLiteral@0150898` has no class edge, and reading `map`
+/// out of the name printed `dart.core.map()` at 52 `strings_*_g.dart` files on
+/// LocalSend 1.17.0. The slot's `target_va` names the callee, so that is what
+/// stays.
 #[test]
 fn does_not_name_a_call_from_a_bare_selector_name_on_the_target_slot() {
     let ir = FunctionIr {
@@ -1228,6 +1227,139 @@ fn does_not_name_a_call_from_a_bare_pool_selector_without_a_target_va() {
     assert!(
         !artifact.source.contains("dispatch.veryCustomProjectSelector("),
         "a bare pool selector with no target_va must not become a dispatch method name:\n{}",
+        artifact.source
+    );
+}
+
+/// An indirect call through a pool slot whose metadata carries a selector.
+///
+/// The three tests below cover metadata shapes whose owner class says nothing:
+/// two owners that sanitize to the empty token, and an owner dropped for length
+/// while its library was kept. Each used to be read as a callee name anyway.
+fn emitter_for_pool_metadata_hint(hint: PoolSemanticHint) -> PseudocodeArtifact {
+    let ir = FunctionIr {
+        function_id: 566,
+        name: "indirectMetadataUnusableOwner".to_string(),
+        entry_va: 0xc420,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0xc420,
+            instrs: vec![
+                LlirInstr {
+                    va: 0xc420,
+                    op: IROp::LoadPool,
+                    src: "x9".to_string(),
+                    target: "pool[77]".to_string(),
+                },
+                LlirInstr {
+                    va: 0xc424,
+                    op: IROp::Other,
+                    src: "ldr x9, [x9, #7]".to_string(),
+                    target: String::new(),
+                },
+                LlirInstr {
+                    va: 0xc428,
+                    op: IROp::Call,
+                    src: "blr x9".to_string(),
+                    target: "x9".to_string(),
+                },
+                LlirInstr {
+                    va: 0xc42c,
+                    op: IROp::Return,
+                    src: "ret".to_string(),
+                    target: String::new(),
+                },
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+    let mut metadata = HashMap::new();
+    metadata.insert(77u64, hint);
+    emit_pseudocode_with_pool_context(&ir, &HashMap::new(), &HashMap::new(), &metadata)
+}
+
+/// A class name of only non-alphanumeric characters sanitizes to the empty
+/// token, so the owner-qualified path has nothing to print. The deleted standard
+/// table then named the callee from the method name alone: owner `_` with selector
+/// `didPushRouteInformation` printed
+/// `flutter.widgets.WidgetsBindingObserver.didPushRouteInformation [selector]`.
+/// `_` is a legal Dart class name, so a producer can reach this shape.
+#[test]
+fn does_not_name_a_call_from_a_table_selector_under_an_owner_that_sanitizes_away() {
+    let artifact = emitter_for_pool_metadata_hint(PoolSemanticHint {
+        selector: Some("didPushRouteInformation".to_string()),
+        owner_class: Some("_".to_string()),
+        library_uri: None,
+        target_va: None,
+    });
+    assert!(
+        artifact.source.contains(
+            "indirectTarget9(); // target: pool[77].f8, indirect via: indirectTarget9"
+        ),
+        "an owner that sanitizes away must leave the recovered target name:\n{}",
+        artifact.source
+    );
+    assert!(
+        !artifact.source.contains("flutter.widgets") && !artifact.source.contains("[selector]"),
+        "a selector under an owner that sanitizes away must not name a framework class:\n{}",
+        artifact.source
+    );
+}
+
+/// `build_pool_semantic_hints` keeps a library URI up to 256 bytes but drops an
+/// owner class over 128, so a long class name leaves metadata with a library
+/// and no owner. That shape used to print `app.main.invoke() [library]`, a
+/// method name nothing in the binary said: the URI says which library a value
+/// came from, not which method the call reaches.
+#[test]
+fn does_not_name_a_call_from_a_library_uri_without_an_owner_class() {
+    let artifact = emitter_for_pool_metadata_hint(PoolSemanticHint {
+        selector: Some("customProbe".to_string()),
+        owner_class: None,
+        library_uri: Some("package:app/main.dart".to_string()),
+        target_va: None,
+    });
+    assert!(
+        artifact.source.contains(
+            "indirectTarget9(); // target: pool[77].f8, indirect via: indirectTarget9"
+        ),
+        "a library URI without an owner class must leave the recovered target name:\n{}",
+        artifact.source
+    );
+    assert!(
+        !artifact.source.contains(".invoke(") && !artifact.source.contains("[library]"),
+        "a library URI without an owner class must not become an invented invoke name:\n{}",
+        artifact.source
+    );
+}
+
+/// The same empty-owner shape with a selector the table never knew printed
+/// `dispatch.customProbe(...)`. A dispatch name built from the slot's selector
+/// is still a callee named from a string that only says where the call branched.
+#[test]
+fn does_not_name_a_call_from_a_selector_under_an_owner_that_sanitizes_away() {
+    let artifact = emitter_for_pool_metadata_hint(PoolSemanticHint {
+        selector: Some("customProbe".to_string()),
+        owner_class: Some("\u{65e5}\u{672c}".to_string()),
+        library_uri: None,
+        target_va: None,
+    });
+    assert!(
+        artifact.source.contains(
+            "indirectTarget9(); // target: pool[77].f8, indirect via: indirectTarget9"
+        ),
+        "a non-ascii owner that sanitizes away must leave the recovered target name:\n{}",
+        artifact.source
+    );
+    assert!(
+        !artifact.source.contains("dispatch.") && !artifact.source.contains("selector: "),
+        "a selector under an owner that sanitizes away must not become a dispatch name:\n{}",
+        artifact.source
+    );
+    assert_eq!(
+        artifact.dispatch_selector_calls, 0,
+        "no call may be counted as a dispatch selector fallback:\n{}",
         artifact.source
     );
 }
