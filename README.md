@@ -685,10 +685,17 @@ The IR stage makes the selector-bearing pool values explicit before readability 
   <img src="docs/assets/readme/zedsecure-minwidth-pseudocode.svg" alt="Recovered pseudocode with named Flutter selectors from the ZedSecure APK" width="900">
 </p>
 
-The important part is not the anonymous function name. The important part is that `flutterdec`
-surfaced readable Flutter selector names from the AOT payload, including
-`dispatch.minWidth(...)`, `dispatch.messageMap(...)`, and the framework-side
-`flutter.foundation.invoke(...)`.
+These assets predate the pool index fix and the argument rule below and are kept as a record, not as
+evidence (see `context.md`): `dispatch.minWidth(...)` and `dispatch.messageMap(...)` were named
+from `"minWidth"` and `"_messageMap"` in the call's own argument list.
+
+A call is named only from evidence about the callee: its recovered symbol name, a dispatch-table
+selector offset, or the indirect target expression. A selector-shaped string, a library URI, or pool
+metadata that only appears in a call argument says what the call passes, not what it calls, so it
+never becomes the call name; on an unresolved indirect call it is reported as `selector candidate,
+unverified: <x>`. On Serwalker output for LocalSend 1.17.0 this used to print
+`dart.core.contains(..., "contains-task-list") // stdlib:dart.core.contains [selector], was:
+fn_0xc61608`.
 
 Selector naming is gated on adapter metadata. On a target where the adapter recovers only strings,
 the same run emits no selector names at all (measured zero on two release APKs). Function names,

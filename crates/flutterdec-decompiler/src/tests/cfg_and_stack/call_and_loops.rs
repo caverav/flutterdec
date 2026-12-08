@@ -42,11 +42,11 @@ fn emits_callable_style_for_generic_indirect_targets() {
 }
 
 #[test]
-fn generic_call_without_a_recovered_name_stays_generic() {
-    // One producer site resolves `sub_9000` to an intent from its selector. That
-    // is evidence about that call, not about the callee: the name came from the
-    // argument at that one site, so a second site with no selector of its own
-    // has nothing to inherit and must keep the address it was given.
+fn keeps_recovered_name_at_every_site_when_the_selector_is_an_argument() {
+    // Both sites pass the same string and neither says anything about the
+    // callee: an argument register carries what this call passes. Naming from it
+    // used to rename the first site and, in an earlier pass, every site that
+    // resolved to the same address.
     let ir = vec![
         FunctionIr {
             function_id: 511,
@@ -131,10 +131,13 @@ fn generic_call_without_a_recovered_name_stays_generic() {
         .find(|a| a.function_id == 512)
         .expect("noSelectorSite artifact");
     assert!(
-        selector_sites
-            .source
-            .contains("dart.core._CompileTimeError.new("),
-        "a site with selector evidence should name its own call:\n{}",
+        selector_sites.source.contains("sub_9000("),
+        "an argument's contents must not name the callee:\n{}",
+        selector_sites.source
+    );
+    assert!(
+        !selector_sites.source.contains("_CompileTimeError.new("),
+        "a selector-like argument must not be printed as the callee:\n{}",
         selector_sites.source
     );
     assert!(
@@ -146,6 +149,118 @@ fn generic_call_without_a_recovered_name_stays_generic() {
         !no_selector_site.source.contains("inferred from:"),
         "a callee name must not be inferred from other call sites:\n{}",
         no_selector_site.source
+    );
+}
+
+/// An unnamed callee whose argument happens to be a string the selector table
+/// recognizes keeps the address it was recovered at.
+///
+/// On a real Serwalker decompile of LocalSend this read
+/// `dart.core.contains(receiver, "contains-task-list") // was: fn_0xc61608`:
+/// the callee's name came from a string it was passed, so the artifact claimed a
+/// stdlib method that nothing in the instruction stream identifies.
+#[test]
+fn keeps_recovered_name_when_a_pool_string_argument_looks_like_a_selector() {
+    let ir = FunctionIr {
+        function_id: 513,
+        name: "selectorLikeArgument".to_string(),
+        entry_va: 0x1d00,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0x1d00,
+            instrs: vec![
+                LlirInstr {
+                    va: 0x1d00,
+                    op: IROp::LoadPool,
+                    src: "x1".to_string(),
+                    target: "pool[40]".to_string(),
+                },
+                LlirInstr {
+                    va: 0x1d04,
+                    op: IROp::Call,
+                    src: "bl #0xc61608".to_string(),
+                    target: "0xc61608".to_string(),
+                },
+                LlirInstr {
+                    va: 0x1d08,
+                    op: IROp::Return,
+                    src: "ret".to_string(),
+                    target: String::new(),
+                },
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+    let mut pool = HashMap::new();
+    pool.insert(40u64, "contains".to_string());
+    let artifact = emit_pseudocode_with_pool_hints(&ir, &HashMap::new(), &pool);
+    assert!(
+        artifact
+            .source
+            .contains("fn_0xc61608(\"contains\" /* pool[40] */);"),
+        "a selector-like argument must not rename the callee:\n{}",
+        artifact.source
+    );
+    assert!(
+        !artifact.source.contains("stdlib:") && !artifact.source.contains("dart.core.contains("),
+        "a selector-like argument must not tag the callee as stdlib:\n{}",
+        artifact.source
+    );
+    assert!(
+        !artifact.source.contains("was: fn_0xc61608"),
+        "nothing was renamed away from the recovered name:\n{}",
+        artifact.source
+    );
+}
+
+/// The callee's own symbol name is evidence about the callee, so a named direct
+/// call still gets its intent rewrite even when an argument carries a pool
+/// string the selector table would recognize on its own.
+#[test]
+fn rewrites_named_direct_call_from_its_symbol_name() {
+    let ir = FunctionIr {
+        function_id: 514,
+        name: "namedDirectCall".to_string(),
+        entry_va: 0x1e00,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0x1e00,
+            instrs: vec![
+                LlirInstr {
+                    va: 0x1e00,
+                    op: IROp::LoadPool,
+                    src: "x1".to_string(),
+                    target: "pool[40]".to_string(),
+                },
+                LlirInstr {
+                    va: 0x1e04,
+                    op: IROp::Call,
+                    src: "bl #0x616a00".to_string(),
+                    target: "0x616a00".to_string(),
+                },
+                LlirInstr {
+                    va: 0x1e08,
+                    op: IROp::Return,
+                    src: "ret".to_string(),
+                    target: String::new(),
+                },
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+    let mut symbols = HashMap::new();
+    symbols.insert(0x616a00u64, "dart_core_print".to_string());
+    let mut pool = HashMap::new();
+    pool.insert(40u64, "contains".to_string());
+    let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
+    assert!(
+        artifact.source.contains(
+            "dart.core.print(\"contains\" /* pool[40] */); // stdlib:dart.core.print, was: dart_core_print"
+        ),
+        "a recovered symbol name must still name the call; the argument must not:\n{}",
+        artifact.source
     );
 }
 
@@ -339,61 +454,66 @@ fn rewrites_dispatch_target_fallback_to_resolved_target_invoke() {
     );
 }
 
+/// A library URI in an argument register names a library the callee was passed,
+/// not the library the callee lives in.
 #[test]
-fn rewrites_dispatch_target_fallback_to_library_invoke_when_uri_is_known() {
-    let ir = FunctionIr {
-        function_id: 451,
-        name: "dispatchLibraryInvokeFallback".to_string(),
-        entry_va: 0xc110,
-        blocks: vec![BasicBlock {
-            id: 0,
-            start_va: 0xc110,
-            instrs: vec![
-                LlirInstr {
-                    va: 0xc110,
-                    op: IROp::LoadPool,
-                    src: "x2".to_string(),
-                    target: "pool[44]".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc114,
-                    op: IROp::Call,
-                    src: "blr x30".to_string(),
-                    target: "x30".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc118,
-                    op: IROp::Return,
-                    src: "ret".to_string(),
-                    target: String::new(),
-                },
-            ],
-            succs: Vec::new(),
-            preds: Vec::new(),
-        }],
-    };
-    let symbols = HashMap::new();
-    let mut pool = HashMap::new();
-    pool.insert(44u64, "package:flutter/src/widgets/heroes.dart".to_string());
-    let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
-    assert!(
-        artifact.source.contains(
-            "flutter.widgets.invoke(slot0, \"package:flutter/src/widgets/heroes.dart\" /* pool[44] */); // framework:flutter.widgets.invoke [library], indirect via: dispatchTarget"
-        ),
-        "known library URI should rewrite dispatch fallback to semantic library invoke:\n{}",
-        artifact.source
-    );
-    assert!(
-        !artifact
-            .source
-            .contains("dispatch.invoke(slot0, slot1, \"package:flutter/src/widgets/heroes.dart\""),
-        "library-aware fallback should avoid plain dispatch.invoke:\n{}",
-        artifact.source
-    );
+fn does_not_rewrite_dispatch_target_fallback_from_a_library_uri_argument() {
+    let cases: &[(u64, &str)] = &[
+        (44, "package:flutter/src/widgets/heroes.dart"),
+        (45, "package:spotube/models/connect/load.dart"),
+    ];
+    for (i, (pool_index, uri)) in cases.iter().enumerate() {
+        let ir = FunctionIr {
+            function_id: 550 + i as u64,
+            name: "dispatchLibraryInvokeFallback".to_string(),
+            entry_va: 0xc110,
+            blocks: vec![BasicBlock {
+                id: 0,
+                start_va: 0xc110,
+                instrs: vec![
+                    LlirInstr {
+                        va: 0xc110,
+                        op: IROp::LoadPool,
+                        src: "x2".to_string(),
+                        target: format!("pool[{pool_index}]"),
+                    },
+                    LlirInstr {
+                        va: 0xc114,
+                        op: IROp::Call,
+                        src: "blr x30".to_string(),
+                        target: "x30".to_string(),
+                    },
+                    LlirInstr {
+                        va: 0xc118,
+                        op: IROp::Return,
+                        src: "ret".to_string(),
+                        target: String::new(),
+                    },
+                ],
+                succs: Vec::new(),
+                preds: Vec::new(),
+            }],
+        };
+        let mut pool = HashMap::new();
+        pool.insert(*pool_index, uri.to_string());
+        let artifact = emit_pseudocode_with_pool_hints(&ir, &HashMap::new(), &pool);
+        assert!(
+            artifact.source.contains(&format!(
+                "final t1 = dispatch.invoke(slot0, \"{uri}\" /* pool[{pool_index}] */); // indirect via: dispatchTarget"
+            )),
+            "a library URI in an argument must not rename the dispatch fallback:\n{}",
+            artifact.source
+        );
+        assert!(
+            !artifact.source.contains("[library]"),
+            "a library URI in an argument must not be printed as a library claim:\n{}",
+            artifact.source
+        );
+    }
 }
 
 #[test]
-fn rewrites_generic_direct_call_to_owner_invoke_when_library_and_owner_markers_exist() {
+fn does_not_rewrite_generic_direct_call_from_owner_and_library_arguments() {
     let ir = FunctionIr {
         function_id: 455,
         name: "directOwnerInvokeRewrite".to_string(),
@@ -439,20 +559,22 @@ fn rewrites_generic_direct_call_to_owner_invoke_when_library_and_owner_markers_e
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
         artifact.source.contains(
-            "flutter.widgets.RenderErrorBox.invoke(slot0, \"package:flutter/src/widgets/heroes.dart\" /* pool[44] */, \"RenderErrorBox.\" /* pool[45] */); // framework:flutter.widgets.RenderErrorBox.invoke, was: sub_6141f8"
+            "sub_6141f8(slot0, \"package:flutter/src/widgets/heroes.dart\" /* pool[44] */, \"RenderErrorBox.\" /* pool[45] */);"
         ),
-        "generic direct calls with owner/library markers should rewrite to semantic owner invoke:\n{}",
+        "owner and library markers in arguments must not rename a direct call:\n{}",
         artifact.source
     );
-    assert!(
-        !artifact.source.contains("sub_6141f8("),
-        "rewritten semantic owner call should not keep generic sub_* call name:\n{}",
-        artifact.source
-    );
+    for tag in ["framework:", "stdlib:", "owner:", ".invoke("] {
+        assert!(
+            !artifact.source.contains(tag),
+            "owner and library markers in arguments must not be printed as a {tag} claim:\n{}",
+            artifact.source
+        );
+    }
 }
 
 #[test]
-fn rewrites_generic_direct_call_to_library_invoke_when_only_library_marker_exists() {
+fn does_not_rewrite_generic_direct_call_from_a_library_uri_argument() {
     let ir = FunctionIr {
         function_id: 456,
         name: "directLibraryInvokeRewrite".to_string(),
@@ -490,21 +612,21 @@ fn rewrites_generic_direct_call_to_library_invoke_when_only_library_marker_exist
     pool.insert(4656u64, "dart:core-patch/bool_patch.dart".to_string());
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
-        artifact.source.contains(
-            "dart.core_patch.bool_patch.invoke(\"dart:core-patch/bool_patch.dart\" /* pool[4656] */); // stdlib:dart.core_patch.bool_patch.invoke [library], was: sub_9002"
-        ),
-        "generic direct calls with only library marker should rewrite to semantic library invoke:\n{}",
+        artifact
+            .source
+            .contains("sub_9002(\"dart:core-patch/bool_patch.dart\" /* pool[4656] */);"),
+        "a library URI argument must not rename a direct call:\n{}",
         artifact.source
     );
     assert!(
-        !artifact.source.contains("sub_9002("),
-        "rewritten semantic library call should not keep generic sub_* call name:\n{}",
+        !artifact.source.contains("stdlib:") && !artifact.source.contains("[library]"),
+        "a library URI argument must not be printed as a claim about the callee:\n{}",
         artifact.source
     );
 }
 
 #[test]
-fn rewrites_dispatch_target_library_comment_target_to_dispatch_alias() {
+fn keeps_dispatch_target_slot_alias_with_a_library_uri_argument() {
     let ir = FunctionIr {
         function_id: 454,
         name: "dispatchLibraryTargetCommentAlias".to_string(),
@@ -554,9 +676,14 @@ fn rewrites_dispatch_target_library_comment_target_to_dispatch_alias() {
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
         artifact.source.contains(
-            "framework:flutter.widgets.invoke [library], indirect via: dispatchTarget, target: dispatchTable.f0"
+            "dispatchTable.f0(slot0, \"package:flutter/src/widgets/heroes.dart\" /* pool[44] */); // indirect via: dispatchTarget"
         ),
         "the dispatch table register is named, so the slot reads directly:\n{}",
+        artifact.source
+    );
+    assert!(
+        !artifact.source.contains("framework:") && !artifact.source.contains("[library]"),
+        "a library URI argument must not be printed as a claim about the callee:\n{}",
         artifact.source
     );
     assert!(
@@ -566,284 +693,75 @@ fn rewrites_dispatch_target_library_comment_target_to_dispatch_alias() {
     );
 }
 
+/// A selector-shaped string in an argument register is reported as an unverified
+/// candidate, never used as the callee's name.
+///
+/// Every value below is in the standard selector table, and every one of them
+/// used to rename the indirect call it was passed to (`dart.core.List.removeAt`,
+/// `flutter.widgets.Navigator.pushNamed`, `flutter.widgets.KeyedSubtree.new`)
+/// and tag it `[selector]`. A selector that arrives in an argument is a value the
+/// callee receives.
 #[test]
-fn rewrites_dispatch_target_fallback_to_package_invoke_when_uri_is_known() {
-    let ir = FunctionIr {
-        function_id: 452,
-        name: "dispatchPackageInvokeFallback".to_string(),
-        entry_va: 0xc120,
-        blocks: vec![BasicBlock {
-            id: 0,
-            start_va: 0xc120,
-            instrs: vec![
-                LlirInstr {
-                    va: 0xc120,
-                    op: IROp::LoadPool,
-                    src: "x2".to_string(),
-                    target: "pool[45]".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc124,
-                    op: IROp::Call,
-                    src: "blr x30".to_string(),
-                    target: "x30".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc128,
-                    op: IROp::Return,
-                    src: "ret".to_string(),
-                    target: String::new(),
-                },
-            ],
-            succs: Vec::new(),
-            preds: Vec::new(),
-        }],
-    };
-    let symbols = HashMap::new();
-    let mut pool = HashMap::new();
-    pool.insert(45u64, "package:spotube/models/connect/load.dart".to_string());
-    let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
-    assert!(
-        artifact.source.contains(
-            "spotube.models.connect.load.invoke(slot0, \"package:spotube/models/connect/load.dart\" /* pool[45] */); // package:spotube.models.connect.load.invoke [library], indirect via: dispatchTarget"
-        ),
-        "package URI should rewrite dispatch fallback to semantic package invoke:\n{}",
-        artifact.source
-    );
-    assert!(
-        !artifact
-            .source
-            .contains("dispatch.invoke(slot0, slot1, \"package:spotube/models/connect/load.dart\""),
-        "package-aware fallback should avoid plain dispatch.invoke:\n{}",
-        artifact.source
-    );
-}
-
-#[test]
-fn rewrites_indirect_call_to_semantic_name_when_selector_is_known() {
-    let ir = FunctionIr {
-        function_id: 46,
-        name: "indirectSemanticCall".to_string(),
-        entry_va: 0xc200,
-        blocks: vec![BasicBlock {
-            id: 0,
-            start_va: 0xc200,
-            instrs: vec![
-                LlirInstr {
-                    va: 0xc200,
-                    op: IROp::Other,
-                    src: "mov x0, #1".to_string(),
-                    target: String::new(),
-                },
-                LlirInstr {
-                    va: 0xc204,
-                    op: IROp::LoadPool,
-                    src: "x1".to_string(),
-                    target: "pool[42]".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc208,
-                    op: IROp::Call,
-                    src: "blr x9".to_string(),
-                    target: "x9".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc20c,
-                    op: IROp::Return,
-                    src: "ret".to_string(),
-                    target: String::new(),
-                },
-            ],
-            succs: Vec::new(),
-            preds: Vec::new(),
-        }],
-    };
-
-    let symbols = HashMap::new();
-    let mut pool = HashMap::new();
-    pool.insert(42u64, "setState".to_string());
-    let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
-    assert!(
-        artifact.source.contains(
-            "flutter.widgets.State.setState(\"setState\" /* pool[42] */); // framework:flutter.widgets.State.setState [selector], indirect via: indirectTarget9"
-        ),
-        "indirect selector call should be rewritten to semantic direct form:\n{}",
-        artifact.source
-    );
-    assert!(
-        !artifact.source.contains("dynamicCall(indirectTarget9"),
-        "rewritten semantic indirect call should not keep dynamicCall form:\n{}",
-        artifact.source
-    );
-}
-
-#[test]
-fn rewrites_indirect_call_to_stdlib_list_removeat_when_selector_is_known() {
-    let ir = FunctionIr {
-        function_id: 460,
-        name: "indirectStdlibRemoveAt".to_string(),
-        entry_va: 0xc210,
-        blocks: vec![BasicBlock {
-            id: 0,
-            start_va: 0xc210,
-            instrs: vec![
-                LlirInstr {
-                    va: 0xc210,
-                    op: IROp::Other,
-                    src: "mov x0, #1".to_string(),
-                    target: String::new(),
-                },
-                LlirInstr {
-                    va: 0xc214,
-                    op: IROp::LoadPool,
-                    src: "x1".to_string(),
-                    target: "pool[52]".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc218,
-                    op: IROp::Call,
-                    src: "blr x9".to_string(),
-                    target: "x9".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc21c,
-                    op: IROp::Return,
-                    src: "ret".to_string(),
-                    target: String::new(),
-                },
-            ],
-            succs: Vec::new(),
-            preds: Vec::new(),
-        }],
-    };
-
-    let symbols = HashMap::new();
-    let mut pool = HashMap::new();
-    pool.insert(52u64, "removeAt".to_string());
-    let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
-    assert!(
-        artifact.source.contains(
-            "dart.core.List.removeAt(\"removeAt\" /* pool[52] */); // stdlib:dart.core.List.removeAt [selector], indirect via: indirectTarget9"
-        ),
-        "known removeAt selector should rewrite to stdlib List.removeAt call:\n{}",
-        artifact.source
-    );
-}
-
-#[test]
-fn rewrites_indirect_call_to_stdlib_match_end_when_selector_is_known() {
-    let ir = FunctionIr {
-        function_id: 472,
-        name: "indirectStdlibMatchEnd".to_string(),
-        entry_va: 0xc2c0,
-        blocks: vec![BasicBlock {
-            id: 0,
-            start_va: 0xc2c0,
-            instrs: vec![
-                LlirInstr {
-                    va: 0xc2c0,
-                    op: IROp::Other,
-                    src: "mov x0, #1".to_string(),
-                    target: String::new(),
-                },
-                LlirInstr {
-                    va: 0xc2c4,
-                    op: IROp::LoadPool,
-                    src: "x1".to_string(),
-                    target: "pool[93]".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc2c8,
-                    op: IROp::Call,
-                    src: "blr x9".to_string(),
-                    target: "x9".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc2cc,
-                    op: IROp::Return,
-                    src: "ret".to_string(),
-                    target: String::new(),
-                },
-            ],
-            succs: Vec::new(),
-            preds: Vec::new(),
-        }],
-    };
-
-    let symbols = HashMap::new();
-    let mut pool = HashMap::new();
-    pool.insert(93u64, "match_end_index".to_string());
-    let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
-    assert!(
-        artifact.source.contains(
-            "dart.core.Match.end(\"match_end_index\" /* pool[93] */); // stdlib:dart.core.Match.end [selector], indirect via: indirectTarget9"
-        ),
-        "known match_end_index selector should rewrite to stdlib Match.end call:\n{}",
-        artifact.source
-    );
-    assert!(
-        !artifact.source.contains("dispatch.match_end_index("),
-        "known match_end_index selector should avoid dispatch fallback call:\n{}",
-        artifact.source
-    );
-}
-
-#[test]
-fn rewrites_indirect_call_to_stdlib_iterator_current_when_internal_selector_is_known() {
-    let ir = FunctionIr {
-        function_id: 473,
-        name: "indirectStdlibIteratorCurrent".to_string(),
-        entry_va: 0xc2d0,
-        blocks: vec![BasicBlock {
-            id: 0,
-            start_va: 0xc2d0,
-            instrs: vec![
-                LlirInstr {
-                    va: 0xc2d0,
-                    op: IROp::Other,
-                    src: "mov x0, #1".to_string(),
-                    target: String::new(),
-                },
-                LlirInstr {
-                    va: 0xc2d4,
-                    op: IROp::LoadPool,
-                    src: "x1".to_string(),
-                    target: "pool[94]".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc2d8,
-                    op: IROp::Call,
-                    src: "blr x9".to_string(),
-                    target: "x9".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc2dc,
-                    op: IROp::Return,
-                    src: "ret".to_string(),
-                    target: String::new(),
-                },
-            ],
-            succs: Vec::new(),
-            preds: Vec::new(),
-        }],
-    };
-
-    let symbols = HashMap::new();
-    let mut pool = HashMap::new();
-    pool.insert(94u64, "_current".to_string());
-    let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
-    assert!(
-        artifact.source.contains(
-            "dart.core.Iterator.current(\"_current\" /* pool[94] */); // stdlib:dart.core.Iterator.current [selector], indirect via: indirectTarget9"
-        ),
-        "known internal _current selector should rewrite to stdlib Iterator.current call:\n{}",
-        artifact.source
-    );
-    assert!(
-        !artifact.source.contains("dispatch.current("),
-        "known internal _current selector should avoid dispatch fallback call:\n{}",
-        artifact.source
-    );
+fn reports_selector_like_arguments_as_unverified_candidates() {
+    let cases: &[(u64, &str, &str)] = &[
+        (42, "setState", "setState"),
+        (52, "removeAt", "removeAt"),
+        (93, "match_end_index", "match_end_index"),
+        (94, "_current", "current"),
+        (96, "_equivalentYear", "equivalentYear"),
+        (53, "pushNamed", "pushNamed"),
+        (60, "KeyedSubtree", "KeyedSubtree"),
+    ];
+    for (i, (pool_index, pool_value, candidate)) in cases.iter().enumerate() {
+        let ir = FunctionIr {
+            function_id: 540 + i as u64,
+            name: "selectorLikeArgumentIndirect".to_string(),
+            entry_va: 0xc200,
+            blocks: vec![BasicBlock {
+                id: 0,
+                start_va: 0xc200,
+                instrs: vec![
+                    LlirInstr {
+                        va: 0xc200,
+                        op: IROp::LoadPool,
+                        src: "x1".to_string(),
+                        target: format!("pool[{pool_index}]"),
+                    },
+                    LlirInstr {
+                        va: 0xc204,
+                        op: IROp::Call,
+                        src: "blr x9".to_string(),
+                        target: "x9".to_string(),
+                    },
+                    LlirInstr {
+                        va: 0xc208,
+                        op: IROp::Return,
+                        src: "ret".to_string(),
+                        target: String::new(),
+                    },
+                ],
+                succs: Vec::new(),
+                preds: Vec::new(),
+            }],
+        };
+        let mut pool = HashMap::new();
+        pool.insert(*pool_index, pool_value.to_string());
+        let artifact = emit_pseudocode_with_pool_hints(&ir, &HashMap::new(), &pool);
+        assert!(
+            artifact.source.contains(&format!(
+                "indirectTarget9(\"{pool_value}\" /* pool[{pool_index}] */); // selector candidate, unverified: {candidate}, indirect via: indirectTarget9"
+            )),
+            "{pool_value} in an argument must stay an unverified candidate:\n{}",
+            artifact.source
+        );
+        for tag in ["stdlib:", "framework:", "runtime:", "native:", "[selector]"] {
+            assert!(
+                !artifact.source.contains(tag),
+                "{pool_value} in an argument must not be printed as a {tag} claim about the callee:\n{}",
+                artifact.source
+            );
+        }
+    }
 }
 
 #[test]
@@ -898,64 +816,6 @@ fn keeps_dispatch_fallback_for_plain_current_selector_name() {
     assert!(
         !artifact.source.contains("dart.core.Iterator.current("),
         "plain current selector should not force stdlib Iterator.current mapping:\n{}",
-        artifact.source
-    );
-}
-
-#[test]
-fn rewrites_indirect_call_to_stdlib_datetime_equivalent_year_when_internal_selector_is_known() {
-    let ir = FunctionIr {
-        function_id: 475,
-        name: "indirectStdlibDateTimeEquivalentYear".to_string(),
-        entry_va: 0xc2f0,
-        blocks: vec![BasicBlock {
-            id: 0,
-            start_va: 0xc2f0,
-            instrs: vec![
-                LlirInstr {
-                    va: 0xc2f0,
-                    op: IROp::Other,
-                    src: "mov x0, #1".to_string(),
-                    target: String::new(),
-                },
-                LlirInstr {
-                    va: 0xc2f4,
-                    op: IROp::LoadPool,
-                    src: "x1".to_string(),
-                    target: "pool[96]".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc2f8,
-                    op: IROp::Call,
-                    src: "blr x9".to_string(),
-                    target: "x9".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc2fc,
-                    op: IROp::Return,
-                    src: "ret".to_string(),
-                    target: String::new(),
-                },
-            ],
-            succs: Vec::new(),
-            preds: Vec::new(),
-        }],
-    };
-
-    let symbols = HashMap::new();
-    let mut pool = HashMap::new();
-    pool.insert(96u64, "_equivalentYear".to_string());
-    let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
-    assert!(
-        artifact.source.contains(
-            "dart.core.DateTime.equivalentYear(\"_equivalentYear\" /* pool[96] */); // stdlib:dart.core.DateTime.equivalentYear [selector], indirect via: indirectTarget9"
-        ),
-        "known internal _equivalentYear selector should rewrite to stdlib DateTime.equivalentYear call:\n{}",
-        artifact.source
-    );
-    assert!(
-        !artifact.source.contains("dispatch.equivalentYear("),
-        "known internal _equivalentYear selector should avoid dispatch fallback call:\n{}",
         artifact.source
     );
 }
@@ -1016,178 +876,99 @@ fn keeps_dispatch_fallback_for_plain_equivalent_year_selector_name() {
     );
 }
 
+/// Pool metadata that marks an argument slot as a selector names nothing: the
+/// owner class and library the adapter recovered belong to that selector
+/// string, and an argument register holds a value the callee receives. The
+/// string stays visible as an unverified candidate.
 #[test]
-fn rewrites_indirect_call_to_framework_navigator_pushnamed_when_selector_is_known() {
-    let ir = FunctionIr {
-        function_id: 461,
-        name: "indirectNavigatorPushNamed".to_string(),
-        entry_va: 0xc220,
-        blocks: vec![BasicBlock {
-            id: 0,
-            start_va: 0xc220,
-            instrs: vec![
-                LlirInstr {
-                    va: 0xc220,
-                    op: IROp::Other,
-                    src: "mov x0, #1".to_string(),
-                    target: String::new(),
-                },
-                LlirInstr {
-                    va: 0xc224,
-                    op: IROp::LoadPool,
-                    src: "x1".to_string(),
-                    target: "pool[53]".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc228,
-                    op: IROp::Call,
-                    src: "blr x9".to_string(),
-                    target: "x9".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc22c,
-                    op: IROp::Return,
-                    src: "ret".to_string(),
-                    target: String::new(),
-                },
-            ],
-            succs: Vec::new(),
-            preds: Vec::new(),
-        }],
-    };
-
-    let symbols = HashMap::new();
-    let mut pool = HashMap::new();
-    pool.insert(53u64, "pushNamed".to_string());
-    let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
-    assert!(
-        artifact.source.contains(
-            "flutter.widgets.Navigator.pushNamed(\"pushNamed\" /* pool[53] */); // framework:flutter.widgets.Navigator.pushNamed [selector], indirect via: indirectTarget9"
+fn does_not_name_a_call_from_argument_selector_metadata() {
+    let cases: &[(u64, &str, &str, Option<&str>)] = &[
+        (
+            88,
+            "didChangeMetrics",
+            "WidgetsBindingObserver",
+            Some("package:flutter/src/widgets/binding.dart"),
         ),
-        "known pushNamed selector should rewrite to framework Navigator.pushNamed call:\n{}",
-        artifact.source
-    );
+        (99, "didChangeMetrics", "WidgetsBindingObserver", None),
+        (
+            98,
+            "executeCommandAsync",
+            "ConnectService",
+            Some("package:spotube/models/connect/load.dart"),
+        ),
+    ];
+    for (i, (pool_index, selector, owner, library_uri)) in cases.iter().enumerate() {
+        let ir = FunctionIr {
+            function_id: 560 + i as u64,
+            name: "indirectMetadataOwner".to_string(),
+            entry_va: 0xc2b0,
+            blocks: vec![BasicBlock {
+                id: 0,
+                start_va: 0xc2b0,
+                instrs: vec![
+                    LlirInstr {
+                        va: 0xc2b0,
+                        op: IROp::LoadPool,
+                        src: "x1".to_string(),
+                        target: format!("pool[{pool_index}]"),
+                    },
+                    LlirInstr {
+                        va: 0xc2b4,
+                        op: IROp::Call,
+                        src: "blr x9".to_string(),
+                        target: "x9".to_string(),
+                    },
+                    LlirInstr {
+                        va: 0xc2b8,
+                        op: IROp::Return,
+                        src: "ret".to_string(),
+                        target: String::new(),
+                    },
+                ],
+                succs: Vec::new(),
+                preds: Vec::new(),
+            }],
+        };
+        let mut pool = HashMap::new();
+        pool.insert(*pool_index, "opaqueSelector".to_string());
+        let mut metadata = HashMap::new();
+        metadata.insert(
+            *pool_index,
+            PoolSemanticHint {
+                selector: Some(selector.to_string()),
+                owner_class: Some(owner.to_string()),
+                library_uri: library_uri.map(str::to_string),
+                target_va: None,
+            },
+        );
+        let artifact = emit_pseudocode_with_pool_context(&ir, &HashMap::new(), &pool, &metadata);
+        assert!(
+            artifact.source.contains(&format!(
+                "indirectTarget9(\"opaqueSelector\" /* pool[{pool_index}] */); // selector candidate, unverified: opaqueSelector, indirect via: indirectTarget9"
+            )),
+            "pool selector metadata on an argument must not name the callee or the call:\n{}",
+            artifact.source
+        );
+        for tag in [
+            "framework:",
+            "stdlib:",
+            "package:",
+            "owner:",
+            "[selector]",
+            "dispatch.",
+            "selector: ",
+        ] {
+            assert!(
+                !artifact.source.contains(tag),
+                "pool selector metadata on an argument must not be printed as a {tag} claim:\n{}",
+                artifact.source
+            );
+        }
+    }
 }
 
 #[test]
-fn rewrites_indirect_call_to_framework_constructor_when_selector_is_class_name() {
-    let ir = FunctionIr {
-        function_id: 462,
-        name: "indirectKeyedSubtreeCtor".to_string(),
-        entry_va: 0xc230,
-        blocks: vec![BasicBlock {
-            id: 0,
-            start_va: 0xc230,
-            instrs: vec![
-                LlirInstr {
-                    va: 0xc230,
-                    op: IROp::Other,
-                    src: "mov x0, #1".to_string(),
-                    target: String::new(),
-                },
-                LlirInstr {
-                    va: 0xc234,
-                    op: IROp::LoadPool,
-                    src: "x1".to_string(),
-                    target: "pool[60]".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc238,
-                    op: IROp::Call,
-                    src: "blr x9".to_string(),
-                    target: "x9".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc23c,
-                    op: IROp::Return,
-                    src: "ret".to_string(),
-                    target: String::new(),
-                },
-            ],
-            succs: Vec::new(),
-            preds: Vec::new(),
-        }],
-    };
-
-    let symbols = HashMap::new();
-    let mut pool = HashMap::new();
-    pool.insert(60u64, "KeyedSubtree".to_string());
-    let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
-    assert!(
-        artifact.source.contains(
-            "flutter.widgets.KeyedSubtree.new(\"KeyedSubtree\" /* pool[60] */); // framework:flutter.widgets.KeyedSubtree.new [selector], indirect via: indirectTarget9"
-        ),
-        "class selector should rewrite to framework constructor-style semantic path:\n{}",
-        artifact.source
-    );
-}
-
-#[test]
-fn rewrites_indirect_call_from_pool_metadata_semantic_owner() {
-    let ir = FunctionIr {
-        function_id: 463,
-        name: "indirectMetadataSemantic".to_string(),
-        entry_va: 0xc240,
-        blocks: vec![BasicBlock {
-            id: 0,
-            start_va: 0xc240,
-            instrs: vec![
-                LlirInstr {
-                    va: 0xc240,
-                    op: IROp::Other,
-                    src: "mov x0, #1".to_string(),
-                    target: String::new(),
-                },
-                LlirInstr {
-                    va: 0xc244,
-                    op: IROp::LoadPool,
-                    src: "x1".to_string(),
-                    target: "pool[88]".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc248,
-                    op: IROp::Call,
-                    src: "blr x9".to_string(),
-                    target: "x9".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc24c,
-                    op: IROp::Return,
-                    src: "ret".to_string(),
-                    target: String::new(),
-                },
-            ],
-            succs: Vec::new(),
-            preds: Vec::new(),
-        }],
-    };
-
-    let symbols = HashMap::new();
-    let mut pool = HashMap::new();
-    pool.insert(88u64, "opaqueSelector".to_string());
-    let mut metadata = HashMap::new();
-    metadata.insert(
-        88u64,
-        PoolSemanticHint {
-            selector: Some("didChangeMetrics".to_string()),
-            owner_class: Some("WidgetsBindingObserver".to_string()),
-            library_uri: Some("package:flutter/src/widgets/binding.dart".to_string()),
-            target_va: None,
-        },
-    );
-
-    let artifact = emit_pseudocode_with_pool_context(&ir, &symbols, &pool, &metadata);
-    assert!(
-        artifact.source.contains(
-            "flutter.widgets.WidgetsBindingObserver.didChangeMetrics(\"opaqueSelector\" /* pool[88] */); // framework:flutter.widgets.WidgetsBindingObserver.didChangeMetrics [selector], indirect via: indirectTarget9"
-        ),
-        "pool metadata should drive deterministic semantic owner path rewrite:\n{}",
-        artifact.source
-    );
-}
-
-#[test]
-fn rewrites_indirect_call_to_dispatch_selector_from_metadata_without_pool_string() {
+fn does_not_name_a_call_from_argument_selector_metadata_without_pool_string() {
     let ir = FunctionIr {
         function_id: 464,
         name: "indirectMetadataDispatch".to_string(),
@@ -1235,38 +1016,49 @@ fn rewrites_indirect_call_to_dispatch_selector_from_metadata_without_pool_string
 
     let artifact = emit_pseudocode_with_pool_context(&ir, &symbols, &pool, &metadata);
     assert!(
-        artifact.source.contains(
-            "dispatch.customDispatch42(pool[89]); // selector: customDispatch42, indirect via: indirectTarget9"
-        ),
-        "selector metadata should provide dispatch fallback names without string pool hint:\n{}",
+        artifact.source.contains("indirectTarget9(pool[89]); // indirect via: indirectTarget9"),
+        "selector metadata on an argument must not name the call:\n{}",
+        artifact.source
+    );
+    assert!(
+        !artifact.source.contains("dispatch.customDispatch42"),
+        "selector metadata on an argument must not produce a dispatch fallback name:\n{}",
         artifact.source
     );
 }
 
+/// The same pool metadata on the slot the call branches through is evidence
+/// about the callee, so the owner-qualified path still fires from there.
 #[test]
-fn rewrites_indirect_call_to_owner_selector_when_library_uri_missing() {
+fn names_the_callee_from_pool_selector_metadata_on_the_target_slot() {
     let ir = FunctionIr {
-        function_id: 470,
-        name: "indirectMetadataOwnerNoLibrary".to_string(),
-        entry_va: 0xc2b0,
+        function_id: 561,
+        name: "indirectMetadataTargetOwner".to_string(),
+        entry_va: 0xc320,
         blocks: vec![BasicBlock {
             id: 0,
-            start_va: 0xc2b0,
+            start_va: 0xc320,
             instrs: vec![
                 LlirInstr {
-                    va: 0xc2b0,
+                    va: 0xc320,
                     op: IROp::LoadPool,
-                    src: "x1".to_string(),
-                    target: "pool[99]".to_string(),
+                    src: "x9".to_string(),
+                    target: "pool[88]".to_string(),
                 },
                 LlirInstr {
-                    va: 0xc2b4,
+                    va: 0xc324,
+                    op: IROp::Other,
+                    src: "ldr x9, [x9, #7]".to_string(),
+                    target: String::new(),
+                },
+                LlirInstr {
+                    va: 0xc328,
                     op: IROp::Call,
                     src: "blr x9".to_string(),
                     target: "x9".to_string(),
                 },
                 LlirInstr {
-                    va: 0xc2b8,
+                    va: 0xc32c,
                     op: IROp::Return,
                     src: "ret".to_string(),
                     target: String::new(),
@@ -1278,15 +1070,14 @@ fn rewrites_indirect_call_to_owner_selector_when_library_uri_missing() {
     };
 
     let symbols = HashMap::new();
-    let mut pool = HashMap::new();
-    pool.insert(99u64, "opaqueSelector".to_string());
+    let pool = HashMap::new();
     let mut metadata = HashMap::new();
     metadata.insert(
-        99u64,
+        88u64,
         PoolSemanticHint {
             selector: Some("didChangeMetrics".to_string()),
             owner_class: Some("WidgetsBindingObserver".to_string()),
-            library_uri: None,
+            library_uri: Some("package:flutter/src/widgets/binding.dart".to_string()),
             target_va: None,
         },
     );
@@ -1294,82 +1085,9 @@ fn rewrites_indirect_call_to_owner_selector_when_library_uri_missing() {
     let artifact = emit_pseudocode_with_pool_context(&ir, &symbols, &pool, &metadata);
     assert!(
         artifact.source.contains(
-            "WidgetsBindingObserver.didChangeMetrics(\"opaqueSelector\" /* pool[99] */); // owner:WidgetsBindingObserver.didChangeMetrics [selector], indirect via: indirectTarget9"
+            "// framework:flutter.widgets.WidgetsBindingObserver.didChangeMetrics [selector], indirect via: indirectTarget9, target: pool[88].f8"
         ),
-        "owner metadata should rewrite selector fallback even when library URI is missing:\n{}",
-        artifact.source
-    );
-    assert!(
-        !artifact.source.contains("dispatch.didChangeMetrics("),
-        "owner selector rewrite should avoid dispatch fallback call:\n{}",
-        artifact.source
-    );
-}
-
-#[test]
-fn rewrites_indirect_call_to_package_owner_selector_from_metadata() {
-    let ir = FunctionIr {
-        function_id: 469,
-        name: "indirectMetadataPackageOwner".to_string(),
-        entry_va: 0xc2a0,
-        blocks: vec![BasicBlock {
-            id: 0,
-            start_va: 0xc2a0,
-            instrs: vec![
-                LlirInstr {
-                    va: 0xc2a0,
-                    op: IROp::LoadPool,
-                    src: "x1".to_string(),
-                    target: "pool[98]".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc2a4,
-                    op: IROp::Call,
-                    src: "blr x9".to_string(),
-                    target: "x9".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc2a8,
-                    op: IROp::Return,
-                    src: "ret".to_string(),
-                    target: String::new(),
-                },
-            ],
-            succs: Vec::new(),
-            preds: Vec::new(),
-        }],
-    };
-
-    let symbols = HashMap::new();
-    let mut pool = HashMap::new();
-    pool.insert(98u64, "opaqueSelector".to_string());
-    let mut metadata = HashMap::new();
-    metadata.insert(
-        98u64,
-        PoolSemanticHint {
-            selector: Some("executeCommandAsync".to_string()),
-            owner_class: Some("ConnectService".to_string()),
-            library_uri: Some("package:spotube/models/connect/load.dart".to_string()),
-            target_va: None,
-        },
-    );
-
-    let artifact = emit_pseudocode_with_pool_context(&ir, &symbols, &pool, &metadata);
-    assert!(
-        artifact.source.contains("spotube.models.connect.load.ConnectService.executeCommandAsync("),
-        "package metadata owner selector should rewrite to package-qualified path:\n{}",
-        artifact.source
-    );
-    assert!(
-        artifact
-            .source
-            .contains("package:spotube.models.connect.load.ConnectService.executeCommandAsync [selector]"),
-        "package metadata owner selector should include package semantic intent:\n{}",
-        artifact.source
-    );
-    assert!(
-        !artifact.source.contains("dispatch.executeCommandAsync("),
-        "package metadata owner selector rewrite should avoid dispatch fallback call:\n{}",
+        "pool selector metadata on the target slot must still name the callee:\n{}",
         artifact.source
     );
 }
