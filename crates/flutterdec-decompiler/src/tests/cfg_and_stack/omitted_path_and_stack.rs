@@ -541,7 +541,7 @@ fn a_flat_merge_with_disagreeing_stack_pointers_leaves_it_unnamed() {
     );
     assert!(
         out.contains("reg15.f8 = reg0;"),
-        "x15 at the merge is either SP-0x18 or SP-0x28, so it stays unnamed:\n{out}"
+        "x15 at the merge is either SP-0x10 or SP-0x20, so it stays unnamed:\n{out}"
     );
 }
 
@@ -649,7 +649,107 @@ fn a_structured_join_with_disagreeing_stack_pointers_leaves_it_unnamed() {
     );
     assert!(
         out.contains("reg15.f8 = reg0;"),
-        "x15 at the join is either SP-0x18 or SP-0x28, so it stays unnamed:\n{out}"
+        "x15 at the join is either SP-0x10 or SP-0x20, so it stays unnamed:\n{out}"
+    );
+}
+
+/// The same diamond with both arms pushing one frame: every path into the join
+/// leaves x15 at SP-0x10, so the name comes from the arms rather than from the
+/// branch point, which is a frame higher than either of them.
+#[test]
+fn a_structured_join_with_agreeing_stack_pointers_keeps_its_name() {
+    let ir = FunctionIr {
+        function_id: 35,
+        name: "structuredAgreeingStackPointerMerge".to_string(),
+        entry_va: 0x6000,
+        blocks: vec![
+            blk(0, 0x6000, vec![cbz(0x6000, "x1", 0x7000)], vec![1, 2]),
+            blk(1, 0x6004, vec![stmt(0x6004, "sub x15, x15, #0x10")], vec![3]),
+            blk(2, 0x7000, vec![stmt(0x7000, "sub x15, x15, #0x10")], vec![3]),
+            blk(
+                3,
+                0x8000,
+                vec![stmt(0x8000, "str x0, [x15, #8]"), ret(0x8004)],
+                Vec::new(),
+            ),
+        ],
+    };
+
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        !out.contains("unstructured control flow"),
+        "a diamond structures:\n{out}"
+    );
+    assert!(
+        out.contains("sp[-8] = reg0;"),
+        "both arms leave x15 at SP-0x10, so the store names its slot:\n{out}"
+    );
+}
+
+/// Both arms move x15 somewhere the lifter cannot follow, so no path into the
+/// join has a known address, and the branch point's is neither arm's.
+#[test]
+fn a_structured_join_whose_arms_lose_the_stack_pointer_leaves_it_unnamed() {
+    let ir = FunctionIr {
+        function_id: 37,
+        name: "structuredLostStackPointerMerge".to_string(),
+        entry_va: 0x6000,
+        blocks: vec![
+            blk(0, 0x6000, vec![cbz(0x6000, "x1", 0x7000)], vec![1, 2]),
+            blk(1, 0x6004, vec![stmt(0x6004, "rbit x15, x15")], vec![3]),
+            blk(2, 0x7000, vec![stmt(0x7000, "rbit x15, x15")], vec![3]),
+            blk(
+                3,
+                0x8000,
+                vec![stmt(0x8000, "str x0, [x15, #8]"), ret(0x8004)],
+                Vec::new(),
+            ),
+        ],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        !out.contains("unstructured control flow"),
+        "a diamond structures:\n{out}"
+    );
+    assert!(
+        out.contains("reg15.f8 = reg0;"),
+        "no path has a known x15:\n{out}"
+    );
+}
+
+/// The same rule at a loop header. The header is reached from two arms that
+/// pushed different amounts, so no single path describes its x15: an access in
+/// the header is 0x10 out if it names one arm's slot.
+#[test]
+fn a_loop_header_with_disagreeing_entry_stack_pointers_leaves_it_unnamed() {
+    let ir = loop_header_stack_pointer_ir("sub x15, x15, #0x10", "sub x15, x15, #0x20");
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("while (true) {"),
+        "the header structures as a loop:\n{out}"
+    );
+    assert!(
+        out.contains("reg15.f8 = reg0;"),
+        "x15 at the header is either SP-0x10 or SP-0x20, so it stays unnamed:\n{out}"
+    );
+}
+
+/// The agreeing arms of the same shape keep the slot name.
+#[test]
+fn a_loop_header_with_agreeing_entry_stack_pointers_keeps_its_name() {
+    let ir = loop_header_stack_pointer_ir("sub x15, x15, #0x10", "sub x15, x15, #0x10");
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("while (true) {"),
+        "the header structures as a loop:\n{out}"
+    );
+    assert!(
+        out.contains("sp[-8] = reg0;"),
+        "both entries leave x15 at SP-0x10, so the store names its slot:\n{out}"
+    );
+    assert!(
+        !out.contains("reg15"),
+        "agreeing entries describe one address:\n{out}"
     );
 }
 
@@ -850,6 +950,32 @@ fn an_inner_loop_that_moves_the_stack_pointer_leaves_the_outer_header_unnamed() 
     assert!(
         out.contains("reg15.f8 = slot0;"),
         "nor does the block after the loops:\n{out}"
+    );
+}
+
+/// The loop's follow is reached from the header's entries, so it holds the
+/// address they agree on, and none where they disagree; never the branch point's.
+#[test]
+fn a_loop_follow_takes_the_stack_pointer_its_entries_agree_on() {
+    let with_store = |taken: &str, not_taken: &str| {
+        let mut ir = loop_header_stack_pointer_ir(taken, not_taken);
+        ir.blocks[5] = blk(
+            5,
+            0xd000,
+            vec![stmt(0xd000, "str x1, [x15, #8]"), ret(0xd004)],
+            Vec::new(),
+        );
+        emit_pseudocode(&ir, &HashMap::new()).source
+    };
+    let agreeing = with_store("sub x15, x15, #0x10", "sub x15, x15, #0x10");
+    assert!(
+        agreeing.contains("sp[-8] = slot0;"),
+        "both entries leave x15 at SP-0x10, and so does the loop:\n{agreeing}"
+    );
+    let disagreeing = with_store("sub x15, x15, #0x10", "sub x15, x15, #0x20");
+    assert!(
+        disagreeing.contains("reg15.f8 = slot0;"),
+        "x15 after the loop is either SP-0x10 or SP-0x20, so it stays unnamed:\n{disagreeing}"
     );
 }
 

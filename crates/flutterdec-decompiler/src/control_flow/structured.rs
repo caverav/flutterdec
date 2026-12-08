@@ -710,26 +710,7 @@ impl<'a> FuncEmitter<'a> {
                     self.record_join_candidates(id, &preds, &written);
                 }
                 self.merge_state_at_join(&written);
-                // The merge above keeps x15 whatever a predecessor did, because a
-                // frame push is balanced and the value at the join is normally the
-                // same on every path. Where it is not, no single path describes
-                // the slot, and a name taken from one of them is a wrong address
-                // rather than a missing one. Dropping it reads `reg15`.
-                if let Some(sp) = self.state.reg_values.get("x15").cloned() {
-                    let disagrees = preds
-                        .iter()
-                        .any(|p| self.predecessor_stack_pointer_differs(*p, &sp));
-                    if disagrees {
-                        self.state.reg_values.remove("x15");
-                    }
-                }
-                // A loop header also runs after every back edge, and no latch
-                // has a recorded end state when the header renders, so the test
-                // above sees its entry paths alone. The entry address holds on
-                // every iteration only if the loop brings x15 back to it.
-                if !self.loop_preserves_stack_pointer(id) {
-                    self.state.reg_values.remove("x15");
-                }
+                self.resolve_join_stack_pointer(id, &preds);
             }
             let annotation_start = self.lines.len();
             let flow = self.render_block_body(id, indent);
@@ -894,6 +875,17 @@ impl<'a> FuncEmitter<'a> {
         // The header is re-entered by the back edge, so only bindings the loop
         // body never writes survive into it, and the same holds after the loop.
         let written = self.registers_written_between(&[header], None);
+        // The follow is reached from the header's entries, so it starts from the
+        // address they agree on, not the branch point's. The header resolves the
+        // same way again when it renders.
+        let entry_preds = self
+            .regions
+            .as_ref()
+            .filter(|regions| regions.is_join(header))
+            .map(|regions| regions.predecessors(header).to_vec());
+        if let Some(preds) = entry_preds {
+            self.resolve_join_stack_pointer(header, &preds);
+        }
         let state_before = self.state.clone();
         // Before the merge below, and from the same write set it uses: a register
         // the merge keeps still holds its value, so annotating it would report a
@@ -1329,6 +1321,51 @@ impl<'a> FuncEmitter<'a> {
             return None;
         }
         Some(offset)
+    }
+
+    /// Name the stack pointer at a join from the predecessors that reach it.
+    ///
+    /// `merge_state_at_join` keeps x15 whatever a predecessor did, because a
+    /// frame push is balanced and the value at the join is normally the same on
+    /// every path. That value is the branch point's, though, and the branch
+    /// point is neither arm's address once an arm pushes: keeping it names a
+    /// slot no path reaches, and dropping it whenever an arm pushed reads
+    /// `reg15` at a join every path leaves at one address. The flat emitter
+    /// takes the address from the predecessors, and this is the same rule. Where
+    /// they disagree no single path describes the slot, and a name taken from one
+    /// of them is a wrong address rather than a missing one, so it is dropped.
+    fn resolve_join_stack_pointer(&mut self, join: usize, preds: &[usize]) {
+        // A loop header also runs after every back edge, and no latch has a
+        // recorded end state when the header renders. The entry address holds on
+        // every iteration only if the loop brings x15 back to it.
+        if !self.loop_preserves_stack_pointer(join) {
+            self.state.reg_values.remove("x15");
+            return;
+        }
+        // The first recorded predecessor, bound or not: one that left x15 unbound
+        // is an unknown address and cannot agree with anything.
+        let Some(first) = preds
+            .iter()
+            .find_map(|p| self.latest_block_snapshot(*p))
+            .map(|(_, snapshot)| snapshot.reg_values.get("x15").cloned())
+        else {
+            // No predecessor left a recorded end state, so nothing about the
+            // incoming paths is known and the merge's binding stands.
+            return;
+        };
+        let agreed = first.filter(|sp| {
+            !preds
+                .iter()
+                .any(|p| self.predecessor_stack_pointer_differs(*p, sp))
+        });
+        match agreed {
+            Some(sp) => {
+                self.state.reg_values.insert("x15".to_string(), sp);
+            }
+            None => {
+                self.state.reg_values.remove("x15");
+            }
+        }
     }
 
     /// The audit id of one predecessor's end state as cited by one join.
@@ -2116,6 +2153,11 @@ impl<'a> FuncEmitter<'a> {
     /// the predecessors disagree, which happens when one arm pushed call
     /// arguments and another did not. Dropping it here instead costs 11,717
     /// stack slot references, which degrade to `reg15` for no correctness gain.
+    ///
+    /// The join site then takes x15 from the predecessors' recorded end states,
+    /// by `resolve_join_stack_pointer`, and drops it where they disagree, where
+    /// one of them left it unbound, or where the join heads a loop that does not
+    /// bring the stack pointer back to its entry address.
     fn merge_state_at_join(&mut self, written: &HashSet<String>) {
         self.state.reg_values.retain(|reg, _| {
             pinned_value(reg).is_some() || reg == "x15" || !written.contains(reg)
