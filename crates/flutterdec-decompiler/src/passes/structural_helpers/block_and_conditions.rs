@@ -61,25 +61,4 @@ impl<'a> FuncEmitter<'a> {
         }
         t.parse::<i64>().ok()
     }
-
-    pub(super) fn retry_decl_var(line_trim: &str) -> Option<String> {
-        let rest = line_trim.strip_prefix("bool ")?;
-        let var = rest.strip_suffix(" = true;")?.trim();
-        if var.is_empty() || !var.chars().all(Self::is_ident_char) {
-            return None;
-        }
-        Some(var.to_string())
-    }
-
-    pub(super) fn while_var(line_trim: &str) -> Option<String> {
-        let var = line_trim
-            .strip_prefix("while (")
-            .and_then(|s| s.strip_suffix(") {"))?
-            .trim();
-        if var.is_empty() || !var.chars().all(Self::is_ident_char) {
-            return None;
-        }
-        Some(var.to_string())
-    }
-
 }

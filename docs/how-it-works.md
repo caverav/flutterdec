@@ -135,7 +135,7 @@ sequenceDiagram
 - repeated read-only stack slots can be hoisted into named locals (for example `stackSlotNeg0x10`) to reduce repeated stack-offset noise
 - wrapped member-access chains are normalized to cleaner dotted form when safe (for example `((((obj.f7)).f23)).f7` -> `obj.f7.f23.f7`)
 - canonical names derived from adapter class/library ownership can deterministically label Flutter framework calls (`framework:flutter.*`), Dart stdlib calls (`stdlib:dart.*`), and package-owned calls (`package:*`)
-- argument/local declaration typing uses deterministic context from semantic call ownership, constructor semantics (`*.new`), and literal assignments, allowing concrete types like `flutter.widgets.State`, `dart.async.Future`, `dart.async.StreamIterator`, `String`, and `bool` instead of defaulting to `dynamic`
+- argument/local declaration typing uses deterministic context from semantic call ownership and literal assignments, allowing concrete types like `flutter.widgets.State`, `dart.async.Future`, `String`, and `bool` instead of defaulting to `dynamic`
 
 3. `adapter`
 - management path for adapter installation and listing
@@ -772,7 +772,6 @@ The decompiler has two layers:
 - merging consecutive `continue` guards into combined conditions
 - rewriting return/continue comparator pairs into bounded continue ranges
 - rewriting multi-continue infinite loops into retry-flag loops
-- unwrapping retry loops that no longer have retry paths
 - arithmetic simplification
 - normalizing negated comparisons (`!((a) != b)` -> `((a) == b)`)
 - removing redundant outer parentheses in `if` conditions after expression rewrites
@@ -827,7 +826,6 @@ Recent readability features include:
 - retry-loop rewrite:
   - `while (true)` loops with many `continue` edges become `while (retryLoopN)` using a retry flag initialized to true
   - dead fall-through updates that appear after a guaranteed `return` are pruned as unreachable
-  - retry wrappers with no remaining retry paths are unwrapped back to straight-line code
 - terminal tail pruning:
   - statements after `return`, `continue`, or `break` in the same block are removed until block close
 - negated comparison normalization:
@@ -840,7 +838,6 @@ Recent readability features include:
   - detect loop headers from backward CFG edges
   - emit `while (true)` with `continue` for back-edge paths
 - loop wrapper cleanup:
-  - remove `while (true)` wrappers that have no `continue` and end with a plain `break`
   - remove `while (true)` wrappers with no `continue` when the body already terminates at top level
 
 Fallback for functions the structurer declines (irreducible control flow, or a shared region too large to repeat):
