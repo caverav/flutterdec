@@ -80,13 +80,15 @@ fn infer_dart_stdlib_intent(call_name: &str) -> Option<String> {
         .collect::<Vec<_>>()
         .join("_");
     let lib_display = render_dart_library_display_segment(&lib);
-    let base_lib = lib.split('_').next().unwrap_or_default();
+    // The canonical form joins library and method with `_`, so a method that
+    // holds one (`get_current`, `toUtf8Array_14069316`) cannot be split back
+    // out. Only an exact library, or a patch file, is a split worth printing.
     let known_lib = matches!(
-        base_lib,
-        "core" | "async" | "collection" | "convert" | "io" | "isolate" | "math" | "typed"
-            | "ffi" | "developer"
-    );
-    if !known_lib {
+        lib.as_str(),
+        "core" | "async" | "collection" | "convert" | "io" | "isolate" | "math"
+            | "typed_data" | "ffi" | "developer"
+    ) || lib.contains("_patch_");
+    if !known_lib || method.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
 
@@ -176,7 +178,13 @@ fn infer_flutter_framework_intent(call_name: &str) -> Option<String> {
     }
     let class = tail[..class_end].join("_");
     let method = tail[class_end..].join("_");
-    if lib.is_empty() || class.is_empty() || method.is_empty() {
+    // A method that is only a number is a compaction key the canonical form kept
+    // from the model (`ElevatedButtonWithIcon_354256481`), not a method name.
+    if lib.is_empty()
+        || class.is_empty()
+        || method.is_empty()
+        || method.bytes().all(|b| b.is_ascii_digit())
+    {
         return None;
     }
     Some(format!(
