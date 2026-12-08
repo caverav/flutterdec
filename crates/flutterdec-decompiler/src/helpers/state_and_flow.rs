@@ -26,7 +26,7 @@ pub(super) fn collect_stack_offsets(ir: &FunctionIr) -> BTreeSet<i64> {
             if base != "x29" {
                 continue;
             }
-            let stride = if ops[0].trim().starts_with('w') { 4 } else { 8 };
+            let stride = pair_stride(&ops[0]);
             for slot in 0..slots {
                 out.insert(off + stride * slot as i64);
             }

@@ -245,6 +245,40 @@ fn a_pre_indexed_writeback_keeps_the_stack_pointer_named() {
     );
 }
 
+/// The frame record push writes x15 back too, so the slot an access after it
+/// reaches has to be named. It is the one store pair that emits nothing: it is
+/// prologue bookkeeping, and its matching `ldp` pop is not emitted either.
+#[test]
+fn a_frame_record_push_keeps_the_stack_pointer_named() {
+    let ir = FunctionIr {
+        function_id: 33,
+        name: "framePush".to_string(),
+        entry_va: 0xf710,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0xf710,
+            instrs: vec![
+                stmt(0xf710, "stp x29, x30, [x15, #-0x10]!"),
+                stmt(0xf714, "ldr x1, [x15, #8]"),
+                stmt(0xf718, "str x1, [x15, #-8]"),
+                ret(0xf71c),
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        !out.contains("sp[-0x10] = "),
+        "the frame record push is prologue bookkeeping, not a store:\n{out}"
+    );
+    assert!(
+        out.contains("sp[-8]") && out.contains("sp[-0x18]"),
+        "accesses after the push name the slots it reaches:\n{out}"
+    );
+}
+
 /// A post-indexed load reads the old base and only then advances it, so the
 /// advance is what every later access sees: `sp[0x10]` here, not `sp`.
 #[test]
@@ -274,6 +308,62 @@ fn a_post_indexed_writeback_advances_the_stack_pointer() {
     assert!(
         out.contains("sp[0x18]"),
         "the store after the advance should read base + 16 + 8:\n{out}"
+    );
+}
+
+/// A store pair is two stores, rendered exactly as two `str` instructions would
+/// be, so a reader sees the same slot names either way.
+#[test]
+fn a_store_pair_emits_the_two_stores_a_pair_of_str_would() {
+    let pair = FunctionIr {
+        function_id: 24,
+        name: "storePair".to_string(),
+        entry_va: 0xf900,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0xf900,
+            instrs: vec![
+                stmt(0xf900, "stp x1, x2, [x15, #0x10]"),
+                ret(0xf904),
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+    let separate = FunctionIr {
+        function_id: 25,
+        name: "twoStores".to_string(),
+        entry_va: 0xfa00,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0xfa00,
+            instrs: vec![
+                stmt(0xfa00, "str x1, [x15, #0x10]"),
+                stmt(0xfa04, "str x2, [x15, #0x18]"),
+                ret(0xfa08),
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+
+    let pair_out = emit_pseudocode(&pair, &HashMap::new()).source;
+    let separate_out = emit_pseudocode(&separate, &HashMap::new()).source;
+    let stores = |source: &str| -> Vec<String> {
+        source
+            .lines()
+            .filter(|line| line.contains(" = "))
+            .map(|line| line.trim().to_string())
+            .collect()
+    };
+    assert_eq!(
+        stores(&pair_out),
+        stores(&separate_out),
+        "a pair store should render as the two stores it is:\n{pair_out}"
+    );
+    assert!(
+        stores(&pair_out).len() == 2,
+        "both halves of the pair should be emitted:\n{pair_out}"
     );
 }
 
@@ -307,6 +397,106 @@ fn a_writeback_over_an_unbound_base_stays_unresolved() {
     assert!(
         !out.contains("reg9 + 0x10"),
         "an untracked base must not be given an invented value:\n{out}"
+    );
+}
+
+/// A `q` pair holds two 16-byte registers, so the second half of the pair sits
+/// 16 bytes along the base, not 8. `ldp` read the stride as 8 unless the first
+/// register was a `w`, which is wrong for `q` (16) and `s` (4). x15 is SP on
+/// entry, so the pre-indexed pair writes SP-0x20 and SP-0x10.
+#[test]
+fn a_quad_pair_stores_its_halves_one_register_width_apart() {
+    let ir = FunctionIr {
+        function_id: 27,
+        name: "quadPair".to_string(),
+        entry_va: 0xfc00,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0xfc00,
+            instrs: vec![
+                stmt(0xfc00, "stp q0, q1, [x15, #-0x20]!"),
+                ret(0xfc04),
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("sp[-0x20] = q0;"),
+        "the first half goes to the addressed slot:\n{out}"
+    );
+    assert!(
+        out.contains("sp[-0x10] = q1;"),
+        "the second half goes one q register along, not one x register:\n{out}"
+    );
+}
+
+/// The same stride rule on the smallest register width. No sample has a `w`
+/// pair, so this is the only place the 4-byte case is exercised.
+#[test]
+fn a_word_pair_stores_its_halves_four_bytes_apart() {
+    let ir = FunctionIr {
+        function_id: 28,
+        name: "wordPair".to_string(),
+        entry_va: 0xfd00,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0xfd00,
+            instrs: vec![stmt(0xfd00, "stp w19, w20, [x15, #0x10]"), ret(0xfd04)],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("sp[0x10] = reg19;"),
+        "the first half goes to the addressed slot:\n{out}"
+    );
+    assert!(
+        out.contains("sp[0x14] = reg20;"),
+        "the second half goes one word along:\n{out}"
+    );
+}
+
+/// Only `stp x29, x30, [x15, #-0x10]!` is the frame record push. It saves the
+/// caller's frame pointer and link register, and the matching `ldp` pop is not
+/// emitted either, so printing the push would add two lines per function that no
+/// reader can use. Any other pair off x15 stores something a reader needs, so a
+/// wider match would drop a real store silently.
+#[test]
+fn only_the_exact_frame_record_push_is_skipped() {
+    let ir = FunctionIr {
+        function_id: 29,
+        name: "otherPairs".to_string(),
+        entry_va: 0xfe00,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0xfe00,
+            instrs: vec![
+                // Right registers, right base, different offset.
+                stmt(0xfe00, "stp x29, x30, [x15, #-0x20]!"),
+                // Right registers and offset, no writeback.
+                stmt(0xfe04, "stp x29, x30, [x15, #-0x10]"),
+                ret(0xfe08),
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("sp[-0x20] = framePointer;")
+            && out.contains("sp[-0x18] = returnAddress;"),
+        "a pair at another offset is a store, not the frame record:\n{out}"
+    );
+    assert!(
+        out.contains("sp[-0x30] = framePointer;")
+            && out.contains("sp[-0x28] = returnAddress;"),
+        "the same pair without writeback is a store too:\n{out}"
     );
 }
 
