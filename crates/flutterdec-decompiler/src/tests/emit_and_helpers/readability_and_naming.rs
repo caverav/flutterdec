@@ -1118,6 +1118,77 @@ fn preserves_dart_owner_segment_in_call_intent() {
 }
 
 #[test]
+fn keeps_canonical_names_the_intent_parser_cannot_split() {
+    // The canonical model form joins library, class and method with `_`, so a
+    // method that holds one cannot be split back out. These names are the model's
+    // own record of the callee; printing an invented library and a numeric
+    // method would be worse than leaving the table name alone.
+    let ir = FunctionIr {
+        function_id: 222,
+        name: "canonicalNames".to_string(),
+        entry_va: 0xf720,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0xf720,
+            instrs: vec![
+                LlirInstr {
+                    va: 0xf720,
+                    op: IROp::Call,
+                    src: "bl #0x5300".to_string(),
+                    target: "#0x5300".to_string(),
+                },
+                LlirInstr {
+                    va: 0xf724,
+                    op: IROp::Call,
+                    src: "bl #0x5310".to_string(),
+                    target: "#0x5310".to_string(),
+                },
+                LlirInstr {
+                    va: 0xf728,
+                    op: IROp::Call,
+                    src: "bl #0x5320".to_string(),
+                    target: "#0x5320".to_string(),
+                },
+                LlirInstr {
+                    va: 0xf72c,
+                    op: IROp::Return,
+                    src: "ret".to_string(),
+                    target: String::new(),
+                },
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+
+    let mut symbols = HashMap::new();
+    symbols.insert(0x5300, "dart_io_toUtf8Array_14069316".to_string());
+    symbols.insert(0x5310, "dart_io_get_current".to_string());
+    symbols.insert(
+        0x5320,
+        "flutter_material_ElevatedButtonWithIcon_354256481_ElevatedButtonWithIcon_354256481"
+            .to_string(),
+    );
+    let artifact = emit_pseudocode(&ir, &symbols);
+    for name in [
+        "dart_io_toUtf8Array_14069316",
+        "dart_io_get_current",
+        "flutter_material_ElevatedButtonWithIcon_354256481_ElevatedButtonWithIcon_354256481",
+    ] {
+        assert!(
+            artifact.source.contains(&format!("{name}();")),
+            "a name the intent parser cannot split should be emitted unchanged: {name}\n{}",
+            artifact.source
+        );
+    }
+    assert!(
+        !artifact.source.contains("was:"),
+        "an unsplittable name should not be rewritten with a traceability comment:\n{}",
+        artifact.source
+    );
+}
+
+#[test]
 fn annotates_runtime_and_native_call_intents() {
     let ir = FunctionIr {
         function_id: 23,
