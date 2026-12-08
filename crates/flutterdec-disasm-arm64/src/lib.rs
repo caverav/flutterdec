@@ -607,28 +607,12 @@ fn callable_entry_body_index<'a>(
     model: &ProgramModel,
     functions: impl IntoIterator<Item = &'a Function>,
 ) -> HashMap<u64, u64> {
-    let code_ids = functions
-        .into_iter()
-        .map(|f| f.code_id)
-        .collect::<HashSet<_>>();
-    let mut bodies_by_entry: HashMap<u64, HashMap<_, u64>> = HashMap::new();
-    for code in model
+    let addresses = flutterdec_adapter::model::FunctionAddressIndex::new(model, functions);
+    model
         .codes
         .iter()
-        .filter(|code| code_ids.contains(&code.id))
-    {
-        for entry in &code.entry_points {
-            bodies_by_entry
-                .entry(entry.va)
-                .or_default()
-                .insert(code.id, code.range.start_va);
-        }
-    }
-    bodies_by_entry
-        .into_iter()
-        .filter_map(|(entry, bodies)| {
-            (bodies.len() == 1).then(|| (entry, *bodies.values().next().unwrap()))
-        })
+        .flat_map(|code| code.entry_points.iter().map(|e| e.va))
+        .filter_map(|va| addresses.body_start_for_entry(va).map(|body| (va, body)))
         .collect()
 }
 
@@ -2399,7 +2383,7 @@ mod tests {
         ]);
         let bytes = [0xc0, 0x03, 0x5f, 0xd6].repeat(6);
 
-        let (without_seeding, _) = disassemble_program_with_priorities_and_package_hints(
+        let (without_seeding, _, _) = disassemble_program_with_priorities_and_package_hints(
             &model,
             &hints,
             &bytes,

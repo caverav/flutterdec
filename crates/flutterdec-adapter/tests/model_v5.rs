@@ -154,9 +154,26 @@ fn multiple_function_declarations_may_share_one_code_body() {
     assert!(addresses.is_ambiguous(shared.range.start_va));
     assert_eq!(
         addresses.body_start_for_entry(shared.range.start_va),
-        None,
-        "one address cannot resolve to one declaration when declarations alias"
+        Some(shared.range.start_va),
+        "declarations can share one unambiguous code body"
     );
+}
+
+#[test]
+fn different_code_records_cannot_supply_one_entry_body() {
+    let mut model = maximal_model();
+    model.codes[1].range = model.codes[0].range;
+    model.codes[1].entry_points = model.codes[0].entry_points.clone();
+    let va = model.codes[0].entry_points[0].va;
+    for reverse in [false, true] {
+        if reverse {
+            model.functions.reverse();
+        }
+        let index = FunctionAddressIndex::new(&model, model.functions.iter());
+        assert!(index.is_ambiguous(va));
+        assert_eq!(index.body_start_for_entry(va), None);
+        assert_eq!(index.body_start_for_entry(va + 1), None);
+    }
 }
 
 #[test]
@@ -245,6 +262,14 @@ fn malformed_code_entry_points_are_rejected() {
         ValidationError::NoncanonicalOrder {
             collection: "code entry points",
         }
+    );
+
+    let bytes = mutated(model_json(&maximal_model()), |value| {
+        value["codes"][0]["entry_points"][0]["kinds"] = json!(["entry", "entry"]);
+    });
+    assert!(
+        parse_and_validate(&bytes).is_err(),
+        "duplicate kinds must be rejected"
     );
 
     let bytes = mutated(model_json(&maximal_model()), |value| {

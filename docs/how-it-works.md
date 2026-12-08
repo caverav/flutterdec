@@ -95,7 +95,7 @@ sequenceDiagram
 - can ingest extra ELF symbol tables and `map-symbols` target JSON to improve direct call naming
 - can also auto-ingest locally cached `map-symbols` target summaries by exact `libflutter.so` build-id match when `symbols/manifest.json` is present
 - external descriptive names replace generic placeholders like `sub_*` and `fn_0x*` when addresses match
-- direct call targets are named from the whole model, not only from the `--function-scope` selection, so a call from app code into a framework or stdlib function prints the callee's recovered name; `--emit-ghidra-script` and `--emit-ida-script` carry every function the model named
+- direct call targets are named from the whole model, not only from the `--function-scope` selection, so a call from app code into a framework or stdlib function prints the callee's recovered name; `--emit-ghidra-script` and `--emit-ida-script` carry unambiguous model names; body-only labels are kept for display/export but are excluded from call naming and IDA function creation
 - auto-generated disassembler names such as `FUN_<hex>`, `nullsub_*`, `loc_*`, and `off_*` are also treated as generic placeholders during merge
 - indirect `target_va` symbol rewrites apply the same generic-placeholder filter, so tool placeholders are not emitted as callable names
 - pool target metadata now also emits deterministic `package_<pkg>_<Owner>_<method>` symbols for `package:*` libraries (not only `dart:*`/`package:flutter/*`)
@@ -113,7 +113,7 @@ sequenceDiagram
 - when a call argument is exactly `pool[<idx>]` and a string hint is known, it is rendered as `"value" /* pool[<idx>] */`
 - non-exact pool expressions preserve structure and gain inline pool mapping comments (`pool[<idx> /* "value" */]`)
 - selector evidence names an indirect call when it is pool metadata on the indirect target expression that carries an owner class; a selector in a call argument, or a pool string the target slot merely holds, is only reported, never used to rename the callee
-- selector resolution also uses pool metadata to build deterministic owner-qualified semantic paths when the metadata is evidence about the callee (the indirect target expression); in ProgramModel v4 a pool entry carries only `kind`, `value`, and `target_va`, so owner and library come from the function that `target_va` points at, resolved through typed `ClassId`/`LibraryId` edges; the same metadata on a call argument names nothing
+- selector resolution also uses pool metadata to build deterministic owner-qualified semantic paths when the metadata is evidence about the callee (the indirect target expression); in ProgramModel v5 a pool entry carries only `kind`, `value`, and `target_va`, so owner and library come from the function that `target_va` points at, resolved through typed `ClassId`/`LibraryId` edges; the same metadata on a call argument names nothing
 - owner-only metadata (a selector plus a resolved owning class whose library is unknown) can still deterministically rewrite to owner-qualified call paths (`owner:Class.method`) when that evidence is about the callee
 - where the model resolves no owner at all, host-side `ProgramHints` can supply a selector or owner; a hint never overrides a model fact
 - if pool metadata carries `target_va` and symbol resolution for that VA is non-generic, indirect callsites can rewrite through that symbol path with `target_va` traceability comments
@@ -282,9 +282,8 @@ Four properties are what separate it from v3:
 
 In v5, a function declaration stores its typed `code_id`; the referenced `Code` owns the
 machine-code range, section base, and provenance once. Its `entry_points` list records
-callable addresses, with all kinds for an address grouped under one `va`. The list may
-be empty when no callable entry was recovered. A code body's start is not assumed to be
-callable, and a call target is resolved only through an explicit entry point.
+callable addresses, with all kinds for an address grouped under one `va`. The list must
+contain at least one callable entry. A code body's start is not assumed to be callable, and a call target is resolved only through an explicit entry point.
 
 Minimal example, from a producer that recovered code ranges and nothing else:
 
@@ -661,8 +660,8 @@ Validation in Rust enforces, before any model reaches core analysis:
 - checked arithmetic on every address: no overflowing or empty code body, every body
   inside a declared executable region, every entry point inside its body, and every pool
   target inside an executable region
-- entry-point addresses and kinds are unique, sorted, and grouped canonically; an empty
-  entry-point list is valid
+- entry-point addresses and kinds are unique, sorted, and grouped canonically; empty
+  entry-point and kind lists are rejected
 
 Execution model:
 

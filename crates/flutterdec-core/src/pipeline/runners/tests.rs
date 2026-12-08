@@ -15,98 +15,6 @@
     use flutterdec_loader::identity::{SnapshotIdentity, SnapshotKind, TargetArch};
     use tempfile::tempdir;
 
-    #[test]
-    fn shared_callable_addresses_with_conflicting_names_are_left_ambiguous() {
-        let mut names = std::collections::HashMap::new();
-        let mut qualities = std::collections::HashMap::new();
-        let ambiguous = std::collections::HashSet::new();
-
-        insert_unambiguous_model_symbol(
-            &mut names,
-            &mut qualities,
-            &ambiguous,
-            0x1018,
-            0x1010,
-            "firstDeclaration".to_string(),
-            SymbolNameQuality::Exact,
-        );
-        insert_unambiguous_model_symbol(
-            &mut names,
-            &mut qualities,
-            &ambiguous,
-            0x1018,
-            0x1010,
-            "secondDeclaration".to_string(),
-            SymbolNameQuality::Exact,
-        );
-        insert_unambiguous_model_symbol(
-            &mut names,
-            &mut qualities,
-            &ambiguous,
-            0x1018,
-            0x1010,
-            "thirdDeclaration".to_string(),
-            SymbolNameQuality::Exact,
-        );
-        insert_unambiguous_model_symbol(
-            &mut names,
-            &mut qualities,
-            &ambiguous,
-            0x1018,
-            0x2010,
-            "fourthDeclaration".to_string(),
-            SymbolNameQuality::Exact,
-        );
-
-        assert!(!names.contains_key(&0x1018));
-        assert!(!qualities.contains_key(&0x1018));
-        assert!(ambiguous.is_empty());
-        assert!(!names.contains_key(&0x1010));
-        assert!(!qualities.contains_key(&0x1010));
-        assert!(ambiguous.is_empty());
-        assert!(!names.contains_key(&0x2010));
-        assert!(!qualities.contains_key(&0x2010));
-        assert!(ambiguous.is_empty());
-    }
-
-    #[test]
-    fn one_callable_entry_shared_by_distinct_bodies_is_order_independently_ambiguous() {
-        let mut model = test_model(
-            vec![],
-            vec![],
-            vec![
-                fun(0, named("firstBody"), None, 0x1010, 0x40),
-                fun(1, named("secondBody"), None, 0x1020, 0x40),
-            ],
-            hardware_pool(vec![]),
-        );
-        for code in &mut model.codes {
-            code.entry_points = vec![CodeEntryPoint::new(0x1030, CodeEntryPointKind::Monomorphic)];
-        }
-        let mut names = std::collections::HashMap::new();
-        let mut qualities = std::collections::HashMap::new();
-        let ambiguous = ambiguous_model_symbol_addresses(&model);
-
-        for function in model.functions.iter().rev() {
-            let code = model.code(function.code_id).unwrap();
-            insert_unambiguous_model_symbol(
-                &mut names,
-                &mut qualities,
-                &ambiguous,
-                0x1030,
-                code.range.start_va,
-                function.name_text().unwrap().to_string(),
-                SymbolNameQuality::Exact,
-            );
-        }
-
-        for address in [0x1010, 0x1020, 0x1030] {
-            assert!(ambiguous.contains(&address));
-            assert!(!names.contains_key(&address));
-            assert!(!qualities.contains_key(&address));
-        }
-    }
-
     const ARM64_POOL_GEOMETRY: PoolGeometry = PoolGeometry {
         entries_offset: 0x10,
         word_size: 8,
@@ -328,6 +236,27 @@
         .map(|artifact| artifact.source)
         .collect::<Vec<_>>()
         .join("\n")
+    }
+
+    // Compose the production builder and disassembly merge for integration regressions.
+    fn merge_model_function_symbols(
+        full: &ProgramModel,
+        selected: &ProgramModel,
+        disasm: &[FunctionDisassembly],
+        canonical: bool,
+        names: &mut HashMap<u64, String>,
+        qualities: &mut HashMap<u64, SymbolNameQuality>,
+    ) -> usize {
+        let mut table = build_model_symbol_table(full, selected, canonical);
+        runners_symbols::merge_disassembly_symbols(
+            &mut table.names,
+            &mut table.quality,
+            &table.ambiguous,
+            disasm,
+        );
+        *names = table.names;
+        *qualities = table.quality;
+        table.canonical_standard_count
     }
 
     #[test]
@@ -1551,7 +1480,7 @@
 
     #[test]
     fn names_call_targets_outside_the_selected_scope() {
-        let model = test_model(
+        let mut model = test_model(
             vec![
                 lib(0, "package:localsend/settings.dart"),
                 lib(1, "package:flutter/src/rendering/object.dart"),
@@ -1562,10 +1491,11 @@
             ],
             vec![
                 fun(1, named("build"), Some(1), 0x1000, 4),
-                fun(2, named("performLayout"), Some(2), 0x2000, 4),
+                fun(2, named("performLayout"), Some(2), 0x2000, 0x20),
             ],
             ordinal_pool(Vec::new()),
         );
+        model.codes[1].entry_points = vec![CodeEntryPoint::new(0x2008, CodeEntryPointKind::Entry)];
         // App scope emits `build` only. `performLayout` is a framework target it
         // calls, and the model recovered that name.
         let (selection, _) = apply_function_scope_filter(&model, FunctionScope::App, &[]);
@@ -1573,7 +1503,11 @@
 
         let table = build_model_symbol_table(&model, &selection, false);
 
-        let source = emit_source(&[caller_ir(0x1000, 0x2000)], &table.names);
+        let (call_symbols, body_only_labels) = call_target_symbols(&model, &table.names);
+        assert_eq!(body_only_labels, std::collections::BTreeSet::from([0x2000]));
+        let body_call = emit_source(&[caller_ir(0x1000, 0x2000)], &call_symbols);
+        assert!(body_call.contains("fn_0x2000("));
+        let source = emit_source(&[caller_ir(0x1000, 0x2008)], &call_symbols);
         assert!(
             source.contains("performLayout("),
             "out-of-scope call target should carry the model's name:\n{source}"
@@ -1620,11 +1554,8 @@
     }
 
     #[test]
-    fn keeps_the_selections_own_name_at_a_shared_address() {
-        // A model can report two functions at one address. The selection's record
-        // owns it, so widening the table cannot rename a call target the run
-        // already printed by name. `setState` comes first in model order, so a
-        // table that simply took the first record would pick it.
+    fn shared_addresses_remain_unnamed_after_selection() {
+        // Selecting one declaration must not hide full-model ambiguity.
         let model = test_model(
             vec![
                 lib(0, "package:localsend/settings.dart"),
@@ -1644,18 +1575,17 @@
         assert_eq!(selection.functions.len(), 1);
 
         let table = build_model_symbol_table(&model, &selection, false);
-        assert_eq!(table.names.get(&0x1000).map(String::as_str), Some("build"));
+        assert!(!table.names.contains_key(&0x1000));
         assert_eq!(
             table.quality.get(&0x1000),
-            Some(&SymbolNameQuality::Exact)
+            Some(&SymbolNameQuality::Placeholder)
         );
     }
 
     #[test]
     fn leaves_an_unnamed_selections_address_unnamed() {
-        // An address the selection owns carries that record's outcome. A sibling
-        // the model named at the same address does not fill it in, so the
-        // function's own header and its call sites keep saying the same thing.
+        // An unnamed declaration still makes the address shared. Selecting it
+        // cannot borrow a sibling declaration's name from the whole model.
         let model = test_model(
             vec![
                 lib(0, "package:localsend/settings.dart"),
@@ -1708,6 +1638,68 @@
         let counts = collect_selected_symbol_quality_counts(&table.quality, &table.selection_vas);
         assert_eq!(counts.heuristic, 1);
         assert_eq!(counts.placeholder, 0);
+    }
+
+    #[test]
+    fn symbol_counts_include_unnamed_and_shared_bodies_once_in_either_order() {
+        let mut model = test_model(
+            vec![],
+            vec![],
+            vec![
+                fun(1, named("shared"), None, 0x1000, 0x40),
+                fun(2, None, None, 0x2000, 0x40),
+                fun(3, named("unique"), None, 0x3000, 0x40),
+            ],
+            ordinal_pool(vec![]),
+        );
+        for code in &mut model.codes {
+            code.entry_points = vec![CodeEntryPoint::new(
+                code.range.start_va + 8,
+                CodeEntryPointKind::Entry,
+            )];
+        }
+        let mut alias = model.functions[0].clone();
+        alias.id = FunctionId(4);
+        model.functions.push(alias);
+        for reverse in [false, true] {
+            if reverse {
+                model.functions.reverse();
+            }
+            let table = build_model_symbol_table(&model, &model, false);
+            assert_eq!(
+                table.selection_vas,
+                std::collections::HashSet::from([0x1000, 0x2000, 0x3000])
+            );
+            assert_eq!(table.names.len(), 2);
+            assert_eq!(table.names[&0x3000], "unique");
+            assert_eq!(table.names[&0x3008], "unique");
+            let counts = collect_selected_symbol_quality_counts(&table.quality, &table.selection_vas);
+            assert_eq!(counts.placeholder, 2);
+            assert_eq!(counts.exact, 1);
+        }
+    }
+
+    #[test]
+    fn missing_code_does_not_create_a_symbol_at_zero() {
+        let mut model = test_model(
+            vec![],
+            vec![],
+            vec![fun(1, named("missing"), None, 0x1000, 4)],
+            ordinal_pool(vec![]),
+        );
+        model.codes.clear();
+        let table = build_model_symbol_table(&model, &model, false);
+        assert!(table.names.is_empty());
+        assert!(table.quality.is_empty());
+        assert!(table.selection_vas.is_empty());
+
+        let (other, code) = fun(2, named("present"), None, 1, 4);
+        model.functions.push(other);
+        model.codes.push(code);
+        let error = apply_target_function_filter(&model, &model, FunctionTarget::Any(1))
+            .unwrap_err().to_string();
+        assert!(error.contains("id=1 body_va=<missing>"), "{error}");
+        assert!(!error.contains("body_va=0x0"));
     }
 
     #[test]
@@ -2680,29 +2672,59 @@
 
     #[test]
     fn filtered_shared_declarations_cannot_gain_unique_symbols() {
-        let mut full = test_model(vec![], vec![],
-            vec![fun(7, named("first"), None, 0x1010, 0x40)], ordinal_pool(vec![]));
+        let mut full = test_model(
+            vec![],
+            vec![],
+            vec![fun(7, named("first"), None, 0x1010, 0x40)],
+            ordinal_pool(vec![]),
+        );
         full.codes[0].entry_points = vec![CodeEntryPoint::new(0x1028, CodeEntryPointKind::Entry)];
         let mut alias = full.functions[0].clone();
         alias.id = FunctionId(8);
         alias.name = named("second");
         full.functions.push(alias);
         for reverse in [false, true] {
-            if reverse { full.functions.reverse(); }
+            if reverse {
+                full.functions.reverse();
+            }
             for scoped in [false, true] {
                 let mut scope = full.clone();
-                if scoped { scope.functions.retain(|f| f.id == FunctionId(7)); }
-                let (selected, _) = apply_target_function_filter(&full, &scope, FunctionTarget::FunctionId(7)).unwrap();
+                if scoped {
+                    scope.functions.retain(|f| f.id == FunctionId(7));
+                }
+                let (selected, _) =
+                    apply_target_function_filter(&full, &scope, FunctionTarget::FunctionId(7)).unwrap();
                 let disasm = vec![FunctionDisassembly {
-                    function_id: 7, function_name: Some("first".into()), owner_class: None,
-                    entry_va: 0x1010, size: 0x40, instructions: vec![],
+                    function_id: 7,
+                    function_name: Some("first".into()),
+                    owner_class: None,
+                    entry_va: 0x1010,
+                    size: 0x40,
+                    instructions: vec![],
                 }];
                 let mut names = HashMap::new();
                 let mut qualities = HashMap::new();
-                merge_model_function_symbols(&full, &selected, &disasm, false, &mut names, &mut qualities);
+                merge_model_function_symbols(
+                    &full,
+                    &selected,
+                    &disasm,
+                    false,
+                    &mut names,
+                    &mut qualities,
+                );
                 for va in [0x1010, 0x1028] {
-                    assert!(!names.contains_key(&va), "scope={scoped}, reverse={reverse}");
-                    assert!(!qualities.contains_key(&va));
+                    assert!(
+                        !names.contains_key(&va),
+                        "scope={scoped}, reverse={reverse}"
+                    );
+                    assert_eq!(
+                        qualities.get(&va),
+                        if va == 0x1010 {
+                            Some(&SymbolNameQuality::Placeholder)
+                        } else {
+                            None
+                        }
+                    );
                 }
             }
         }
@@ -2711,32 +2733,56 @@
     #[test]
     fn body_symbols_preserve_names_and_quality_without_becoming_callable() {
         for canonical in [false, true] {
-            for has_entry in [false, true] {
-                let mut model = test_model(vec![lib(0, "dart:core")], vec![cls(0, "Object", Some(0))],
-                    vec![fun(7, named("print"), Some(0), 0x1010, 0x40)], ordinal_pool(vec![]));
-                model.codes[0].entry_points = if has_entry {
-                    vec![CodeEntryPoint::new(0x1028, CodeEntryPointKind::Entry)]
-                } else { vec![] };
-                let disasm = vec![FunctionDisassembly {
-                    function_id: 7, function_name: Some("print".into()), owner_class: Some("Object".into()),
-                    entry_va: 0x1010, size: 0x40, instructions: vec![],
-                }];
-                let mut names = HashMap::new();
-                let mut qualities = HashMap::new();
-                let count = merge_model_function_symbols(&model, &model, &disasm, canonical, &mut names, &mut qualities);
-                assert_eq!(count, usize::from(canonical));
-                assert_eq!(names[&0x1010], if canonical { "dart_core_print" } else { "print" });
-                assert_eq!(qualities[&0x1010], if canonical { SymbolNameQuality::Heuristic } else { SymbolNameQuality::Exact });
-                let body_selection = apply_target_function_filter(
-                    &model, &model, FunctionTarget::EntryVa(0x1010),
-                );
-                assert_eq!(body_selection.unwrap().1.matched_count, 1);
-                if has_entry {
-                    assert_eq!(names[&0x1028], names[&0x1010]);
-                    assert_eq!(qualities[&0x1028], qualities[&0x1010]);
-                    assert!(apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1028)).is_ok());
+            let mut model = test_model(
+                vec![lib(0, "dart:core")],
+                vec![cls(0, "Object", Some(0))],
+                vec![fun(7, named("print"), Some(0), 0x1010, 0x40)],
+                ordinal_pool(vec![]),
+            );
+            model.codes[0].entry_points = vec![CodeEntryPoint::new(0x1028, CodeEntryPointKind::Entry)];
+            let disasm = vec![FunctionDisassembly {
+                function_id: 7,
+                function_name: Some("print".into()),
+                owner_class: Some("Object".into()),
+                entry_va: 0x1010,
+                size: 0x40,
+                instructions: vec![],
+            }];
+            let mut names = HashMap::new();
+            let mut qualities = HashMap::new();
+            let count = merge_model_function_symbols(
+                &model,
+                &model,
+                &disasm,
+                canonical,
+                &mut names,
+                &mut qualities,
+            );
+            assert_eq!(count, usize::from(canonical));
+            assert_eq!(
+                names[&0x1010],
+                if canonical {
+                    "dart_core_print"
+                } else {
+                    "print"
                 }
-            }
+            );
+            assert_eq!(
+                qualities[&0x1010],
+                if canonical {
+                    SymbolNameQuality::Heuristic
+                } else {
+                    SymbolNameQuality::Exact
+                }
+            );
+            let body_selection =
+                apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1010));
+            assert_eq!(body_selection.unwrap().1.matched_count, 1);
+            assert_eq!(names[&0x1028], names[&0x1010]);
+            assert_eq!(qualities[&0x1028], qualities[&0x1010]);
+            assert!(
+                apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1028)).is_ok()
+            );
         }
     }
 
@@ -2756,7 +2802,7 @@
 
     #[test]
     fn ida_script_executes_aliases_and_respects_existing_function_bodies() {
-        let symbols = HashMap::from([(0x1000, "same-name".into()), (0x1010, "same_name".into()), (0x2000, "new_function".into()), (0x9000, "body_only".into())]);
+        let symbols = HashMap::from([(0x0800, "same_name_1010".into()), (0x1000, "same-name".into()), (0x1010, "same_name".into()), (0x2000, "new_function".into()), (0x9000, "body_only".into())]);
         let script = build_ida_symbol_script(&symbols, &std::collections::BTreeSet::from([0x9000]), &[]).unwrap();
         let setup = r#"
 import sys, types
@@ -2771,7 +2817,7 @@ sys.modules['ida_funcs'] = types.SimpleNamespace(get_func=lambda va: object() if
 sys.modules['idc'] = types.SimpleNamespace(create_insn=instructions.append, set_cmt=lambda *args: None)
 "#;
         let assertions = r#"
-assert calls == [(0x1000, 'same_name'), (0x1010, 'same_name_1010'), (0x2000, 'new_function'), (0x2000, 'new_function'), (0x9000, 'body_only')], calls
+assert calls == [(0x0800, 'same_name_1010'), (0x1000, 'same_name'), (0x1010, 'same_name_1010_2'), (0x2000, 'new_function'), (0x2000, 'new_function'), (0x9000, 'body_only')], calls
 assert added == [0x2000], added
 assert instructions == [0x2000], instructions
 "#;
@@ -2838,45 +2884,52 @@ assert instructions == [0x2000], instructions
 
     #[test]
     fn bootflow_coverage_normalizes_entries_without_double_counting_bodies() {
-        let mut model = test_model(
-            vec![],
-            vec![],
-            vec![fun(1, named("handler"), None, 0x6000, 0x40)],
-            ordinal_pool(vec![]),
-        );
-        model.codes[0].entry_points = vec![CodeEntryPoint::new(0x6008, CodeEntryPointKind::Entry)];
-        let entry = |va| BootflowDiscoveryEntry {
-            kind: "pool".into(),
-            provenance: "derived".into(),
-            source: "adapter".into(),
-            selector: "onNewIntent".into(),
-            target_va: Some(va),
-            owner_class: None,
-            library_uri: None,
-            detail: String::new(),
-        };
-        let discovery = BootflowDiscoverySummary {
-            main: vec![],
-            runapp: vec![],
-            deeplink: vec![entry(0x6008), entry(0x6000), entry(0x9000)],
-            activity: vec![],
-            bootstrap: vec![],
-        };
-        let selected = [FunctionPriorityBreakdown {
-            function_id: 1,
-            function_name: Some("handler".into()),
-            owner_class: None,
-            library_uri: None,
-            entry_va: 0x6000,
-            total_score: 1,
-            components: vec![],
-        }];
-        let (stats, hits) = collect_selected_bootflow_hits(&model, &selected, &discovery);
-        assert_eq!(stats.deeplink.discovered, 2);
-        assert_eq!(stats.deeplink.selected, 1);
-        assert_eq!(stats.any.discovered, 2);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].target_va, 0x6000);
+        for shared in [false, true] {
+            let mut model = test_model(
+                vec![],
+                vec![],
+                vec![fun(1, named("handler"), None, 0x6000, 0x40)],
+                ordinal_pool(vec![]),
+            );
+            model.codes[0].entry_points = vec![CodeEntryPoint::new(0x6008, CodeEntryPointKind::Entry)];
+            if shared {
+                let mut alias = model.functions[0].clone();
+                alias.id = FunctionId(2);
+                model.functions.push(alias);
+            }
+            let entry = |va| BootflowDiscoveryEntry {
+                kind: "pool".into(),
+                provenance: "derived".into(),
+                source: "adapter".into(),
+                selector: "onNewIntent".into(),
+                target_va: Some(va),
+                owner_class: None,
+                library_uri: None,
+                detail: String::new(),
+            };
+            let discovery = BootflowDiscoverySummary {
+                main: vec![],
+                runapp: vec![],
+                deeplink: vec![entry(0x6008), entry(0x6000), entry(0x9000)],
+                activity: vec![],
+                bootstrap: vec![],
+            };
+            let selected = [FunctionPriorityBreakdown {
+                function_id: 1,
+                function_name: Some("handler".into()),
+                owner_class: None,
+                library_uri: None,
+                entry_va: 0x6000,
+                total_score: 1,
+                components: vec![],
+            }];
+            let (stats, hits) = collect_selected_bootflow_hits(&model, &selected, &discovery);
+            assert_eq!(stats.deeplink.discovered, 2);
+            assert_eq!(stats.deeplink.selected, 1);
+            assert_eq!(stats.any.discovered, 2);
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].target_va, 0x6000);
+        }
     }
 
     #[test]
