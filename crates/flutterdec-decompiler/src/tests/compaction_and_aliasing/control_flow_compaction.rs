@@ -161,75 +161,7 @@ fn merges_nested_single_if_guards() {
 }
 
 #[test]
-fn removes_redundant_null_check_after_terminating_guard() {
-    let ir = FunctionIr {
-        function_id: 27,
-        name: "redundantNull".to_string(),
-        entry_va: 0xfc00,
-        blocks: Vec::new(),
-    };
-    let symbols = HashMap::new();
-    let mut emitter = FuncEmitter::new(&ir, &symbols);
-    emitter.lines = vec![
-            "dynamic redundantNull(dynamic arg0, dynamic arg1, dynamic arg2, dynamic arg3, dynamic arg4, dynamic arg5, dynamic arg6, dynamic arg7) {".to_string(),
-            "  while (true) {".to_string(),
-            "    if (arg0 == null) {".to_string(),
-            "      return arg1;".to_string(),
-            "    }".to_string(),
-            "    final t1 = fn_0x1(arg0, arg1, arg2, arg3);".to_string(),
-            "    if (arg0 == null) {".to_string(),
-            "      continue;".to_string(),
-            "    }".to_string(),
-            "    return t1;".to_string(),
-            "    break;".to_string(),
-            "  }".to_string(),
-            "}".to_string(),
-        ];
-
-    emitter.compact_lines();
-    let out = emitter.lines.join("\n");
-    assert!(
-        !out.contains("if (arg0 == null) {\n      continue;"),
-        "redundant second null-check should be removed:\n{out}"
-    );
-    assert!(
-        !out.contains("while (true) {"),
-        "removing synthetic continue should allow wrapper unwrap:\n{out}"
-    );
-}
-
-#[test]
-fn keeps_null_check_when_identifier_is_reassigned() {
-    let ir = FunctionIr {
-        function_id: 28,
-        name: "reassignedNull".to_string(),
-        entry_va: 0xfd00,
-        blocks: Vec::new(),
-    };
-    let symbols = HashMap::new();
-    let mut emitter = FuncEmitter::new(&ir, &symbols);
-    emitter.lines = vec![
-            "dynamic reassignedNull(dynamic arg0, dynamic arg1, dynamic arg2, dynamic arg3, dynamic arg4, dynamic arg5, dynamic arg6, dynamic arg7) {".to_string(),
-            "  if (arg0 == null) {".to_string(),
-            "    return arg1;".to_string(),
-            "  }".to_string(),
-            "  arg0 = arg1;".to_string(),
-            "  if (arg0 == null) {".to_string(),
-            "    return arg2;".to_string(),
-            "  }".to_string(),
-            "}".to_string(),
-        ];
-
-    emitter.compact_lines();
-    let out = emitter.lines.join("\n");
-    assert!(
-        out.matches("if (arg0 == null) {").count() >= 2,
-        "second null-check must stay when variable is reassigned:\n{out}"
-    );
-}
-
-#[test]
-fn unwraps_single_iteration_while_without_continue() {
+fn unwraps_single_iteration_while_and_drops_its_trailing_break() {
     let ir = FunctionIr {
         function_id: 23,
         name: "loopWrapper".to_string(),

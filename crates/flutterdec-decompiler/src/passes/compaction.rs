@@ -373,94 +373,6 @@ impl<'a> FuncEmitter<'a> {
                         }
                     }
 
-                    let cur_indent = Self::leading_indent(cur);
-                    if let Some(id) = Self::null_checked_ident(cur_trim) {
-                        if let Some(first_end) = Self::find_block_end(&self.lines, i) {
-                            let mut first_else = first_end + 1;
-                            while first_else < self.lines.len()
-                                && self.lines[first_else].trim().is_empty()
-                            {
-                                first_else += 1;
-                            }
-                            let first_has_else = first_else < self.lines.len()
-                                && self.lines[first_else].trim() == "else {";
-                            if !first_has_else
-                                && Self::block_terminates_at_top_level(
-                                    &self.lines,
-                                    i + 1,
-                                    first_end,
-                                )
-                            {
-                                let mut rewritten = false;
-                                let mut scan = first_end + 1;
-                                while scan < self.lines.len() {
-                                    let line = &self.lines[scan];
-                                    let t = line.trim();
-                                    if t.is_empty() {
-                                        scan += 1;
-                                        continue;
-                                    }
-
-                                    let indent = Self::leading_indent(line);
-                                    if indent < cur_indent {
-                                        break;
-                                    }
-
-                                    if Self::assigns_ident(line, &id) {
-                                        break;
-                                    }
-
-                                    if indent == cur_indent
-                                        && t.starts_with("if (")
-                                        && t.ends_with(") {")
-                                        && Self::null_checked_ident(t).as_deref() == Some(&id)
-                                    {
-                                        if let Some(second_end) =
-                                            Self::find_block_end(&self.lines, scan)
-                                        {
-                                            for idx in i..scan {
-                                                out.push(self.lines[idx].clone());
-                                            }
-
-                                            let mut second_else = second_end + 1;
-                                            while second_else < self.lines.len()
-                                                && self.lines[second_else].trim().is_empty()
-                                            {
-                                                second_else += 1;
-                                            }
-                                            if second_else < self.lines.len()
-                                                && self.lines[second_else].trim() == "else {"
-                                            {
-                                                if let Some(second_else_end) =
-                                                    Self::find_block_end(&self.lines, second_else)
-                                                {
-                                                    for idx in second_else + 1..second_else_end {
-                                                        out.push(Self::dedent_once(
-                                                            &self.lines[idx],
-                                                        ));
-                                                    }
-                                                    i = second_else_end + 1;
-                                                } else {
-                                                    i = second_end + 1;
-                                                }
-                                            } else {
-                                                i = second_end + 1;
-                                            }
-                                            changed = true;
-                                            rewritten = true;
-                                            break;
-                                        }
-                                    }
-
-                                    scan += 1;
-                                }
-                                if rewritten {
-                                    continue;
-                                }
-                            }
-                        }
-                    }
-
                     if let Some(then_end) = Self::find_block_end(&self.lines, i) {
                         let mut else_start = then_end + 1;
                         while else_start < self.lines.len()
@@ -539,16 +451,6 @@ impl<'a> FuncEmitter<'a> {
                         changed = true;
                         continue;
                     }
-                }
-
-                if cur_trim == "return null;"
-                    && out
-                        .last()
-                        .is_some_and(|p: &String| p.trim() == "return null;")
-                {
-                    i += 1;
-                    changed = true;
-                    continue;
                 }
 
                 if Self::is_terminal_statement(cur_trim) {
