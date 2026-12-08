@@ -29,6 +29,8 @@ pub(super) struct SelectorFallbackEntry {
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct CallFallbackSummary {
     pub(super) dynamic_call: usize,
+    /// Kept key name: counts `dispatchTarget(...)` calls whose target the lifter
+    /// never recorded, which is what `dispatch.invoke(...)` used to print.
     pub(super) dispatch_invoke: usize,
     pub(super) dispatch_target_invoke: usize,
     pub(super) generic_invoke: usize,
@@ -152,21 +154,20 @@ pub(super) fn collect_call_fallback_summary(pseudo: &[PseudocodeArtifact]) -> Ca
             if line.contains("dynamicCall(") {
                 out.dynamic_call += 1;
             }
-            if line.contains("dispatch.invoke(") {
+            if callee == "dispatchTarget" {
                 out.dispatch_invoke += 1;
             }
             if line.contains("indirect via: dispatchTarget")
-                && callee != "dispatch.invoke"
+                && callee != "dispatchTarget"
                 && !callee.starts_with("dispatch.")
-                && (callee.ends_with(".invoke")
-                    || (!line.contains("[selector]")
-                        && !line.contains("selector:")
-                        && !line.contains("target_va:")
-                        && !line.contains("framework:")
-                        && !line.contains("stdlib:")
-                        && !line.contains("runtime:")
-                        && !line.contains("native:")
-                        && !line.contains("package:")))
+                && !line.contains("[selector]")
+                && !line.contains("selector:")
+                && !line.contains("target_va:")
+                && !line.contains("framework:")
+                && !line.contains("stdlib:")
+                && !line.contains("runtime:")
+                && !line.contains("native:")
+                && !line.contains("package:")
             {
                 out.dispatch_target_invoke += 1;
             }

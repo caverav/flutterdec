@@ -1636,7 +1636,7 @@
                 function_id: 2,
                 function_name: "f2".to_string(),
                 source: r#"dynamic f2(dynamic arg0, dynamic arg1, dynamic arg2, dynamic arg3, dynamic arg4, dynamic arg5, dynamic arg6, dynamic arg7) {
-  final t1 = dispatch.invoke(arg0, arg1, arg2, arg3); // indirect via: dispatchTarget
+  final t1 = dispatchTarget(arg0, arg1, arg2, arg3); // indirect via: dispatchTarget
   return t1;
 }"#
                 .to_string(),
@@ -1737,7 +1737,7 @@
             function_id: 1,
             function_name: "f1".to_string(),
             source: r#"dynamic f1(dynamic arg0, dynamic arg1, dynamic arg2, dynamic arg3, dynamic arg4, dynamic arg5, dynamic arg6, dynamic arg7) {
-  final t1 = dispatch.invoke(arg0, arg1, arg2, arg3); // indirect via: dispatchTarget
+  final t1 = dispatchTarget(arg0, arg1, arg2, arg3); // indirect via: dispatchTarget
   final t0 = dispatch.icon(arg0, arg1, arg2, arg3); // selector: icon, indirect via: dispatchTarget, target: dispatchTargetFn
   final t11 = dispatchTargetFn(arg0, arg1, arg2, arg3); // indirect via: dispatchTarget
   final t2 = indirectTarget9(arg0, arg1, arg2, arg3); // indirect via: indirectTarget9

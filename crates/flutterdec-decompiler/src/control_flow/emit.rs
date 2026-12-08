@@ -564,7 +564,10 @@ impl<'a> FuncEmitter<'a> {
                     } else {
                         self.push_line(
                             indent,
-                            &format!("final {} = dispatch.invoke({});{}", tname, args, suffix),
+                            &format!(
+                                "final {} = {}({});{}",
+                                tname, named_target, args, suffix
+                            ),
                         );
                     }
                 } else if named_target == "cachedTarget"

@@ -118,7 +118,7 @@ sequenceDiagram
 - where the model resolves no owner at all, host-side `ProgramHints` can supply a selector or owner; a hint never overrides a model fact
 - if pool metadata carries `target_va` and symbol resolution for that VA is non-generic, indirect callsites can rewrite through that symbol path with `target_va` traceability comments
 - selector extraction ignores file/URI/path-like strings to reduce false-positive selector claims
-- unresolved `dispatchTarget` callsites use callable target form `<resolvedTarget>(...)` when the target expression is known, and otherwise the `dispatch.invoke(...)` fallback to reduce raw `dynamicCall(...)` noise; a library URI in an argument does not supply a semantic invoke path
+- unresolved `dispatchTarget` callsites use callable target form `<resolvedTarget>(...)` when the target expression is known, and otherwise `dispatchTarget(...)` itself, because the lifter never recorded what the register held and nothing in the binary names the callee `invoke`; a library URI in an argument does not supply a semantic invoke path
 - noisy dispatch slot target expressions like `reg21.f0` are normalized behind a readable alias (`dispatchTargetFn`) before unresolved callable calls
 - unresolved generic indirect aliases (for example `indirectTarget9`) now render as callable fallback `<target>(...)` before resorting to raw `dynamicCall(...)`
 - stack-pointer offset arguments print as addresses (`(sp - 0x10)`), while `sp[-0x10]` is the value that slot holds, so a loaded value is never folded back as an address
@@ -864,7 +864,7 @@ The run fails when thresholds are violated.
 `report.json` also includes a `semantic_rewrite` aggregate section with direct/indirect/fallback/target-va-symbol counts and ratios.
 `report.json` also includes a `semantic_intent` aggregate section with framework/stdlib/runtime/native counts, selector-tagged count, and constructor-call count.
 `report.json` also includes `selector_fallback` diagnostics with total/unique unresolved selector fallback counts (always 0 since the selector fallback was removed), top selector names, and sample call lines.
-`report.json` also includes `call_fallback` diagnostics for `dynamicCall(...)`, `dispatch.invoke(...)`, `dispatchTarget` non-dispatch fallback call forms (`<target>(...)`), and generic `indirectTargetN(...)` fallback forms.
+`report.json` also includes `call_fallback` diagnostics for `dynamicCall(...)`, `dispatchTarget(...)` calls whose target the lifter never recorded (reported under the unchanged `dispatch_invoke` key), `dispatchTarget` non-dispatch fallback call forms (`<target>(...)`), and generic `indirectTargetN(...)` fallback forms.
 `report.json` also includes `bootflow_discovery` diagnostics with deterministic categorized candidates (`main`, `runapp`, `deeplink`, `activity`, `bootstrap`) sourced from adapter metadata and selector evidence.
 Activity/bootstrap candidate synthesis is context-aware (owner/library gating), and overlapping category hits with the same target/selector are deduplicated.
 `report.json` also includes `android_manifest` diagnostics (APK inputs): parse mode (`binary_axml` or heuristic fallback), per-signal confidence (`high`/`medium`/`low`), launcher/deeplink flags, manifest activity candidates, deeplink entries, parse errors, and the number of manifest-derived synthetic bootflow hints injected into the model.
