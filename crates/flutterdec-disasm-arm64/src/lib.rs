@@ -1353,6 +1353,9 @@ fn resolvable_pool_geometry(model: &ProgramModel) -> Option<PoolGeometry> {
     }
 }
 
+/// The third value is how many model functions were handed to the decoder, each
+/// counted once.
+//
 // Eight parameters, all of them independent inputs a caller genuinely chooses:
 // bundling them into a struct would move the same list one level down without
 // making any call site clearer.
@@ -1366,9 +1369,14 @@ pub fn disassemble_program_with_priorities_and_package_hints(
     max_functions: Option<usize>,
     preferred_packages: &[String],
     seed_bootflow_categories: bool,
-) -> (Vec<FunctionDisassembly>, Vec<FunctionPriorityBreakdown>) {
+) -> (
+    Vec<FunctionDisassembly>,
+    Vec<FunctionPriorityBreakdown>,
+    usize,
+) {
     let mut out = Vec::new();
     let mut priorities = Vec::new();
+    let mut attempted = HashSet::new();
     let cs = build_capstone();
     let pool_geometry = resolvable_pool_geometry(model);
     let ranked = rank_candidates(
@@ -1407,6 +1415,7 @@ pub fn disassemble_program_with_priorities_and_package_hints(
             else {
                 continue;
             };
+            attempted.insert(candidate.index);
             if let Some(d) = decode_function(
                 model,
                 candidate.func,
@@ -1451,6 +1460,7 @@ pub fn disassemble_program_with_priorities_and_package_hints(
                 deferred.push(candidate);
                 continue;
             }
+            attempted.insert(candidate.index);
             if let Some(d) = decode_function(
                 model,
                 candidate.func,
@@ -1476,6 +1486,7 @@ pub fn disassemble_program_with_priorities_and_package_hints(
             if selected_entry_vas.contains(&candidate.entry_va()) {
                 continue;
             }
+            attempted.insert(candidate.index);
             if let Some(d) = decode_function(
                 model,
                 candidate.func,
@@ -1491,6 +1502,7 @@ pub fn disassemble_program_with_priorities_and_package_hints(
         }
     } else {
         for candidate in ranked {
+            attempted.insert(candidate.index);
             if let Some(d) = decode_function(
                 model,
                 candidate.func,
@@ -1505,7 +1517,7 @@ pub fn disassemble_program_with_priorities_and_package_hints(
         }
     }
 
-    (out, priorities)
+    (out, priorities, attempted.len())
 }
 
 pub fn disassemble_program_with_priorities(
@@ -1516,7 +1528,7 @@ pub fn disassemble_program_with_priorities(
     focus_prefix: Option<&str>,
     max_functions: Option<usize>,
 ) -> (Vec<FunctionDisassembly>, Vec<FunctionPriorityBreakdown>) {
-    disassemble_program_with_priorities_and_package_hints(
+    let (out, priorities, _) = disassemble_program_with_priorities_and_package_hints(
         model,
         hints,
         iso_instr,
@@ -1525,7 +1537,8 @@ pub fn disassemble_program_with_priorities(
         max_functions,
         &[],
         true,
-    )
+    );
+    (out, priorities)
 }
 
 #[cfg(test)]
@@ -2244,7 +2257,7 @@ mod tests {
         let bytes = vec![
             0xc0, 0x03, 0x5f, 0xd6, 0xc0, 0x03, 0x5f, 0xd6, 0xc0, 0x03, 0x5f, 0xd6,
         ];
-        let (d, _) = disassemble_program_with_priorities_and_package_hints(
+        let (d, _, _) = disassemble_program_with_priorities_and_package_hints(
             &model,
             &hints,
             &bytes,
@@ -2261,6 +2274,41 @@ mod tests {
         assert!(
             !selected.contains(&0x5308),
             "deeplink target should only be forced when bootflow seeding is enabled: {selected:?}"
+        );
+    }
+
+    #[test]
+    fn counts_a_function_the_capped_selection_tried_and_failed_to_decode() {
+        // Both functions score and size the same, so the index tie-break ranks
+        // 0x9000 first. It takes the one budgeted slot, falls outside the
+        // instruction bytes, and the next-ranked function takes the slot it
+        // freed - a failure the attempted total still has to report.
+        let model = test_model(
+            vec![],
+            vec![],
+            vec![fun(0, None, None, 0x9000, 4), fun(1, None, None, 0x1000, 4)],
+            ordinal_pool(vec![]),
+        );
+        let hints = program_hints(vec![]);
+        let bytes = vec![0xc0, 0x03, 0x5f, 0xd6];
+        let (d, _, attempted) = disassemble_program_with_priorities_and_package_hints(
+            &model,
+            &hints,
+            &bytes,
+            0x1000,
+            None,
+            Some(1),
+            &[],
+            false,
+        );
+        assert_eq!(d.len(), 1);
+        assert_eq!(
+            d[0].entry_va, 0x1000,
+            "the decodable function took the slot"
+        );
+        assert_eq!(
+            attempted, 2,
+            "the function that failed to decode was still handed to the decoder"
         );
     }
 
