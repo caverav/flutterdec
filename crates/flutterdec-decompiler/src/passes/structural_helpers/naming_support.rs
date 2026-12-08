@@ -140,39 +140,10 @@ impl<'a> FuncEmitter<'a> {
         idx
     }
 
-    pub(super) fn minus_one_idents(line: &str) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut start = 0usize;
-        while let Some(rel) = line[start..].find(" - 1)") {
-            let idx = start + rel;
-            let prefix = &line[..idx];
-            if let Some(lp) = prefix.rfind('(') {
-                let ident = prefix[lp + 1..].trim();
-                if !ident.is_empty()
-                    && ident.chars().all(Self::is_ident_char)
-                    && ident
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-                {
-                    out.push(ident.to_string());
-                }
-            }
-            start = idx + " - 1)".len();
-        }
-        out
-    }
-
     pub(super) fn name_taken(lines: &[String], name: &str) -> bool {
         lines
                     .iter()
                     .any(|line| crate::code_before_annotation(line).contains(name))
-    }
-
-    pub(super) fn identifier_assigned(lines: &[String], ident: &str) -> bool {
-        lines
-                    .iter()
-                    .any(|line| Self::assigns_ident(crate::code_before_annotation(line), ident))
     }
 
     pub(super) fn infer_declared_types_from_context(

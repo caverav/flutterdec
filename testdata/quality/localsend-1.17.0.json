@@ -20,7 +20,7 @@
   "target_va_symbol_calls": 0,
   "block_helper_refs": 0,
   "raw_arg_name_refs": 0,
-  "raw_register_name_refs": 140373,
+  "raw_register_name_refs": 140538,
   "placeholder_cond_markers": 0,
   "omitted_path_markers": 0,
   "loop_backedge_markers": 0

@@ -33,37 +33,48 @@ fn collapses_nested_guarded_returns_inside_if_body() {
 }
 
 #[test]
-fn extracts_repeated_minus_one_expression_alias() {
-    let ir = FunctionIr {
-        function_id: 37,
-        name: "minusOneAlias".to_string(),
-        entry_va: 0x16000,
-        blocks: Vec::new(),
+fn repeated_register_arithmetic_is_not_hoisted_into_one_alias() {
+    // `x1` is not recovered, so every read renders as `reg1`, and each call
+    // clobbers it. One function-top `final int reg1Minus1` would state that the
+    // reads after the second call saw the value the first two did.
+    let call = |va: u64| LlirInstr {
+        va,
+        op: IROp::Call,
+        src: "bl #0x9000".to_string(),
+        target: "0x9000".to_string(),
     };
-    let symbols = HashMap::new();
-    let mut emitter = FuncEmitter::new(&ir, &symbols);
-    emitter.lines = vec![
-            "dynamic minusOneAlias(dynamic receiver, dynamic param1, dynamic param2, int value3, dynamic param4, dynamic param5, dynamic param6, dynamic param7) {".to_string(),
-            "  if ((value3 - 1) > 0x20) {".to_string(),
-            "    return (value3 - 1);".to_string(),
-            "  }".to_string(),
-            "  if ((value3 - 1) == 0x20) {".to_string(),
-            "    return (value3 - 1);".to_string(),
-            "  }".to_string(),
-            "  return (value3 - 1);".to_string(),
-            "}".to_string(),
-        ];
-
-    emitter.extract_minus_one_aliases();
-    let out = emitter.lines.join("\n");
-    assert!(
-        out.contains("final int codePoint = (value3 - 1);"),
-        "repeated minus-one expression should be aliased:\n{out}"
-    );
+    let ir = FunctionIr {
+        function_id: 41,
+        name: "clobberedRegister".to_string(),
+        entry_va: 0x11000,
+        blocks: vec![blk(
+            0,
+            0x11000,
+            vec![
+                call(0x11000),
+                stmt(0x11004, "sub x9, x1, #1"),
+                stmt(0x11008, "stur x9, [x2, #7]"),
+                stmt(0x1100c, "sub x9, x1, #1"),
+                stmt(0x11010, "stur x9, [x2, #15]"),
+                call(0x11014),
+                stmt(0x11018, "sub x9, x1, #1"),
+                stmt(0x1101c, "stur x9, [x2, #23]"),
+                stmt(0x11020, "sub x9, x1, #1"),
+                stmt(0x11024, "stur x9, [x2, #31]"),
+                ret(0x11028),
+            ],
+            vec![],
+        )],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
     assert_eq!(
-        out.matches("(value3 - 1)").count(),
-        1,
-        "all repeated occurrences should use alias after declaration:\n{out}"
+        out.matches("(reg1 - 1)").count(),
+        4,
+        "every read of the register should render as itself:\n{out}"
+    );
+    assert!(
+        !out.contains("Minus1"),
+        "arithmetic on an unrecovered register must not become a named alias:\n{out}"
     );
 }
 

@@ -4,19 +4,6 @@ pub(crate) fn sort_rename_pairs(pairs: &mut [(String, String)]) {
     pairs.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
 }
 
-/// Order the minus-one alias candidates before they are turned into named locals.
-///
-/// Most frequent first, so the alias budget goes to the identifiers that appear most,
-/// then lexicographic to make the order total. The second key is load-bearing for the
-/// same reason as `sort_rename_pairs`, and worse here: the candidates arrive from a
-/// `HashMap` whose iteration order is seeded per process, and `sort_unstable_by` does not
-/// even preserve that order for equal keys. With frequency as the only key, two idents
-/// sharing a count were emitted in an arbitrary order, so `reg8Minus1` and `reg9Minus1`
-/// swapped declarations between runs while every counter stayed identical.
-pub(crate) fn sort_alias_candidates(candidates: &mut [(String, usize)]) {
-    candidates.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-}
-
 impl<'a> FuncEmitter<'a> {
     fn alias_repeated_stack_slots(&mut self) {
         if self.lines.len() < 3 {
@@ -272,69 +259,6 @@ impl<'a> FuncEmitter<'a> {
             "poolStr".to_string()
         } else {
             format!("poolStr{}", digits)
-        }
-    }
-
-    pub(super) fn extract_minus_one_aliases(&mut self) {
-        if self.lines.len() < 3 {
-            return;
-        }
-
-        let mut counts: HashMap<String, usize> = HashMap::new();
-        for line in &self.lines {
-                    for ident in Self::minus_one_idents(crate::code_before_annotation(line)) {
-                        *counts.entry(ident).or_insert(0) += 1;
-                    }
-                }
-
-        let mut candidates: Vec<(String, usize)> = counts
-            .into_iter()
-            .filter(|(_, count)| *count >= 4)
-            .collect();
-        sort_alias_candidates(&mut candidates);
-        if candidates.is_empty() {
-            return;
-        }
-
-        let insert_idx = Self::prelude_insert_index(&self.lines);
-        let mut inserts = Vec::new();
-        for (ident, _) in candidates {
-            if Self::identifier_assigned(&self.lines, &ident) {
-                continue;
-            }
-            let pattern = format!("({ident} - 1)");
-            if !self.lines.iter().any(|l| l.contains(&pattern)) {
-                continue;
-            }
-
-            let base = if ident.starts_with("value") {
-                "codePoint".to_string()
-            } else {
-                format!("{ident}Minus1")
-            };
-            let mut alias = base.clone();
-            let mut n = 2usize;
-            while Self::name_taken(&self.lines, &alias)
-                || inserts.iter().any(|l: &String| l.contains(&alias))
-            {
-                alias = format!("{base}{n}");
-                n += 1;
-            }
-
-            let mut replaced = false;
-            for line in &mut self.lines {
-                if line.contains(&pattern) {
-                    *line = line.replace(&pattern, &alias);
-                    replaced = true;
-                }
-            }
-            if replaced {
-                inserts.push(format!("  final int {alias} = ({ident} - 1);"));
-            }
-        }
-
-        if !inserts.is_empty() {
-            self.lines.splice(insert_idx..insert_idx, inserts);
         }
     }
 
