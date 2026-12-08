@@ -1795,10 +1795,9 @@ impl<'a> FuncEmitter<'a> {
     /// real drop of the same register while the annotation it labels was emitted at
     /// another block entirely, and every check that reads only the audit passes.
     ///
-    /// The coordinate is deliberately not recorded here, for the same reason the
-    /// join rows do not carry one: a program-level rewrite still runs over the
-    /// finished source and can move text on an annotated line. Rows go out in
-    /// ascending output order, which is what lets that search stay monotonic.
+    /// The coordinate is not recorded here, as for the join rows: it is derived
+    /// from the finished source. Rows go out in ascending output order, which is
+    /// what lets that search stay monotonic.
     fn record_loop_entry_annotation_provenance(&mut self, inserts: &[PlannedJoinAnnotation]) {
         if !annotation_provenance_wanted() {
             return;
@@ -1866,11 +1865,9 @@ impl<'a> FuncEmitter<'a> {
     /// that reads only the audit passes. Taken off the anchor, that mismatch
     /// cannot be expressed.
     ///
-    /// The coordinate is deliberately not recorded here. A program-level rewrite
-    /// still runs over the finished source and can move text on an annotated
-    /// line, so it is derived from the artifact afterwards by locating the
-    /// rendered span. Records go out in ascending output order, which is what lets
-    /// that search stay monotonic.
+    /// The coordinate is not recorded here; it is derived from the finished
+    /// artifact by locating the rendered span. Records go out in ascending output
+    /// order, which is what lets that search stay monotonic.
     fn record_join_annotation_provenance(&mut self, inserts: &[PlannedJoinAnnotation]) {
         if !annotation_provenance_wanted() {
             return;
