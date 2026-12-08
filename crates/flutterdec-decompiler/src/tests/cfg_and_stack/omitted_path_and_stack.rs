@@ -653,6 +653,232 @@ fn a_structured_join_with_disagreeing_stack_pointers_leaves_it_unnamed() {
     );
 }
 
+/// Agreeing entries, but the latch pushes a frame it never pops: x15 at the
+/// header is SP-0x10 on the first iteration and 0x10 lower on each later one.
+#[test]
+fn a_loop_whose_body_moves_the_stack_pointer_leaves_the_header_unnamed() {
+    let mut ir = loop_header_stack_pointer_ir("sub x15, x15, #0x10", "sub x15, x15, #0x10");
+    ir.blocks[4] = blk(4, 0xc008, vec![stmt(0xc008, "sub x15, x15, #0x10")], vec![3]);
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("while (true) {"),
+        "the header structures as a loop:\n{out}"
+    );
+    assert!(
+        out.contains("reg15.f8 = reg0;"),
+        "the back edge leaves x15 lower each iteration, so no slot is named:\n{out}"
+    );
+}
+
+/// One entry path, so the entry agrees with itself; the latch still moves x15,
+/// and the loop exits after any iteration.
+#[test]
+fn a_single_entry_loop_whose_body_moves_the_stack_pointer_names_no_slot() {
+    let ir = FunctionIr {
+        function_id: 36,
+        name: "loopMovesStackPointer".to_string(),
+        entry_va: 0xe000,
+        blocks: vec![
+            blk(0, 0xe000, vec![stmt(0xe000, "sub x15, x15, #0x10")], vec![1]),
+            blk(
+                1,
+                0xe004,
+                vec![stmt(0xe004, "str x0, [x15, #8]"), cbz(0xe008, "x3", 0xf000)],
+                vec![2, 3],
+            ),
+            blk(2, 0xe00c, vec![stmt(0xe00c, "sub x15, x15, #0x10")], vec![1]),
+            blk(
+                3,
+                0xf000,
+                vec![stmt(0xf000, "str x1, [x15, #8]"), ret(0xf004)],
+                Vec::new(),
+            ),
+        ],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("while (true) {"),
+        "the header structures as a loop:\n{out}"
+    );
+    assert!(
+        out.contains("reg15.f8 = reg0;"),
+        "the header names no slot:\n{out}"
+    );
+    assert!(
+        out.contains("reg15.f8 = slot0;"),
+        "nor does the block after the loop:\n{out}"
+    );
+}
+
+/// The body pushes a frame for a call and pops it again before the back edge,
+/// so x15 is at the header's entry address on every iteration and the header's
+/// store names its slot. A rule that dropped the name on any x15 write in the
+/// loop would cost it here.
+#[test]
+fn a_loop_whose_body_pushes_and_pops_around_a_call_keeps_the_header_named() {
+    let ir = FunctionIr {
+        function_id: 38,
+        name: "loopBalancedFrame".to_string(),
+        entry_va: 0x10000,
+        blocks: vec![
+            blk(0, 0x10000, vec![stmt(0x10000, "sub x15, x15, #0x10")], vec![1]),
+            blk(
+                1,
+                0x10004,
+                vec![
+                    stmt(0x10004, "str x0, [x15, #8]"),
+                    cbz(0x10008, "x3", 0x11000),
+                ],
+                vec![2, 3],
+            ),
+            blk(
+                2,
+                0x1000c,
+                vec![
+                    stmt(0x1000c, "stp x29, x30, [x15, #-0x10]!"),
+                    LlirInstr {
+                        va: 0x10010,
+                        op: IROp::Call,
+                        src: "bl #0x2345".to_string(),
+                        target: "0x2345".to_string(),
+                    },
+                    stmt(0x10014, "ldp x29, x30, [x15], #0x10"),
+                ],
+                vec![1],
+            ),
+            blk(
+                3,
+                0x11000,
+                vec![stmt(0x11000, "str x1, [x15, #8]"), ret(0x11004)],
+                Vec::new(),
+            ),
+        ],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("while (true) {"),
+        "the header structures as a loop:\n{out}"
+    );
+    assert!(
+        out.contains("sp[-8] = reg0;"),
+        "the push is popped before the back edge, so the header names its slot:\n{out}"
+    );
+    assert!(
+        out.contains("sp[-8] = reg1;"),
+        "and the loop leaves x15 where it found it:\n{out}"
+    );
+}
+
+/// The latch restores x15, but the header branches out of the loop while it is
+/// still lowered, so the path that leaves the loop holds no address the entries
+/// do: the block after the loop names no slot.
+#[test]
+fn a_loop_that_leaves_the_stack_pointer_lowered_keeps_no_name() {
+    let ir = FunctionIr {
+        function_id: 39,
+        name: "loopLoweredOnExit".to_string(),
+        entry_va: 0x12000,
+        blocks: vec![
+            blk(0, 0x12000, vec![stmt(0x12000, "sub x15, x15, #0x10")], vec![1]),
+            blk(
+                1,
+                0x12004,
+                vec![
+                    stmt(0x12004, "str x0, [x15, #8]"),
+                    stmt(0x12008, "sub x15, x15, #8"),
+                    cbz(0x1200c, "x3", 0x13000),
+                ],
+                vec![2, 3],
+            ),
+            blk(2, 0x12010, vec![stmt(0x12010, "add x15, x15, #8")], vec![1]),
+            blk(
+                3,
+                0x13000,
+                vec![stmt(0x13000, "str x1, [x15, #8]"), ret(0x13004)],
+                Vec::new(),
+            ),
+        ],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("while (true) {"),
+        "the header structures as a loop:\n{out}"
+    );
+    assert!(
+        out.contains("reg15.f8 = slot0;"),
+        "the exit edge leaves x15 8 lower than the entries, so it names no slot:\n{out}"
+    );
+}
+
+/// The outer latch is balanced, but the inner loop pushes a frame on every
+/// iteration and never pops it, so after the first outer iteration the outer
+/// header's x15 is lower by 0x10 per inner iteration run so far.
+#[test]
+fn an_inner_loop_that_moves_the_stack_pointer_leaves_the_outer_header_unnamed() {
+    let ir = FunctionIr {
+        function_id: 40,
+        name: "nestedLoopMovesStackPointer".to_string(),
+        entry_va: 0x14000,
+        blocks: vec![
+            blk(0, 0x14000, vec![stmt(0x14000, "sub x15, x15, #0x10")], vec![1]),
+            blk(
+                1,
+                0x14004,
+                vec![
+                    stmt(0x14004, "str x0, [x15, #8]"),
+                    cbz(0x14008, "x3", 0x15000),
+                ],
+                vec![2, 5],
+            ),
+            blk(2, 0x1400c, vec![cbz(0x1400c, "x4", 0x14100)], vec![3, 4]),
+            blk(3, 0x14010, vec![stmt(0x14010, "sub x15, x15, #0x10")], vec![2]),
+            blk(4, 0x14100, vec![stmt(0x14100, "sub x3, x3, #1")], vec![1]),
+            blk(
+                5,
+                0x15000,
+                vec![stmt(0x15000, "str x1, [x15, #8]"), ret(0x15004)],
+                Vec::new(),
+            ),
+        ],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(out.contains("while (true) {"), "the loops structure:\n{out}");
+    assert!(
+        out.contains("reg15.f8 = reg0;"),
+        "the inner back edge leaves x15 lower, so the outer header names no slot:\n{out}"
+    );
+    assert!(
+        out.contains("reg15.f8 = slot0;"),
+        "nor does the block after the loops:\n{out}"
+    );
+}
+
+/// An if/else whose arms push different amounts, both landing on a loop header
+/// that stores through x15 and is closed by a latch back edge.
+fn loop_header_stack_pointer_ir(taken: &str, not_taken: &str) -> FunctionIr {
+    FunctionIr {
+        function_id: 33,
+        name: "loopHeaderStackPointer".to_string(),
+        entry_va: 0xa000,
+        blocks: vec![
+            blk(0, 0xa000, vec![cbz(0xa000, "x1", 0xb000)], vec![1, 2]),
+            blk(1, 0xa004, vec![stmt(0xa004, taken)], vec![3]),
+            blk(2, 0xb000, vec![stmt(0xb000, not_taken)], vec![3]),
+            blk(
+                3,
+                0xc000,
+                vec![
+                    stmt(0xc000, "str x0, [x15, #8]"),
+                    cbz(0xc004, "x3", 0xd000),
+                ],
+                vec![4, 5],
+            ),
+            blk(4, 0xc008, vec![stmt(0xc008, "sub x3, x3, #1")], vec![3]),
+            blk(5, 0xd000, vec![ret(0xd000)], Vec::new()),
+        ],
+    }
+}
+
 /// A value loaded from a stack slot is that slot's contents, not an address.
 /// Both used to print `sp[N]`, so the next dereference folded the loaded value
 /// as an address: `ldr x0, [x15]; ldur x4, [x0, #-1]` printed `sp[-0x29]`, a
