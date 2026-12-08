@@ -29,7 +29,11 @@ impl<'a> FuncEmitter<'a> {
         let insert_idx = Self::prelude_insert_index(&self.lines);
         let mut inserts = Vec::new();
         for slot in candidates {
-            if Self::stack_slot_is_written(&self.lines, &slot) {
+            // Below the entry stack pointer a slot holds nothing until this
+            // function writes it, so its read cannot move to the prelude. The
+            // written check below misses writes that do not print as `sp[N] =`,
+            // such as a skipped frame record push.
+            if slot.starts_with('-') || Self::stack_slot_is_written(&self.lines, &slot) {
                 continue;
             }
             let needle = format!("sp[{slot}]");
@@ -176,12 +180,7 @@ impl<'a> FuncEmitter<'a> {
     }
 
     fn stack_slot_alias_base(slot: &str) -> String {
-        let token = slot.trim();
-        if let Some(rest) = token.strip_prefix('-') {
-            format!("stackSlotNeg{}", rest.to_ascii_lowercase())
-        } else {
-            format!("stackSlot{}", token.to_ascii_lowercase())
-        }
+        format!("stackSlot{}", slot.trim().to_ascii_lowercase())
     }
 
     fn pool_mapped_literals(line: &str) -> Vec<String> {

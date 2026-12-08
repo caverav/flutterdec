@@ -172,15 +172,10 @@ impl<'a> FuncEmitter<'a> {
         cur
     }
 
-    fn normalize_stack_slot_expr(expr: &str) -> Option<String> {
-        let trimmed = expr.trim();
-        let (base, off) = parse_stack_base_offset(trimmed)?;
-        if off == 0 && trimmed == base {
-            return None;
-        }
-        Some(format!("{base}[{}]", fmt_int(off)))
-    }
-
+    /// A stack base is an address, so folding an offset onto it names the slot
+    /// that address reaches. A value loaded from a slot does not parse here:
+    /// `sp[-0x28]` is contents, and folding onto it produced a slot no store
+    /// touches.
     pub(super) fn field_expr(base: &str, off: i64) -> String {
         if let Some((stack_base, stack_off)) = parse_stack_base_offset(base) {
             return format!("{stack_base}[{}]", fmt_int(stack_off + off));
@@ -361,9 +356,6 @@ impl<'a> FuncEmitter<'a> {
         s = normalize_pool_page_field_exprs(&s);
         s = Self::simplify_wrapped_member_accesses(&s);
         s = Self::simplify_wrapped_if_condition(&s);
-        if let Some(stack_slot) = Self::normalize_stack_slot_expr(&s) {
-            s = stack_slot;
-        }
         s
     }
 }

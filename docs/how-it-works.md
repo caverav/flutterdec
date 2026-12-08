@@ -131,8 +131,8 @@ sequenceDiagram
 - unresolved `dispatchTarget` callsites prefer semantic library invoke names when URI evidence exists (for example `flutter.widgets.invoke(...)` or `spotube.models.connect.load.invoke(...)`), otherwise use callable target form `<resolvedTarget>(...)` when the target expression is known, and only then use `dispatch.invoke(...)` fallback to reduce raw `dynamicCall(...)` noise
 - noisy dispatch slot target expressions like `reg21.f0` are normalized behind a readable alias (`dispatchTargetFn`) before unresolved callable calls
 - unresolved generic indirect aliases (for example `indirectTarget9`) now render as callable fallback `<target>(...)` before resorting to raw `dynamicCall(...)`
-- stack-pointer offset arguments are normalized to slot notation (`sp[-0x10]`) so call arguments stay readable
-- repeated read-only stack slots can be hoisted into named locals (for example `stackSlotNeg0x10`) to reduce repeated stack-offset noise
+- stack-pointer offset arguments print as addresses (`(sp - 0x10)`), while `sp[-0x10]` is the value that slot holds, so a loaded value is never folded back as an address
+- repeated read-only stack slots can be hoisted into named locals (for example `stackSlot8`) to reduce repeated stack-offset noise; the hoist covers only slots at or above the entry stack pointer (incoming arguments), since a slot below it has no contents until this function writes it
 - wrapped member-access chains are normalized to cleaner dotted form when safe (for example `((((obj.f7)).f23)).f7` -> `obj.f7.f23.f7`)
 - canonical names derived from adapter class/library ownership can deterministically label Flutter framework calls (`framework:flutter.*`), Dart stdlib calls (`stdlib:dart.*`), and package-owned calls (`package:*`)
 - argument/local declaration typing uses deterministic context from semantic call ownership and literal assignments, allowing concrete types like `flutter.widgets.State`, `dart.async.Future`, `String`, and `bool` instead of defaulting to `dynamic`
@@ -797,7 +797,7 @@ Recent readability features include:
 - semantic register aliases:
   - `returnAddress`, `framePointer`
 - stack slot notation:
-  - `sp[-8]`, `sp[8]`
+  - an address reads `(sp - 0x10)`; `sp[-0x10]` is the value stored in that slot
   - stack-derived base expressions collapse to indexed slots (`((sp - 0x30)).f0` to `sp[-0x30]`)
 - arithmetic simplification:
   - `(null + 0x20)` to `0x20`

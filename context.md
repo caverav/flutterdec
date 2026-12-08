@@ -268,8 +268,8 @@ Current scope:
 - selector coverage now also includes additional deterministic Flutter observer/scheduler/navigation APIs (for example `didPushRouteInformation`, `handleCommitBackGesture`, `scheduleWarmUpFrame`, `restorablePushNamed`) plus broader async/core/typed-data standard selectors (for example `scheduleMicrotask`, `runtimeType`, `setInt64`, `getFloat64x2`)
 - runtime helper selectors such as `yieldStarIterable` are now tagged and rewritten to readable runtime semantic paths
 - VM-internal selector constructors such as `_Closure` and `_TypeParameter` now rewrite to runtime semantic constructor paths
-- standalone stack-pointer offset arguments now normalize to slot notation (`sp[-0x10]`) instead of raw arithmetic (`(sp - 0x10)`)
-- repeated read-only stack slots now hoist into named locals (for example `stackSlotNeg0x10`) to reduce repeated low-level stack syntax
+- standalone stack-pointer offset arguments now print as addresses (`(sp - 0x10)`) instead of slot notation (`sp[-0x10]`), so an address and the value loaded from it cannot be confused
+- repeated read-only stack slots now hoist into named locals (for example `stackSlot8`), but only slots at or above the entry stack pointer, which hold an incoming argument; a slot below it holds nothing until this function writes it, and the hoist cannot see a write that does not print as `sp[N] =`
 - noisy wrapped field-access chains are now simplified (`((((obj.f7)).f23)).f7` -> `obj.f7.f23.f7`)
 - optional ELF engine fingerprinting to estimate build identity from build-id and marker strings
 - decompile now exposes engine-level analysis profiles (`balanced` and `light`) plus per-feature `--with-*`/`--no-*` toggles for canonical model symbols, pool hints, semantic reporting, and bootflow category seeding to trade throughput vs readability

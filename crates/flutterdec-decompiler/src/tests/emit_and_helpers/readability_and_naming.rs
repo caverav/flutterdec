@@ -708,9 +708,9 @@ fn aliases_repeated_stack_slot_reads() {
     let mut emitter = FuncEmitter::new(&ir, &symbols);
     emitter.lines = vec![
         "dynamic stackSlotAlias(dynamic arg0, dynamic arg1, dynamic arg2, dynamic arg3, dynamic arg4, dynamic arg5, dynamic arg6, dynamic arg7) {".to_string(),
-        "  final t1 = fn_0x10(sp[-0x10], arg1, arg2, arg3);".to_string(),
-        "  final t2 = fn_0x10(sp[-0x10], arg1, arg2, arg3);".to_string(),
-        "  final t3 = fn_0x10(sp[-0x10], arg1, arg2, arg3);".to_string(),
+        "  final t1 = fn_0x10(sp[0x10], arg1, arg2, arg3);".to_string(),
+        "  final t2 = fn_0x10(sp[0x10], arg1, arg2, arg3);".to_string(),
+        "  final t3 = fn_0x10(sp[0x10], arg1, arg2, arg3);".to_string(),
         "  final t4 = fn_0x10(sp[-8], arg1, arg2, arg3);".to_string(),
         "  return t3;".to_string(),
         "}".to_string(),
@@ -719,17 +719,54 @@ fn aliases_repeated_stack_slot_reads() {
     emitter.apply_name_and_type_hints("stackSlotAlias");
     let out = emitter.lines.join("\n");
     assert!(
-        out.contains("final stackSlotNeg0x10 = sp[-0x10];"),
+        out.contains("final stackSlot0x10 = sp[0x10];"),
         "repeated stack slot should be aliased into a prelude local:\n{out}"
     );
     assert!(
-        out.contains("fn_0x10(stackSlotNeg0x10, slot1, slot2, slot3);"),
+        out.contains("fn_0x10(stackSlot0x10, slot1, slot2, slot3);"),
         "stack slot call arguments should use alias:\n{out}"
     );
     assert_eq!(
-        out.matches("sp[-0x10]").count(),
+        out.matches("sp[0x10]").count(),
         1,
         "original stack slot token should remain only in alias declaration:\n{out}"
+    );
+}
+
+/// A slot below the entry stack pointer holds nothing until this function writes
+/// it, so three reads of one are not a value that can be named once at the top:
+/// a skipped frame record push writes the slot without printing `sp[N] =`, which
+/// is exactly what the written check cannot see. fn_0x9620b4 printed
+/// `final stackSlotNeg0x1d0 = sp[-0x1d0];` above the write that fills it.
+#[test]
+fn does_not_alias_a_slot_below_the_entry_stack_pointer() {
+    let ir = FunctionIr {
+        function_id: 215,
+        name: "stackSlotBelowEntrySp".to_string(),
+        entry_va: 0xf638,
+        blocks: Vec::new(),
+    };
+    let symbols = HashMap::new();
+    let mut emitter = FuncEmitter::new(&ir, &symbols);
+    emitter.lines = vec![
+        "dynamic stackSlotBelowEntrySp(dynamic arg0, dynamic arg1, dynamic arg2, dynamic arg3, dynamic arg4, dynamic arg5, dynamic arg6, dynamic arg7) {".to_string(),
+        "  final t1 = fn_0x10(sp[-0x1d0], arg1, arg2, arg3);".to_string(),
+        "  final t2 = fn_0x10(sp[-0x1d0], arg1, arg2, arg3);".to_string(),
+        "  final t3 = fn_0x10(sp[-0x1d0], arg1, arg2, arg3);".to_string(),
+        "  return t3;".to_string(),
+        "}".to_string(),
+    ];
+
+    emitter.apply_name_and_type_hints("stackSlotBelowEntrySp");
+    let out = emitter.lines.join("\n");
+    assert!(
+        !out.contains("stackSlotNeg0x1d0"),
+        "a slot below the entry stack pointer has no value to hoist:\n{out}"
+    );
+    assert_eq!(
+        out.matches("sp[-0x1d0]").count(),
+        3,
+        "every read stays at the site that reads it:\n{out}"
     );
 }
 
