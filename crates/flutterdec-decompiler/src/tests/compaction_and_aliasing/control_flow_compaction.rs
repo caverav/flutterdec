@@ -256,8 +256,80 @@ fn unwraps_single_iteration_while_without_continue() {
         "single-iteration wrappers should be removed:\n{out}"
     );
     assert!(
-        out.contains("if (arg0 == null) {"),
+        !out.contains("break;"),
+        "the break that exited the removed loop must go with it:\n{out}"
+    );
+    assert!(
+        out.contains("  if (arg0 == null) {\n    return arg1;\n  }"),
         "body should remain after unwrap:\n{out}"
+    );
+}
+
+#[test]
+fn keeps_while_wrapper_when_a_nested_break_targets_the_loop() {
+    // A `break;` inside an `if` still leaves this loop, so unwrapping would put
+    // it outside any loop.
+    let ir = FunctionIr {
+        function_id: 48,
+        name: "nestedBreak".to_string(),
+        entry_va: 0x22000,
+        blocks: Vec::new(),
+    };
+    let symbols = HashMap::new();
+    let mut emitter = FuncEmitter::new(&ir, &symbols);
+    emitter.lines = vec![
+            "dynamic nestedBreak(dynamic arg0, dynamic arg1, dynamic arg2, dynamic arg3, dynamic arg4, dynamic arg5, dynamic arg6, dynamic arg7) {".to_string(),
+            "  while (true) {".to_string(),
+            "    if (arg0 == null) {".to_string(),
+            "      break;".to_string(),
+            "    }".to_string(),
+            "    return arg0;".to_string(),
+            "  }".to_string(),
+            "}".to_string(),
+        ];
+
+    emitter.compact_lines();
+    let out = emitter.lines.join("\n");
+    assert!(
+        out.contains("while (true) {"),
+        "a break that leaves the loop must keep it:\n{out}"
+    );
+    assert!(
+        out.contains("    if (arg0 == null) {\n      break;\n    }"),
+        "the guarded break should stay where it is:\n{out}"
+    );
+}
+
+#[test]
+fn unwraps_while_wrapper_when_the_only_break_leaves_an_inner_loop() {
+    let ir = FunctionIr {
+        function_id: 49,
+        name: "innerLoopBreak".to_string(),
+        entry_va: 0x23000,
+        blocks: Vec::new(),
+    };
+    let symbols = HashMap::new();
+    let mut emitter = FuncEmitter::new(&ir, &symbols);
+    emitter.lines = vec![
+            "dynamic innerLoopBreak(dynamic arg0, dynamic arg1, dynamic arg2, dynamic arg3, dynamic arg4, dynamic arg5, dynamic arg6, dynamic arg7) {".to_string(),
+            "  while (true) {".to_string(),
+            "    while (arg0 != null) {".to_string(),
+            "      break;".to_string(),
+            "    }".to_string(),
+            "    return arg0;".to_string(),
+            "  }".to_string(),
+            "}".to_string(),
+        ];
+
+    emitter.compact_lines();
+    let out = emitter.lines.join("\n");
+    assert!(
+        !out.contains("while (true) {"),
+        "the outer wrapper should go:\n{out}"
+    );
+    assert!(
+        out.contains("  while (arg0 != null) {\n    break;\n  }"),
+        "the inner loop keeps its own break:\n{out}"
     );
 }
 

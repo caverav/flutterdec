@@ -181,7 +181,7 @@ Current scope:
 - Android ARM64 static pipeline
 - adapter backed model ingestion
 - IR and pseudo Dart generation with iterative readability passes
-- readability passes now prune dead statements after terminal control flow and unwrap non-retry `while (true)` wrappers when the body already terminates
+- readability passes now prune dead statements after terminal control flow and unwrap non-retry `while (true)` wrappers when the body already terminates and no other `break;` leaves the loop, dropping the trailing `break;` that ended the unwrapped loop
 - optional stripped vs unstripped ELF symbol mapping to recover readable direct-call targets
 - object-pool references are now resolved in the pool's own index space: the disassembler
   converts a PP-relative displacement with `(disp - entries_offset) / word_size` and emits
