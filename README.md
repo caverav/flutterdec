@@ -693,7 +693,10 @@ A call is named only from evidence about the callee: its recovered symbol name, 
 selector offset, or the indirect target expression. A selector-shaped string, a library URI, or pool
 metadata that only appears in a call argument says what the call passes, not what it calls, so it
 never becomes the call name; on an unresolved indirect call it is reported as `selector candidate,
-unverified: <x>`. On Serwalker output for LocalSend 1.17.0 this used to print
+unverified: <x>`. The target expression is read the same way: a pool string it holds is annotated
+(`target: pool[40 /* "_offsetInBytes" */].f8`) and names nothing, a selector stored into a field and
+loaded back as the target names nothing, and only pool metadata carrying an owner class or a library
+names the callee from it. On Serwalker output for LocalSend 1.17.0 this used to print
 `dart.core.contains(..., "contains-task-list") // stdlib:dart.core.contains [selector], was:
 fn_0xc61608`.
 
