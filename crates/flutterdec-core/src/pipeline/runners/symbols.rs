@@ -1,9 +1,7 @@
-use flutterdec_adapter::model::{
-    Function, PoolEntryKind, PoolIndexSpace, ProgramModel, Provenance,
-};
+use flutterdec_adapter::model::{Function, PoolEntryKind, PoolIndexSpace, ProgramModel, Provenance};
 use flutterdec_decompiler::PoolSemanticHint;
 use flutterdec_disasm_arm64::ProgramHints;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct PoolMetadataStats {
@@ -90,12 +88,105 @@ pub(super) fn infer_symbol_name_quality(name: &str) -> SymbolNameQuality {
     }
 }
 
-pub(super) fn collect_symbol_quality_counts(
+/// Names recovered for the model's functions, before any external merge.
+///
+/// Built from the whole model, not from the run's selection: a function inside
+/// the selection can call one the model named outside it, and dropping that name
+/// printed `fn_0x...` for a function whose Dart name was in hand. The selection's
+/// own records own their addresses, named or not, so widening the table cannot
+/// rename a function the run already reports on, and the counters below stay
+/// over the selection.
+#[derive(Debug, Default)]
+pub(super) struct ModelSymbolTable {
+    pub(super) names: HashMap<u64, String>,
+    /// Quality of `names`, keyed the same way.
+    pub(super) quality: HashMap<u64, SymbolNameQuality>,
+    /// Entry addresses of the run's selection, which is what the counters below
+    /// describe.
+    pub(super) selection_vas: HashSet<u64>,
+    /// Selection functions renamed to a canonical `dart_*`/`flutter_*` form.
+    pub(super) canonical_standard_count: usize,
+}
+
+pub(super) fn build_model_symbol_table(
+    model: &ProgramModel,
+    selection: &ProgramModel,
+    canonical_model_symbols: bool,
+) -> ModelSymbolTable {
+    let selection_vas: HashSet<u64> = selection
+        .functions
+        .iter()
+        .map(|f| f.code.start_va)
+        .collect();
+    let mut table = ModelSymbolTable::default();
+    // The selection's records go first and own their addresses, named or not. The
+    // rest of the model only names addresses outside it; at a shared one the first
+    // record wins.
+    let rest = model
+        .functions
+        .iter()
+        .filter(|f| !selection_vas.contains(&f.code.start_va))
+        .map(|f| (f, false));
+    for (f, owns_address) in selection
+        .functions
+        .iter()
+        .map(|f| (f, true))
+        .chain(rest)
+    {
+        let va = f.code.start_va;
+        // A function with no recovered name contributes no symbol. It gets an
+        // address-derived label at emit time instead, so nothing downstream can
+        // mistake `fn_0x1000` for something the snapshot said.
+        let Some(model_name) = f.name_text() else {
+            if owns_address {
+                table.quality.insert(va, SymbolNameQuality::Placeholder);
+            }
+            continue;
+        };
+        let model_quality = f
+            .name
+            .as_ref()
+            .map(|name| symbol_name_quality_from_provenance(name.provenance))
+            .unwrap_or(SymbolNameQuality::Placeholder);
+        let (resolved, resolved_quality) = if canonical_model_symbols {
+            match canonical_standard_model_name(model, f) {
+                Some(canonical) if canonical != model_name => {
+                    if owns_address {
+                        table.canonical_standard_count += 1;
+                    }
+                    (canonical, SymbolNameQuality::Heuristic)
+                }
+                _ => (model_name.to_string(), model_quality),
+            }
+        } else {
+            (model_name.to_string(), model_quality)
+        };
+        if owns_address {
+            table.names.insert(va, resolved);
+            table.quality.insert(va, resolved_quality);
+        } else {
+            table.names.entry(va).or_insert(resolved);
+            table.quality.entry(va).or_insert(resolved_quality);
+        }
+    }
+    table.selection_vas = selection_vas;
+    table
+}
+
+/// Name-quality mix of the functions the run reports on.
+///
+/// The count describes the run, not the whole table, so it is taken over the
+/// addresses the run selected plus the disassembly entries it decoded, which is
+/// what `counted_vas` holds.
+pub(super) fn collect_selected_symbol_quality_counts(
     symbol_quality: &HashMap<u64, SymbolNameQuality>,
+    counted_vas: &HashSet<u64>,
 ) -> SymbolQualityCounts {
     let mut counts = SymbolQualityCounts::default();
-    for quality in symbol_quality.values() {
-        counts.bump(*quality);
+    for va in counted_vas {
+        if let Some(quality) = symbol_quality.get(va) {
+            counts.bump(*quality);
+        }
     }
     counts
 }

@@ -31,14 +31,16 @@ use runners_manifest::{
 #[path = "runners/symbols.rs"]
 mod runners_symbols;
 use runners_symbols::{
-    build_pool_semantic_hints, build_pool_target_symbols,
-    build_pool_value_hints, canonical_standard_model_name, collect_pool_metadata_stats,
-    collect_symbol_quality_counts, merge_symbol_name,
-    symbol_name_quality_from_provenance, SymbolMergeStats, SymbolNameQuality,
-    SymbolQualityCounts,
+    build_model_symbol_table, build_pool_semantic_hints, build_pool_target_symbols,
+    build_pool_value_hints, collect_pool_metadata_stats,
+    collect_selected_symbol_quality_counts, merge_symbol_name, SymbolMergeStats,
+    SymbolNameQuality, SymbolQualityCounts,
 };
 #[cfg(test)]
-use runners_symbols::{is_generic_symbol_name, normalize_external_symbol_name};
+use runners_symbols::{
+    canonical_standard_model_name, is_generic_symbol_name, normalize_external_symbol_name,
+    symbol_name_quality_from_provenance,
+};
 use tempfile::NamedTempFile;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1425,10 +1427,19 @@ pub fn run_decompile(
         (disasm, SplitStats::default())
     };
     let mut ir: Vec<FunctionIr> = build_program_ir(&disasm);
-    let mut symbol_names: HashMap<u64, String> = HashMap::new();
-    let mut symbol_quality: HashMap<u64, SymbolNameQuality> = HashMap::new();
+    // Names come from the whole model, so a call from the selection into the
+    // framework or the stdlib prints the name the model recovered for the callee
+    // instead of `fn_0x...`. The name-quality and canonical-name counters stay
+    // over the selection, which is what the run reports on.
+    let model_symbols = build_model_symbol_table(
+        &model,
+        &selected_model,
+        opt.engine_options.canonical_model_symbols,
+    );
+    let mut symbol_names = model_symbols.names;
+    let mut symbol_quality = model_symbols.quality;
+    let standard_model_symbol_count = model_symbols.canonical_standard_count;
     let mut symbol_merge_stats = SymbolMergeStats::default();
-    let mut standard_model_symbol_count = 0usize;
     // `pool[N]` in the disassembly is a real ObjectPool entry index only when the
     // model claims a hardware index space. An ordinal pool's indexes are
     // positions in the producer's own list, so joining the two would attach
@@ -1457,33 +1468,6 @@ pub fn run_decompile(
         HashMap::new()
     };
 
-    for f in &selected_model.functions {
-        // A function with no recovered name contributes no symbol. It gets an
-        // address-derived label at emit time instead, so nothing downstream can
-        // mistake `fn_0x1000` for something the snapshot said.
-        let Some(model_name) = f.name_text() else {
-            symbol_quality.insert(f.code.start_va, SymbolNameQuality::Placeholder);
-            continue;
-        };
-        let model_quality = f
-            .name
-            .as_ref()
-            .map(|name| symbol_name_quality_from_provenance(name.provenance))
-            .unwrap_or(SymbolNameQuality::Placeholder);
-        let (resolved, resolved_quality) = if opt.engine_options.canonical_model_symbols {
-            match canonical_standard_model_name(&selected_model, f) {
-                Some(canonical) if canonical != model_name => {
-                    standard_model_symbol_count += 1;
-                    (canonical, SymbolNameQuality::Heuristic)
-                }
-                _ => (model_name.to_string(), model_quality),
-            }
-        } else {
-            (model_name.to_string(), model_quality)
-        };
-        symbol_names.insert(f.code.start_va, resolved);
-        symbol_quality.insert(f.code.start_va, resolved_quality);
-    }
     for f in &disasm {
         let Some(name) = f.function_name.clone() else {
             symbol_quality
@@ -1592,7 +1576,13 @@ pub fn run_decompile(
             &mut symbol_merge_stats,
         );
     }
-    let symbol_quality_counts = collect_symbol_quality_counts(&symbol_quality);
+    // The disassembly contributes entry addresses the selection does not have: a
+    // `--split-records` tail is unnamed, and a stub is named later. Counting them
+    // keeps the mix describing every function the run decoded.
+    let mut counted_vas = model_symbols.selection_vas;
+    counted_vas.extend(disasm.iter().map(|f| f.entry_va));
+    let symbol_quality_counts =
+        collect_selected_symbol_quality_counts(&symbol_quality, &counted_vas);
     let pseudo = emit_program_with_runtime_stubs(
         &ir,
         &symbol_names,
