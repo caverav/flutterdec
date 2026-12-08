@@ -247,28 +247,45 @@ impl<'a> FuncEmitter<'a> {
         }
     }
 
-    /// Pre- and post-index addressing writes the base register back, so the
-    /// base no longer holds what it held before the access. The new value is
-    /// the old base plus the displacement, which this lifter does not track,
-    /// so the binding is dropped rather than left describing the old address.
-    fn invalidate_index_writeback(&mut self, ops: &[String]) {
-        let Some(mem) = ops.iter().find(|o| o.trim_start().starts_with('[')) else {
+    /// Track the base a pre- or post-indexed access writes back.
+    ///
+    /// The writeback leaves the base holding the old base plus the displacement,
+    /// which is exactly what an `add`/`sub` on that register would have left, so
+    /// it is bound in the same value form: after `stp x29, x30, [x15, #-0x10]!`
+    /// x15 reads `(sp - 0x10)`, the same value `sub x15, x15, #0x10` binds.
+    /// Dropping the binding instead, as this did, left 17,815 `reg15` reads on
+    /// the LocalSend 1.17.0 sample: x15 is SPREG, so every later access through a
+    /// written-back base lost its slot name.
+    ///
+    /// Which address the access itself reads differs by form - pre-indexed reads
+    /// `base + displacement`, post-indexed the old base - and that is already in
+    /// the operand text the caller rendered before calling here, so only the
+    /// writeback is this function's business.
+    ///
+    /// A base with no binding keeps none. The writeback moves a value this lifter
+    /// cannot follow, so `regN` is the truth and `base + displacement` would be a
+    /// fabricated one. An immediate the parse cannot resolve drops the binding for
+    /// the same reason: the base demonstrably changed, to an unknown value.
+    fn apply_index_writeback(&mut self, ops: &[String]) {
+        let Some((base, displacement)) = index_writeback(ops) else {
             return;
         };
-        // `[x1, #8]!` is pre-index; a displacement operand after the closing
-        // bracket, as in `[x1], #8`, is post-index. Both write the base.
-        let writes_back = mem.trim_end().ends_with('!')
-            || ops
-                .last()
-                .is_some_and(|o| o.trim_start().starts_with('#') && !o.contains('['));
-        if !writes_back {
+        let Some(displacement) = displacement else {
+            self.state.reg_values.remove(&base);
             return;
-        }
-        let inside = mem.trim_start().trim_start_matches('[');
-        let base = inside.split([',', ']']).next().unwrap_or_default().trim();
-        if let Some(reg) = canonical_reg(base) {
-            self.state.reg_values.remove(&reg);
-        }
+        };
+        let Some(current) = self.state.reg_values.get(&base).cloned() else {
+            return;
+        };
+        // `checked_abs` rather than a sign test on `-displacement`: the negation
+        // of `i64::MIN` is not a displacement this can render.
+        let Some(magnitude) = displacement.checked_abs() else {
+            self.state.reg_values.remove(&base);
+            return;
+        };
+        let op = if displacement < 0 { "-" } else { "+" };
+        let value = simplify_bin_expr(current, op, fmt_int(magnitude));
+        self.state.reg_values.insert(base, value);
     }
 
     /// Lift one non-terminator instruction, then retire any pre-call value it
@@ -644,7 +661,7 @@ impl<'a> FuncEmitter<'a> {
                     };
                     self.state.reg_values.insert(dst, value);
                 }
-                self.invalidate_index_writeback(&ops);
+                self.apply_index_writeback(&ops);
             }
             // Load-pair reads two consecutive registers' worth, so the second
             // destination is one register width further along: 8 bytes for an
@@ -673,7 +690,7 @@ impl<'a> FuncEmitter<'a> {
                         None => self.state.reg_values.remove(&dst),
                     };
                 }
-                self.invalidate_index_writeback(&ops);
+                self.apply_index_writeback(&ops);
             }
             "stur" | "str" | "strb" | "sturb" | "strh" | "sturh" if ops.len() >= 2 => {
                 if let Some(target) = self.indexed_expr(&ops[1]) {
@@ -697,7 +714,7 @@ impl<'a> FuncEmitter<'a> {
                         self.push_line(indent, &format!("{} = {};", lhs, rhs));
                     }
                 }
-                self.invalidate_index_writeback(&ops);
+                self.apply_index_writeback(&ops);
             }
             // Every instruction that sets NZCV has to land here. `last_cmp` was
             // written only by `cmp` and cleared only at joins, so a `b.<cc>` or

@@ -710,6 +710,19 @@ impl<'a> FuncEmitter<'a> {
                     self.record_join_candidates(id, &preds, &written);
                 }
                 self.merge_state_at_join(&written);
+                // The merge above keeps x15 whatever a predecessor did, because a
+                // frame push is balanced and the value at the join is normally the
+                // same on every path. Where it is not, no single path describes
+                // the slot, and a name taken from one of them is a wrong address
+                // rather than a missing one. Dropping it reads `reg15`.
+                if let Some(sp) = self.state.reg_values.get("x15").cloned() {
+                    let disagrees = preds
+                        .iter()
+                        .any(|p| self.predecessor_stack_pointer_differs(*p, &sp));
+                    if disagrees {
+                        self.state.reg_values.remove("x15");
+                    }
+                }
             }
             let annotation_start = self.lines.len();
             let flow = self.render_block_body(id, indent);
@@ -1155,6 +1168,18 @@ impl<'a> FuncEmitter<'a> {
             .enumerate()
             .rev()
             .find(|(_, snapshot)| snapshot.block == block)
+    }
+
+    /// Whether one predecessor of a join ended with x15 at another address.
+    ///
+    /// A predecessor with no recorded end state says nothing about the join. One
+    /// that left x15 unbound does count: its address is unknown, so it cannot be
+    /// shown to agree.
+    fn predecessor_stack_pointer_differs(&self, pred: usize, sp: &str) -> bool {
+        self.latest_block_snapshot(pred)
+            .is_some_and(|(_, snapshot)| {
+                !matches!(snapshot.reg_values.get("x15"), Some(v) if same_stack_address(v, sp))
+            })
     }
 
     /// The audit id of one predecessor's end state as cited by one join.
@@ -1936,10 +1961,12 @@ impl<'a> FuncEmitter<'a> {
     /// SPREG is exempt for a different reason, and the distinction matters. It
     /// is not pinned, because the prologue's `sub x15, x15, #N` genuinely
     /// changes it and the frame offset has to be tracked or slot addresses come
-    /// out wrong. But frames are balanced, so every path into a join leaves the
-    /// same stack pointer: the write that changes it is in the prologue, which
-    /// dominates. Dropping it here instead costs 11,717 stack slot references,
-    /// which degrade to `reg15` for no correctness gain.
+    /// out wrong. But frames are balanced, so in the common case every path into
+    /// a join leaves the same stack pointer: the write that changes it is in the
+    /// prologue, which dominates. The caller drops x15 after this merge where
+    /// the predecessors disagree, which happens when one arm pushed call
+    /// arguments and another did not. Dropping it here instead costs 11,717
+    /// stack slot references, which degrade to `reg15` for no correctness gain.
     fn merge_state_at_join(&mut self, written: &HashSet<String>) {
         self.state.reg_values.retain(|reg, _| {
             pinned_value(reg).is_some() || reg == "x15" || !written.contains(reg)

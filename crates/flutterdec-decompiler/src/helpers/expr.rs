@@ -111,6 +111,17 @@ pub(super) fn parse_stack_base_offset(expr: &str) -> Option<(String, i64)> {
     None
 }
 
+/// Whether two SPREG bindings name one address.
+///
+/// A spelling difference is not a disagreement: `(sp - 0x10)` reaches a join
+/// from one path and the same address spelled through a different fold from
+/// another, and dropping the binding over that would lose a slot name that is
+/// known. `sp[N]` never parses here - it is a slot's contents, not an address -
+/// so a loaded value can never agree with an address.
+pub(super) fn same_stack_address(a: &str, b: &str) -> bool {
+    a == b || parse_stack_base_offset(a).is_some_and(|k| parse_stack_base_offset(b) == Some(k))
+}
+
 pub(super) fn simplify_bin_expr(lhs: String, op: &str, rhs: String) -> String {
     let lt = lhs.trim();
     let rt = rhs.trim();

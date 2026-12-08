@@ -201,6 +201,268 @@ fn collapses_stack_pointer_offset_base_into_indexed_slot() {
     );
 }
 
+/// A pre-indexed store writes its base back, and that base is SPREG on every
+/// function, so an access after the frame push has to keep naming the slot it
+/// reaches. Before this the writeback dropped x15's binding, so every later
+/// access through it read `reg15` - 17,815 tokens on the LocalSend 1.17.0
+/// sample.
+#[test]
+fn a_pre_indexed_writeback_keeps_the_stack_pointer_named() {
+    let ir = FunctionIr {
+        function_id: 22,
+        name: "preIndexFrame".to_string(),
+        entry_va: 0xf700,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0xf700,
+            instrs: vec![
+                stmt(0xf700, "str x1, [x15, #-0x10]!"),
+                stmt(0xf704, "ldr x2, [x15, #8]"),
+                stmt(0xf708, "str x2, [x15, #-8]"),
+                ret(0xf70c),
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        !out.contains("reg15"),
+        "a written-back stack pointer must keep its slot name:\n{out}"
+    );
+    assert!(
+        out.contains("sp[-0x10] = slot0;"),
+        "the pre-indexed store itself writes the slot it addresses:\n{out}"
+    );
+    assert!(
+        out.contains("sp[-8]"),
+        "a load through the adjusted stack pointer should name its slot:\n{out}"
+    );
+    assert!(
+        out.contains("sp[-0x18]"),
+        "a store through the adjusted stack pointer should name its slot:\n{out}"
+    );
+}
+
+/// A post-indexed load reads the old base and only then advances it, so the
+/// advance is what every later access sees: `sp[0x10]` here, not `sp`.
+#[test]
+fn a_post_indexed_writeback_advances_the_stack_pointer() {
+    let ir = FunctionIr {
+        function_id: 23,
+        name: "postIndex".to_string(),
+        entry_va: 0xf800,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0xf800,
+            instrs: vec![
+                stmt(0xf800, "ldr x3, [x15], #16"),
+                stmt(0xf804, "str x3, [x15, #8]"),
+                ret(0xf808),
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        !out.contains("reg15"),
+        "the advanced stack pointer must keep its slot name:\n{out}"
+    );
+    assert!(
+        out.contains("sp[0x18]"),
+        "the store after the advance should read base + 16 + 8:\n{out}"
+    );
+}
+
+/// The writeback of a base this lifter cannot follow leaves it unresolved. A
+/// rebinding to `base + displacement` would claim a value for a register whose
+/// contents are unknown.
+#[test]
+fn a_writeback_over_an_unbound_base_stays_unresolved() {
+    let ir = FunctionIr {
+        function_id: 26,
+        name: "unboundWriteback".to_string(),
+        entry_va: 0xfb00,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0xfb00,
+            instrs: vec![
+                stmt(0xfb00, "ldr x3, [x9], #16"),
+                stmt(0xfb04, "mov x0, x9"),
+                ret(0xfb08),
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("reg9"),
+        "an untracked base should read as itself:\n{out}"
+    );
+    assert!(
+        !out.contains("reg9 + 0x10"),
+        "an untracked base must not be given an invented value:\n{out}"
+    );
+}
+
+/// Two arms of one diamond that leave x15 `first` / `second` bytes below SP,
+/// reached through an irreducible cycle so the flat listing renders them.
+///
+/// The cycle is the 1 <-> 2 pair entered from both of its blocks, which the
+/// structurer declines; nothing in it writes x15, so the arms start from `sp`.
+fn flat_stack_pointer_merge(first: &str, second: &str) -> FunctionIr {
+    FunctionIr {
+        function_id: 30,
+        name: "stackPointerMerge".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x2000)], vec![1, 2]),
+            blk(1, 0x1004, vec![cbz(0x1004, "x2", 0x2000)], vec![2, 3]),
+            blk(2, 0x2000, vec![cbz(0x2000, "x3", 0x1004)], vec![1, 3]),
+            blk(3, 0x3000, vec![cbz(0x3000, "x4", 0x4000)], vec![4, 5]),
+            blk(4, 0x3004, vec![stmt(0x3004, first)], vec![6]),
+            blk(5, 0x4000, vec![stmt(0x4000, second)], vec![6]),
+            blk(
+                6,
+                0x5000,
+                vec![stmt(0x5000, "str x0, [x15, #8]"), ret(0x5004)],
+                Vec::new(),
+            ),
+        ],
+    }
+}
+
+/// A merge keeps the stack pointer only where its predecessors leave it at the
+/// same address. Two paths that pushed different amounts describe no single
+/// slot, and claiming one path's address for both is a wrong address rather than
+/// a missing one: the merge reads the register instead.
+#[test]
+fn a_flat_merge_with_disagreeing_stack_pointers_leaves_it_unnamed() {
+    let ir = flat_stack_pointer_merge("sub x15, x15, #0x10", "sub x15, x15, #0x20");
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("// unstructured control flow: blocks in address order"),
+        "an irreducible CFG takes the flat listing:\n{out}"
+    );
+    assert!(
+        out.contains("reg15.f8 = reg0;"),
+        "x15 at the merge is either SP-0x18 or SP-0x28, so it stays unnamed:\n{out}"
+    );
+}
+
+/// The same shape with both arms leaving x15 at one address: the merge keeps the
+/// name, which is what most joins in a real binary look like.
+#[test]
+fn a_flat_merge_with_agreeing_stack_pointers_keeps_its_name() {
+    let ir = flat_stack_pointer_merge("sub x15, x15, #0x10", "sub x15, x15, #0x10");
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("// unstructured control flow: blocks in address order"),
+        "an irreducible CFG takes the flat listing:\n{out}"
+    );
+    assert!(
+        out.contains("sp[-8] = reg0;"),
+        "both paths leave x15 at SP-0x10, so the store names its slot:\n{out}"
+    );
+    assert!(
+        !out.contains("reg15"),
+        "agreeing predecessors describe one address:\n{out}"
+    );
+}
+
+/// A predecessor that left x15 unbound counts as disagreeing, like one that left
+/// it somewhere else: its address is unknown, so no address can be shown to be
+/// the one every path holds. The join at 7 has one path that still holds SP-0x10
+/// (3) and one that comes through the join in 6, which dropped the name because
+/// its own predecessors pushed different amounts.
+#[test]
+fn a_flat_merge_treats_an_unbound_stack_pointer_as_disagreeing() {
+    let ir = FunctionIr {
+        function_id: 34,
+        name: "unboundStackPointerMerge".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            // The 1 <-> 2 pair entered from both of its blocks: the structurer
+            // declines and the flat listing renders every block.
+            blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x2000)], vec![1, 2]),
+            blk(1, 0x1004, vec![cbz(0x1004, "x2", 0x2000)], vec![2, 3]),
+            blk(2, 0x2000, vec![cbz(0x2000, "x3", 0x1004)], vec![1, 3]),
+            blk(
+                3,
+                0x3000,
+                vec![
+                    stmt(0x3000, "sub x15, x15, #0x10"),
+                    cbz(0x3004, "x4", 0x6000),
+                ],
+                vec![4, 7],
+            ),
+            blk(4, 0x3004, vec![cbz(0x3004, "x5", 0x4000)], vec![5, 6]),
+            // 4 and 5 leave x15 0x20 apart, so the join in 6 names no address.
+            blk(
+                5,
+                0x4000,
+                vec![stmt(0x4000, "sub x15, x15, #0x20")],
+                vec![6],
+            ),
+            blk(6, 0x5000, vec![stmt(0x5000, "mov x6, x7")], vec![7]),
+            blk(
+                7,
+                0x6000,
+                vec![stmt(0x6000, "str x0, [x15, #8]"), ret(0x6004)],
+                Vec::new(),
+            ),
+        ],
+    };
+
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        out.contains("// unstructured control flow: blocks in address order"),
+        "an irreducible CFG takes the flat listing:\n{out}"
+    );
+    assert!(
+        out.contains("reg15.f8 = reg0;"),
+        "one path into the join names no address, so the join keeps none:\n{out}"
+    );
+}
+
+/// The structured emitter's joins apply the same rule, and need it more: the
+/// merge starts from the branch-point value, which is neither arm's address, so
+/// an access after arms that pushed different amounts would be 0x10 out.
+#[test]
+fn a_structured_join_with_disagreeing_stack_pointers_leaves_it_unnamed() {
+    let ir = FunctionIr {
+        function_id: 31,
+        name: "structuredStackPointerMerge".to_string(),
+        entry_va: 0x6000,
+        blocks: vec![
+            blk(0, 0x6000, vec![cbz(0x6000, "x1", 0x7000)], vec![1, 2]),
+            blk(1, 0x6004, vec![stmt(0x6004, "sub x15, x15, #0x10")], vec![3]),
+            blk(2, 0x7000, vec![stmt(0x7000, "sub x15, x15, #0x20")], vec![3]),
+            blk(
+                3,
+                0x8000,
+                vec![stmt(0x8000, "str x0, [x15, #8]"), ret(0x8004)],
+                Vec::new(),
+            ),
+        ],
+    };
+
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(
+        !out.contains("unstructured control flow"),
+        "a diamond structures:\n{out}"
+    );
+    assert!(
+        out.contains("reg15.f8 = reg0;"),
+        "x15 at the join is either SP-0x18 or SP-0x28, so it stays unnamed:\n{out}"
+    );
+}
+
 /// A value loaded from a stack slot is that slot's contents, not an address.
 /// Both used to print `sp[N]`, so the next dereference folded the loaded value
 /// as an address: `ldr x0, [x15]; ldur x4, [x0, #-1]` printed `sp[-0x29]`, a
