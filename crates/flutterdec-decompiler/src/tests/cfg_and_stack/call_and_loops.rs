@@ -42,42 +42,46 @@ fn emits_callable_style_for_generic_indirect_targets() {
 }
 
 #[test]
-fn propagates_resolved_generic_direct_symbol_names_across_program() {
+fn generic_call_without_a_recovered_name_stays_generic() {
+    // One producer site resolves `sub_9000` to an intent from its selector. That
+    // is evidence about that call, not about the callee: the name came from the
+    // argument at that one site, so a second site with no selector of its own
+    // has nothing to inherit and must keep the address it was given.
     let ir = vec![
         FunctionIr {
-            function_id: 501,
-            name: "producer".to_string(),
-            entry_va: 0x1500,
+            function_id: 511,
+            name: "selectorSites".to_string(),
+            entry_va: 0x1900,
             blocks: vec![BasicBlock {
                 id: 0,
-                start_va: 0x1500,
+                start_va: 0x1900,
                 instrs: vec![
                     LlirInstr {
-                        va: 0x1500,
+                        va: 0x1900,
                         op: IROp::LoadPool,
                         src: "x1".to_string(),
                         target: "pool[64]".to_string(),
                     },
                     LlirInstr {
-                        va: 0x1504,
+                        va: 0x1904,
                         op: IROp::Call,
                         src: "bl #0x9000".to_string(),
                         target: "0x9000".to_string(),
                     },
                     LlirInstr {
-                        va: 0x1508,
+                        va: 0x1908,
                         op: IROp::LoadPool,
                         src: "x1".to_string(),
                         target: "pool[64]".to_string(),
                     },
                     LlirInstr {
-                        va: 0x150c,
+                        va: 0x190c,
                         op: IROp::Call,
                         src: "bl #0x9000".to_string(),
                         target: "0x9000".to_string(),
                     },
                     LlirInstr {
-                        va: 0x1510,
+                        va: 0x1910,
                         op: IROp::Return,
                         src: "ret".to_string(),
                         target: String::new(),
@@ -88,21 +92,21 @@ fn propagates_resolved_generic_direct_symbol_names_across_program() {
             }],
         },
         FunctionIr {
-            function_id: 502,
-            name: "consumer".to_string(),
-            entry_va: 0x1600,
+            function_id: 512,
+            name: "noSelectorSite".to_string(),
+            entry_va: 0x1c00,
             blocks: vec![BasicBlock {
                 id: 0,
-                start_va: 0x1600,
+                start_va: 0x1c00,
                 instrs: vec![
                     LlirInstr {
-                        va: 0x1600,
+                        va: 0x1c00,
                         op: IROp::Call,
                         src: "bl #0x9000".to_string(),
                         target: "0x9000".to_string(),
                     },
                     LlirInstr {
-                        va: 0x1604,
+                        va: 0x1c04,
                         op: IROp::Return,
                         src: "ret".to_string(),
                         target: String::new(),
@@ -118,162 +122,30 @@ fn propagates_resolved_generic_direct_symbol_names_across_program() {
     let mut pool = HashMap::new();
     pool.insert(64u64, "_CompileTimeError".to_string());
     let artifacts = emit_program_with_pool_hints(&ir, &symbols, &pool);
-    let producer = artifacts
+    let selector_sites = artifacts
         .iter()
-        .find(|a| a.function_id == 501)
-        .expect("producer artifact");
-    let consumer = artifacts
+        .find(|a| a.function_id == 511)
+        .expect("selectorSites artifact");
+    let no_selector_site = artifacts
         .iter()
-        .find(|a| a.function_id == 502)
-        .expect("consumer artifact");
+        .find(|a| a.function_id == 512)
+        .expect("noSelectorSite artifact");
     assert!(
-        producer
+        selector_sites
             .source
             .contains("dart.core._CompileTimeError.new("),
-        "producer should resolve generic call from selector evidence:\n{}",
-        producer.source
+        "a site with selector evidence should name its own call:\n{}",
+        selector_sites.source
     );
     assert!(
-        consumer
-            .source
-            .contains("dart.core._CompileTimeError.new("),
-        "consumer should reuse resolved generic symbol alias from program context:\n{}",
-        consumer.source
+        no_selector_site.source.contains("sub_9000("),
+        "a site with no evidence should keep the recovered address:\n{}",
+        no_selector_site.source
     );
     assert!(
-        consumer
-            .source
-            .contains("inferred from: sub_9000"),
-        "program-level rewrite should preserve traceability:\n{}",
-        consumer.source
-    );
-}
-
-#[test]
-fn does_not_propagate_generic_alias_when_evidence_is_sparse() {
-    let ir = vec![
-        FunctionIr {
-            function_id: 601,
-            name: "producerSparse".to_string(),
-            entry_va: 0x1a00,
-            blocks: vec![BasicBlock {
-                id: 0,
-                start_va: 0x1a00,
-                instrs: vec![
-                    LlirInstr {
-                        va: 0x1a00,
-                        op: IROp::LoadPool,
-                        src: "x1".to_string(),
-                        target: "pool[64]".to_string(),
-                    },
-                    LlirInstr {
-                        va: 0x1a04,
-                        op: IROp::Call,
-                        src: "bl #0x9003".to_string(),
-                        target: "0x9003".to_string(),
-                    },
-                    LlirInstr {
-                        va: 0x1a08,
-                        op: IROp::LoadPool,
-                        src: "x1".to_string(),
-                        target: "pool[64]".to_string(),
-                    },
-                    LlirInstr {
-                        va: 0x1a0c,
-                        op: IROp::Call,
-                        src: "bl #0x9003".to_string(),
-                        target: "0x9003".to_string(),
-                    },
-                    LlirInstr {
-                        va: 0x1a10,
-                        op: IROp::Return,
-                        src: "ret".to_string(),
-                        target: String::new(),
-                    },
-                ],
-                succs: Vec::new(),
-                preds: Vec::new(),
-            }],
-        },
-        FunctionIr {
-            function_id: 602,
-            name: "consumerSparse".to_string(),
-            entry_va: 0x1b00,
-            blocks: vec![BasicBlock {
-                id: 0,
-                start_va: 0x1b00,
-                instrs: vec![
-                    LlirInstr {
-                        va: 0x1b00,
-                        op: IROp::Call,
-                        src: "bl #0x9003".to_string(),
-                        target: "0x9003".to_string(),
-                    },
-                    LlirInstr {
-                        va: 0x1b04,
-                        op: IROp::Call,
-                        src: "bl #0x9003".to_string(),
-                        target: "0x9003".to_string(),
-                    },
-                    LlirInstr {
-                        va: 0x1b08,
-                        op: IROp::Call,
-                        src: "bl #0x9003".to_string(),
-                        target: "0x9003".to_string(),
-                    },
-                    LlirInstr {
-                        va: 0x1b0c,
-                        op: IROp::Call,
-                        src: "bl #0x9003".to_string(),
-                        target: "0x9003".to_string(),
-                    },
-                    LlirInstr {
-                        va: 0x1b10,
-                        op: IROp::Call,
-                        src: "bl #0x9003".to_string(),
-                        target: "0x9003".to_string(),
-                    },
-                    LlirInstr {
-                        va: 0x1b14,
-                        op: IROp::Return,
-                        src: "ret".to_string(),
-                        target: String::new(),
-                    },
-                ],
-                succs: Vec::new(),
-                preds: Vec::new(),
-            }],
-        },
-    ];
-    let mut symbols = HashMap::new();
-    symbols.insert(0x9003u64, "sub_9003".to_string());
-    let mut pool = HashMap::new();
-    pool.insert(64u64, "_CompileTimeError".to_string());
-    let artifacts = emit_program_with_pool_hints(&ir, &symbols, &pool);
-    let producer = artifacts
-        .iter()
-        .find(|a| a.function_id == 601)
-        .expect("producerSparse artifact");
-    let consumer = artifacts
-        .iter()
-        .find(|a| a.function_id == 602)
-        .expect("consumerSparse artifact");
-    assert!(
-        producer
-            .source
-            .contains("dart.core._CompileTimeError.new("),
-        "producer with selector evidence should still rewrite:\n{}",
-        producer.source
-    );
-    assert!(
-        consumer.source.contains("sub_9003("),
-        "consumer should keep generic call when alias evidence is sparse:\n{}",
-        consumer.source
-    );
-    assert!(
-        !consumer.source.contains("inferred from: sub_9003"),
-        "sparse alias evidence should not trigger program-level inferred rewrite:\n{}",
-        consumer.source
+        !no_selector_site.source.contains("inferred from:"),
+        "a callee name must not be inferred from other call sites:\n{}",
+        no_selector_site.source
     );
 }
 

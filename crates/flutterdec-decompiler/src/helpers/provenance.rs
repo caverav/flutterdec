@@ -94,9 +94,8 @@ pub(super) struct CapOmission {
 
 /// One emitted annotation, before its output coordinate is known.
 ///
-/// The coordinate is deliberately not filled in by the emitter: a later
-/// program-level rewrite can still move text on the line, so it is derived from
-/// the finished artifact by locating the annotation span itself.
+/// The coordinate is not filled in by the emitter; it is derived from the
+/// finished artifact by locating the annotation span itself.
 #[derive(Debug, Clone)]
 pub(super) struct PendingAnnotationRecord {
     pub(super) loss_site: &'static str,
