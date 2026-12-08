@@ -202,28 +202,78 @@ impl<'a> FuncEmitter<'a> {
         false
     }
 
+    /// Indices of the non-empty lines that sit directly in the block spanning
+    /// `start..end`, in order. Depth starts at one, the level of that block's own
+    /// body, so a statement nested in a branch or loop is not top level.
+    pub(super) fn top_level_statement_lines(
+        lines: &[String],
+        start: usize,
+        end: usize,
+    ) -> Vec<usize> {
+        if start >= end || end > lines.len() {
+            return Vec::new();
+        }
+
+        let mut rel_depth = 1i32;
+        let mut top_level = Vec::new();
+        for (idx, line) in lines.iter().enumerate().take(end).skip(start) {
+            let t = line.trim();
+            if rel_depth == 1 && !t.is_empty() {
+                top_level.push(idx);
+            }
+            rel_depth += Self::brace_delta(line);
+        }
+        top_level
+    }
+
+    /// Indices of the `break;` lines that leave the block spanning `start..end`
+    /// rather than an inner loop, so a rewrite of that block has to account for
+    /// each of them. Only `while (...)` opens a loop here: the emitter writes no
+    /// `for`, `do`, or `switch` block into a body.
+    pub(super) fn breaks_leaving_block(
+        lines: &[String],
+        start: usize,
+        end: usize,
+    ) -> Vec<usize> {
+        if start >= end || end > lines.len() {
+            return Vec::new();
+        }
+
+        // One entry per open block, innermost last: the `brace_delta` depth of
+        // its body and whether a `break;` inside it stops there instead of
+        // further out. Depth is relative to the scanned block's own body.
+        let mut open: Vec<(i32, bool)> = Vec::new();
+        let mut depth = 1i32;
+        let mut breaks = Vec::new();
+        for (idx, line) in lines.iter().enumerate().take(end).skip(start) {
+            let t = line.trim();
+            let delta = Self::brace_delta(line);
+            let depth_after = depth + delta;
+            while open.last().is_some_and(|&(body, _)| body > depth_after) {
+                open.pop();
+            }
+            if t == "break;" && !open.iter().any(|&(_, stops)| stops) {
+                breaks.push(idx);
+            }
+            if t.starts_with("while (") && t.ends_with(") {") {
+                open.push((depth_after, true));
+            } else if t.ends_with('{') {
+                open.push((depth_after, false));
+            }
+            depth = depth_after;
+        }
+        breaks
+    }
+
     pub(super) fn block_terminates_at_top_level(
         lines: &[String],
         start: usize,
         end: usize,
     ) -> bool {
-        if start >= end || end > lines.len() {
-            return false;
-        }
-
-        let mut rel_depth = 1i32;
-        let mut last_top_level_stmt = None;
-        for line in lines.iter().take(end).skip(start) {
-            let t = line.trim();
-            if rel_depth == 1 && !t.is_empty() {
-                last_top_level_stmt = Some(t.to_string());
-            }
-            rel_depth += Self::brace_delta(line);
-        }
-
-        let Some(stmt) = last_top_level_stmt else {
+        let Some(&last) = Self::top_level_statement_lines(lines, start, end).last() else {
             return false;
         };
+        let stmt = lines[last].trim();
         stmt.starts_with("return ") || stmt == "continue;" || stmt == "break;"
     }
 
@@ -245,24 +295,11 @@ impl<'a> FuncEmitter<'a> {
         start: usize,
         end: usize,
     ) -> Option<String> {
-        if start >= end || end > lines.len() {
-            return None;
-        }
-
-        let mut rel_depth = 1i32;
-        let mut top_level: Vec<String> = Vec::new();
-        for line in lines.iter().take(end).skip(start) {
-            let t = line.trim();
-            if rel_depth == 1 && !t.is_empty() {
-                top_level.push(t.to_string());
-            }
-            rel_depth += Self::brace_delta(line);
-        }
-
+        let top_level = Self::top_level_statement_lines(lines, start, end);
         if top_level.len() != 1 {
             return None;
         }
-        Some(top_level.remove(0))
+        Some(lines[top_level[0]].trim().to_string())
     }
 
 }

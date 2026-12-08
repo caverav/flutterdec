@@ -763,11 +763,10 @@ The decompiler has two layers:
 - call emission for direct and indirect targets
 
 2. post processing passes:
-- unwrapping synthetic single-iteration `while (true)` wrappers with no `continue`
+- unwrapping synthetic single-iteration `while (true)` wrappers with no `continue` and no `break;` leaving the loop except a trailing top-level one, which is dropped with the loop
 - hoisting `else` blocks after terminating `if` branches
 - collapsing redundant guarded returns with identical fallthrough returns
 - collapsing nested/trailing guarded-return stacks that always end in the same return value
-- removing redundant repeated null guards after terminating null checks
 - merging nested single-guard `if` blocks
 - merging consecutive `continue` guards into combined conditions
 - rewriting return/continue comparator pairs into bounded continue ranges
@@ -833,7 +832,7 @@ Recent readability features include:
   - detect loop headers from backward CFG edges
   - emit `while (true)` with `continue` for back-edge paths
 - loop wrapper cleanup:
-  - remove `while (true)` wrappers with no `continue` when the body already terminates at top level
+  - remove `while (true)` wrappers with no `continue` when the body already terminates at top level and no `break;` other than the trailing top-level one leaves the loop; that `break;` goes with the wrapper
 
 Fallback for functions the structurer declines (irreducible control flow, or a shared region too large to repeat):
 

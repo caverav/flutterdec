@@ -47,12 +47,30 @@ impl<'a> FuncEmitter<'a> {
                         if !has_continue
                             && Self::block_terminates_at_top_level(&self.lines, i + 1, j)
                         {
-                            for idx in i + 1..j {
-                                out.push(Self::dedent_once(&self.lines[idx]));
+                            // A `break;` that no inner loop encloses leaves this
+                            // loop, so only the trailing top-level one goes with the
+                            // loop being removed: any other one would end up outside
+                            // the construct it targets, and the wrapper stays.
+                            let top_level =
+                                Self::top_level_statement_lines(&self.lines, i + 1, j);
+                            let trailing_break = top_level
+                                .last()
+                                .copied()
+                                .filter(|&idx| self.lines[idx].trim() == "break;");
+                            let stray_break = Self::breaks_leaving_block(&self.lines, i + 1, j)
+                                .iter()
+                                .any(|&idx| Some(idx) != trailing_break);
+                            if !stray_break {
+                                for idx in i + 1..j {
+                                    if Some(idx) == trailing_break {
+                                        continue;
+                                    }
+                                    out.push(Self::dedent_once(&self.lines[idx]));
+                                }
+                                i = j + 1;
+                                changed = true;
+                                continue;
                             }
-                            i = j + 1;
-                            changed = true;
-                            continue;
                         }
 
                         if break_at_top_level && continue_count >= 2 {
