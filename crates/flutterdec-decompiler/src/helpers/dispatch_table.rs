@@ -284,7 +284,10 @@ pub(super) fn written_registers(mnemonic: &str, ops: &[String]) -> Vec<String> {
     // 1,394 such instructions on the two samples have a base that is not one of
     // the pinned registers, so without this their binding survived a join that had
     // redefined it.
-    let mut written: Vec<String> = writeback_base(ops).into_iter().collect();
+    let mut written: Vec<String> = index_writeback(ops)
+        .map(|(base, _)| base)
+        .into_iter()
+        .collect();
     let reads_only = matches!(
         mnemonic,
         "cmp" | "cmn" | "tst" | "ccmp" | "fcmp" | "ret" | "b" | "br" | "str" | "stur" | "strb"
@@ -300,29 +303,38 @@ pub(super) fn written_registers(mnemonic: &str, ops: &[String]) -> Vec<String> {
     written
 }
 
-/// The base register a pre- or post-indexed memory operand writes back.
+/// The base register a pre- or post-indexed memory operand writes back, with the
+/// displacement it adds when that displacement is an immediate.
 ///
 /// Pre-indexed keeps the offset inside the brackets and marks the writeback with
 /// `!`, as in `str x1, [x0, #8]!`. Post-indexed closes the brackets first and puts
 /// the offset in the next operand, as in `ldr x1, [x0], #8`, so it is recognised
 /// by a bracketed operand followed by an immediate one.
-fn writeback_base(ops: &[String]) -> Option<String> {
+///
+/// The base is reported whether or not the displacement is known. The write
+/// happens either way, so `written_registers` must see it; a caller that also
+/// wants the new value can only have it when the displacement is an immediate.
+pub(super) fn index_writeback(ops: &[String]) -> Option<(String, Option<i64>)> {
     for (i, op) in ops.iter().enumerate() {
         let token = op.trim();
-        let inner = match token.strip_suffix("]!") {
-            Some(pre) => pre.strip_prefix('[')?,
+        let (inner, displacement) = match token.strip_suffix("]!") {
+            Some(pre) => {
+                let inner = pre.strip_prefix('[')?;
+                let offset = inner.split(',').nth(1);
+                (inner, offset.and_then(parse_int))
+            }
             None => {
                 let closed = token.strip_prefix('[').and_then(|t| t.strip_suffix(']'));
-                let followed_by_offset = ops
+                let offset = ops
                     .get(i + 1)
-                    .is_some_and(|next| next.trim_start().starts_with('#'));
-                match (closed, followed_by_offset) {
-                    (Some(base), true) => base,
+                    .filter(|next| next.trim_start().starts_with('#'));
+                match (closed, offset) {
+                    (Some(base), Some(offset)) => (base, parse_int(offset)),
                     _ => continue,
                 }
             }
         };
-        return canonical_reg(inner.split(',').next()?.trim());
+        return Some((canonical_reg(inner.split(',').next()?.trim())?, displacement));
     }
     None
 }

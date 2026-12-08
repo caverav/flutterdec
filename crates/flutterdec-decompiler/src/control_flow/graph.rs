@@ -157,22 +157,35 @@ impl<'a> FuncEmitter<'a> {
                         // register some path writes is dropped, since which
                         // write reaches here is exactly what no single path
                         // answers. Only a reserved register, which holds the same
-                        // value everywhere, and the stack pointer, which is
-                        // balanced, survive regardless. Losing the pre-call
-                        // values and comparison flags is deliberate - each
-                        // describes one path in. The entry block (`pos == 0`) is
-                        // never a branch target in Dart AOT, so it keeps init
-                        // state.
+                        // value everywhere, survives that test. The stack pointer
+                        // is decided below. Losing the pre-call values and
+                        // comparison flags is deliberate - each describes one
+                        // path in. The entry block (`pos == 0`) is never a branch
+                        // target in Dart AOT, so it keeps init state.
                         let entry_state = init_state();
                         let written = Self::registers_written_before(
                             &written_by_block,
                             &predecessors,
                             &block_predecessors,
                         );
-                        let stack_pointer = block_predecessors
+                        // The stack pointer is kept only where every known
+                        // predecessor holds it at the same address, and a
+                        // predecessor that left it unbound counts against that:
+                        // its address is unknown, so no address can be shown to
+                        // be the one every path holds. Picking one
+                        // predecessor's value, as the first binding found used to,
+                        // is a claim no path supports when they differ: an arm
+                        // that pushed call arguments leaves x15 a frame lower, and
+                        // naming a slot from the wrong one is a wrong address,
+                        // not a missing one. Withholding the name degrades to
+                        // `reg15`, which is honest.
+                        let mut known = block_predecessors
                             .iter()
                             .filter_map(|p| end_states.get(p))
-                            .find_map(|s| s.reg_values.get("x15").cloned());
+                            .map(|s| s.reg_values.get("x15"));
+                        let stack_pointer = known.next().flatten().cloned().filter(|sp| {
+                            known.all(|o| o.is_some_and(|o| same_stack_address(sp, o)))
+                        });
                         let mut state = LiftState::default();
                         for (reg, value) in PINNED_REGISTERS {
                             state.reg_values.insert((*reg).to_string(), (*value).to_string());
