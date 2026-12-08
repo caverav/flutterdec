@@ -106,10 +106,11 @@ sequenceDiagram
 - package intent parsing now supports underscore-heavy owner/method tokens so generated call paths stay stable on sanitized class/method names
 - framework intent parsing now supports underscore-heavy class/method tokens from sanitized machine names
 - canonical Dart direct-call symbols preserve patch-library and owner segments in emitted semantic paths (for example `dart.core_patch.bool_patch.fromEnvironment` and `dart.typed_data.TypedData.offsetInBytes`)
-- selector-backed intent can also rewrite indirect callsites and annotate `indirect via: <target_alias>`
+- a call is named only from evidence about the callee: its recovered symbol name, a dispatch-table selector offset, or the indirect target expression (the `target_va` symbol or pool metadata of the slot the call branches through). An argument's contents are never a naming source, pool metadata included: a selector-shaped argument string is reported as `selector candidate, unverified: <x>` on unresolved indirect calls and dropped on direct calls; a library URI or owner marker in an argument never renames the callee
+- selector-backed intent can also rewrite indirect callsites from the indirect target expression and annotate `indirect via: <target_alias>`
 - when a call argument is exactly `pool[<idx>]` and a string hint is known, it is rendered as `"value" /* pool[<idx>] */`
 - non-exact pool expressions preserve structure and gain inline pool mapping comments (`pool[<idx> /* "value" */]`)
-- selector intent coverage includes additional Flutter/Dart standards (for example `Stream.listen`, `Future.catchError`, `SchedulerBinding.addPostFrameCallback`, and `ChangeNotifier.addListener`)
+- selector intent coverage includes additional Flutter/Dart standards (for example `Stream.listen`, `Future.catchError`, `SchedulerBinding.addPostFrameCallback`, and `ChangeNotifier.addListener`). These mappings name a call only when the selector comes from the indirect target expression
 - selector catalog now also covers more standard APIs such as `Navigator.pushNamed` and `List.removeAt`
 - constructor-style standard selectors are recognized too (for example `flutter.widgets.KeyedSubtree.new`, `dart.async.StreamIterator.new`, `dart.typed_data.Float32x4List.new`)
 - selector catalog now includes more `dart:io` and typed-data APIs (for example `Stdout.supportsAnsiEscapes`, `TypedData.offsetInBytes`, and `ByteData.setFloat32`)
@@ -122,13 +123,13 @@ sequenceDiagram
 - runtime helper selectors such as `yieldStarIterable` are now rewritten to runtime semantic paths (`runtime:dart_vm.*`)
 - VM-internal constructor selectors such as `_Closure` and `_TypeParameter` are rewritten to runtime constructor paths (`dart_vm.*.new`)
 - if selector evidence exists but no known standard mapping applies, indirect callsites use readable selector fallback forms: `dispatch.<selector>(...)` for general selectors and `<Selector>.new(...)` for constructor-like selectors (annotated with `heuristic: constructor-like selector`)
-- selector evidence for indirect calls is inferred from both call arguments and indirect target expressions
-- selector resolution also uses pool metadata to build deterministic owner-qualified semantic paths; in ProgramModel v4 a pool entry carries only `kind`, `value`, and `target_va`, so owner and library come from the function that `target_va` points at, resolved through typed `ClassId`/`LibraryId` edges
-- owner-only metadata (a selector plus a resolved owning class whose library is unknown) can still deterministically rewrite to owner-qualified call paths (`owner:Class.method`)
+- selector evidence names an indirect call when it comes from the indirect target expression; a selector in a call argument is only reported, never used to rename the callee
+- selector resolution also uses pool metadata to build deterministic owner-qualified semantic paths when the metadata is evidence about the callee (the indirect target expression); in ProgramModel v4 a pool entry carries only `kind`, `value`, and `target_va`, so owner and library come from the function that `target_va` points at, resolved through typed `ClassId`/`LibraryId` edges; the same metadata on a call argument names nothing
+- owner-only metadata (a selector plus a resolved owning class whose library is unknown) can still deterministically rewrite to owner-qualified call paths (`owner:Class.method`) when that evidence is about the callee
 - where the model resolves no owner at all, host-side `ProgramHints` can supply a selector or owner; a hint never overrides a model fact
 - if pool metadata carries `target_va` and symbol resolution for that VA is non-generic, indirect callsites can rewrite through that symbol path with `target_va` traceability comments
 - selector extraction ignores file/URI/path-like strings to reduce false-positive standard-call rewrites
-- unresolved `dispatchTarget` callsites prefer semantic library invoke names when URI evidence exists (for example `flutter.widgets.invoke(...)` or `spotube.models.connect.load.invoke(...)`), otherwise use callable target form `<resolvedTarget>(...)` when the target expression is known, and only then use `dispatch.invoke(...)` fallback to reduce raw `dynamicCall(...)` noise
+- unresolved `dispatchTarget` callsites use callable target form `<resolvedTarget>(...)` when the target expression is known, and otherwise the `dispatch.invoke(...)` fallback to reduce raw `dynamicCall(...)` noise; a library URI in an argument does not supply a semantic invoke path
 - noisy dispatch slot target expressions like `reg21.f0` are normalized behind a readable alias (`dispatchTargetFn`) before unresolved callable calls
 - unresolved generic indirect aliases (for example `indirectTarget9`) now render as callable fallback `<target>(...)` before resorting to raw `dynamicCall(...)`
 - stack-pointer offset arguments print as addresses (`(sp - 0x10)`), while `sp[-0x10]` is the value that slot holds, so a loaded value is never folded back as an address

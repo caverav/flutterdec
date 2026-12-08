@@ -375,22 +375,15 @@ impl<'a> FuncEmitter<'a> {
             .iter()
             .map(|a| self.selector_context_expr(a))
             .collect::<Vec<_>>();
-        let selector_intent =
-            infer_selector_intent_from_context(
-                &selector_context_values,
-                &self.pool_value_hints,
-                &self.pool_semantic_hints,
-            );
-        let selector_name = infer_selector_name_from_context(
-            &selector_context_values,
-            &self.pool_value_hints,
-            &self.pool_semantic_hints,
-        );
-        let library_intent = infer_library_intent_from_context(
-            &raw_arg_values,
-            &self.pool_value_hints,
-            &self.pool_semantic_hints,
-        );
+        // An argument's contents say nothing about the callee, pool metadata
+        // included: r2flutter marks any identifier-shaped string `kind: selector`,
+        // and a Serwalker `Code` passed as an argument names the function passed,
+        // not the one called. A switchable call's selector is the
+        // `CallSiteData::target_name` of the object in `IC_DATA_REG` (x5), which is
+        // also an argument register, and no backend decodes that object yet.
+        // Upgrade path: name from x5 once a backend reports that target_name and
+        // the full switchable-call shape matched; until then arguments only feed
+        // the unverified candidate below.
         let arg_values = raw_arg_values
             .iter()
             .map(|a| self.annotate_pool_refs(a))
@@ -477,17 +470,12 @@ impl<'a> FuncEmitter<'a> {
                 &self.pool_value_hints,
                 &self.pool_semantic_hints,
             );
-            let intent = infer_call_intent_with_context(
-                &named_target,
-                &raw_arg_values,
-                &self.pool_value_hints,
-                &self.pool_semantic_hints,
-            )
-            .or(selector_intent.clone())
-            .or(target_selector_intent.clone())
-            .or(library_intent.clone())
-            .or(target_library_intent.clone());
-            let selector_name = selector_name.or(target_selector_name);
+            // The callee's own evidence: its symbol name and the target
+            // expression it was loaded into. Never the arguments.
+            let intent = infer_call_intent(&named_target)
+                .or(target_selector_intent.clone())
+                .or(target_library_intent.clone());
+            let selector_name = target_selector_name;
             // An SDK fact about the callee outranks a heuristic rename of it. The
             // intent rewrite below fires first otherwise, and 1,180 error-stub
             // sites resolve that way and keep the Dart-call model.
@@ -523,16 +511,9 @@ impl<'a> FuncEmitter<'a> {
             {
                 self.semantic_indirect_calls += 1;
                 self.target_va_symbol_calls += 1;
-                let target_intent = infer_call_intent_with_context(
-                    &target_call_name,
-                    &raw_arg_values,
-                    &self.pool_value_hints,
-                    &self.pool_semantic_hints,
-                )
-                .or(selector_intent.clone())
-                .or(target_selector_intent.clone())
-                .or(library_intent.clone())
-                .or(target_library_intent.clone());
+                let target_intent = infer_call_intent(&target_call_name)
+                    .or(target_selector_intent.clone())
+                    .or(target_library_intent.clone());
                 let emitted_name =
                     readable_call_name_from_intent(&target_call_name, target_intent.as_deref())
                         .unwrap_or_else(|| target_call_name.clone());
@@ -695,14 +676,7 @@ impl<'a> FuncEmitter<'a> {
             } else {
                 format!("fn_{}", target)
             };
-            let intent = infer_call_intent_with_context(
-                &call_name,
-                &raw_arg_values,
-                &self.pool_value_hints,
-                &self.pool_semantic_hints,
-            )
-            .or(selector_intent)
-            .or(library_intent.clone());
+            let intent = infer_call_intent(&call_name);
             let emitted_call_name = readable_call_name_from_intent(&call_name, intent.as_deref())
                 .unwrap_or_else(|| call_name.clone());
             if emitted_call_name != call_name {
