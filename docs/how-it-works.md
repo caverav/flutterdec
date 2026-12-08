@@ -95,6 +95,7 @@ sequenceDiagram
 - can ingest extra ELF symbol tables and `map-symbols` target JSON to improve direct call naming
 - can also auto-ingest locally cached `map-symbols` target summaries by exact `libflutter.so` build-id match when `symbols/manifest.json` is present
 - external descriptive names replace generic placeholders like `sub_*` and `fn_0x*` when addresses match
+- direct call targets are named from the whole model, not only from the `--function-scope` selection, so a call from app code into a framework or stdlib function prints the callee's recovered name; `--emit-ghidra-script` and `--emit-ida-script` carry every function the model named
 - auto-generated disassembler names such as `FUN_<hex>`, `nullsub_*`, `loc_*`, and `off_*` are also treated as generic placeholders during merge
 - indirect `target_va` symbol rewrites apply the same generic-placeholder filter, so tool placeholders are not emitted as callable names
 - pool target metadata now also emits deterministic `package_<pkg>_<Owner>_<method>` symbols for `package:*` libraries (not only `dart:*`/`package:flutter/*`)

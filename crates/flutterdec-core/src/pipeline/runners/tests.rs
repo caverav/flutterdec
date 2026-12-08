@@ -11,6 +11,7 @@
         AsmInstruction, FunctionDisassembly, FunctionPriorityComponent, Hint, HintKind, HintOrigin,
         HintProvenance, ProgramHints,
     };
+    use flutterdec_ir::{BasicBlock, IROp, LlirInstr};
     use flutterdec_loader::identity::{SnapshotIdentity, SnapshotKind, TargetArch};
     use tempfile::tempdir;
 
@@ -182,6 +183,50 @@
             diagnostics: Vec::new(),
             extensions: Default::default(),
         }
+    }
+
+    /// One function whose only body is a direct call to `callee_va`, followed by
+    /// the return the emitted call has to sit in.
+    fn caller_ir(entry_va: u64, callee_va: u64) -> FunctionIr {
+        FunctionIr {
+            function_id: 1,
+            name: "build".to_string(),
+            entry_va,
+            blocks: vec![BasicBlock {
+                id: 0,
+                start_va: entry_va,
+                instrs: vec![
+                    LlirInstr {
+                        va: entry_va,
+                        op: IROp::Call,
+                        src: format!("bl #{callee_va:#x}"),
+                        target: format!("{callee_va:#x}"),
+                    },
+                    LlirInstr {
+                        va: entry_va + 4,
+                        op: IROp::Return,
+                        src: "ret".to_string(),
+                        target: String::new(),
+                    },
+                ],
+                succs: Vec::new(),
+                preds: Vec::new(),
+            }],
+        }
+    }
+
+    fn emit_source(ir: &[FunctionIr], symbol_names: &HashMap<u64, String>) -> String {
+        emit_program_with_runtime_stubs(
+            ir,
+            symbol_names,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .into_iter()
+        .map(|artifact| artifact.source)
+        .collect::<Vec<_>>()
+        .join("\n")
     }
 
     #[test]
@@ -1397,6 +1442,167 @@
             Some("flutter_rendering_RenderObject_layout")
         );
         assert!(canonical(4).is_none());
+    }
+
+    #[test]
+    fn names_call_targets_outside_the_selected_scope() {
+        let model = test_model(
+            vec![
+                lib(0, "package:localsend/settings.dart"),
+                lib(1, "package:flutter/src/rendering/object.dart"),
+            ],
+            vec![
+                cls(1, "SettingsView", Some(0)),
+                cls(2, "RenderObject", Some(1)),
+            ],
+            vec![
+                fun(1, named("build"), Some(1), 0x1000, 4),
+                fun(2, named("performLayout"), Some(2), 0x2000, 4),
+            ],
+            ordinal_pool(Vec::new()),
+        );
+        // App scope emits `build` only. `performLayout` is a framework target it
+        // calls, and the model recovered that name.
+        let (selection, _) = apply_function_scope_filter(&model, FunctionScope::App, &[]);
+        assert_eq!(selection.functions.len(), 1);
+
+        let table = build_model_symbol_table(&model, &selection, false);
+
+        let source = emit_source(&[caller_ir(0x1000, 0x2000)], &table.names);
+        assert!(
+            source.contains("performLayout("),
+            "out-of-scope call target should carry the model's name:\n{source}"
+        );
+        assert!(
+            !source.contains("fn_0x2000"),
+            "out-of-scope call target should not read as unnamed:\n{source}"
+        );
+        assert_eq!(
+            table.names.get(&0x2000).map(String::as_str),
+            Some("performLayout")
+        );
+        assert_eq!(table.canonical_standard_count, 0);
+    }
+
+    #[test]
+    fn leaves_an_unnamed_out_of_scope_callee_as_a_placeholder() {
+        let model = test_model(
+            vec![
+                lib(0, "package:localsend/settings.dart"),
+                lib(1, "package:flutter/src/rendering/object.dart"),
+            ],
+            vec![
+                cls(1, "SettingsView", Some(0)),
+                cls(2, "RenderObject", Some(1)),
+            ],
+            vec![
+                fun(1, named("build"), Some(1), 0x1000, 4),
+                fun(2, None, Some(2), 0x2000, 4),
+            ],
+            ordinal_pool(Vec::new()),
+        );
+        let (selection, _) = apply_function_scope_filter(&model, FunctionScope::App, &[]);
+
+        let table = build_model_symbol_table(&model, &selection, false);
+        assert!(!table.names.contains_key(&0x2000));
+        assert!(!table.quality.contains_key(&0x2000));
+
+        let source = emit_source(&[caller_ir(0x1000, 0x2000)], &table.names);
+        assert!(
+            source.contains("fn_0x2000("),
+            "an unrecovered call target should stay an address label:\n{source}"
+        );
+    }
+
+    #[test]
+    fn keeps_the_selections_own_name_at_a_shared_address() {
+        // A model can report two functions at one address. The selection's record
+        // owns it, so widening the table cannot rename a call target the run
+        // already printed by name. `setState` comes first in model order, so a
+        // table that simply took the first record would pick it.
+        let model = test_model(
+            vec![
+                lib(0, "package:localsend/settings.dart"),
+                lib(1, "package:flutter/src/widgets/framework.dart"),
+            ],
+            vec![
+                cls(1, "SettingsView", Some(0)),
+                cls(2, "State", Some(1)),
+            ],
+            vec![
+                fun(2, named("setState"), Some(2), 0x1000, 4),
+                fun(1, named("build"), Some(1), 0x1000, 4),
+            ],
+            ordinal_pool(Vec::new()),
+        );
+        let (selection, _) = apply_function_scope_filter(&model, FunctionScope::App, &[]);
+        assert_eq!(selection.functions.len(), 1);
+
+        let table = build_model_symbol_table(&model, &selection, false);
+        assert_eq!(table.names.get(&0x1000).map(String::as_str), Some("build"));
+        assert_eq!(
+            table.quality.get(&0x1000),
+            Some(&SymbolNameQuality::Exact)
+        );
+    }
+
+    #[test]
+    fn leaves_an_unnamed_selections_address_unnamed() {
+        // An address the selection owns carries that record's outcome. A sibling
+        // the model named at the same address does not fill it in, so the
+        // function's own header and its call sites keep saying the same thing.
+        let model = test_model(
+            vec![
+                lib(0, "package:localsend/settings.dart"),
+                lib(1, "package:flutter/src/widgets/framework.dart"),
+            ],
+            vec![
+                cls(1, "SettingsView", Some(0)),
+                cls(2, "State", Some(1)),
+            ],
+            vec![
+                fun(1, None, Some(1), 0x1000, 4),
+                fun(2, named("setState"), Some(2), 0x1000, 4),
+            ],
+            ordinal_pool(Vec::new()),
+        );
+        let (selection, _) = apply_function_scope_filter(&model, FunctionScope::App, &[]);
+        assert_eq!(selection.functions.len(), 1);
+
+        let table = build_model_symbol_table(&model, &selection, false);
+        assert!(!table.names.contains_key(&0x1000));
+        assert_eq!(
+            table.quality.get(&0x1000),
+            Some(&SymbolNameQuality::Placeholder)
+        );
+    }
+
+    #[test]
+    fn counts_canonical_names_and_quality_over_the_selection_only() {
+        let model = test_model(
+            vec![lib(0, "dart:core")],
+            vec![cls(1, "_StringBase", Some(0))],
+            vec![
+                fun(1, named("toString"), Some(1), 0x1000, 4),
+                fun(2, named("hashCode"), Some(1), 0x2000, 4),
+            ],
+            ordinal_pool(Vec::new()),
+        );
+        let mut selection = model.clone();
+        selection.functions.retain(|f| f.id == FunctionId(1));
+
+        let table = build_model_symbol_table(&model, &selection, true);
+        assert_eq!(
+            table.names.get(&0x2000).map(String::as_str),
+            Some("dart_core_hashCode")
+        );
+        assert_eq!(
+            table.canonical_standard_count, 1,
+            "only the selected function's canonical name is counted"
+        );
+        let counts = collect_selected_symbol_quality_counts(&table.quality, &table.selection_vas);
+        assert_eq!(counts.heuristic, 1);
+        assert_eq!(counts.placeholder, 0);
     }
 
     #[test]
