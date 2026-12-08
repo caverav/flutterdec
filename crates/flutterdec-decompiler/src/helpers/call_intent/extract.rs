@@ -43,18 +43,6 @@ fn extract_string_literals(s: &str) -> Vec<String> {
     out
 }
 
-#[cfg(test)]
-mod extract_string_literals_utf8_tests {
-    use super::*;
-
-    /// The literal scanner copied each kept byte of the source line, so a
-    /// recovered literal with non-ASCII text came back re-encoded as Latin-1.
-    #[test]
-    fn extract_string_literals_keeps_non_ascii_text() {
-        assert_eq!(extract_string_literals(r#"f("Možete")"#), vec!["Možete"]);
-    }
-}
-
 fn extract_selector_name(raw: &str) -> Option<String> {
     fn strip_pool_comment_token(input: &str) -> &str {
         if let Some((prefix, _)) = input.split_once("/* pool[") {
@@ -152,4 +140,16 @@ fn extract_selector_name(raw: &str) -> Option<String> {
         return None;
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod extract_string_literals_utf8_tests {
+    use super::*;
+
+    /// The literal scanner copied each kept byte of the source line, so a
+    /// recovered literal with non-ASCII text came back re-encoded as Latin-1.
+    #[test]
+    fn extract_string_literals_keeps_non_ascii_text() {
+        assert_eq!(extract_string_literals(r#"f("Možete")"#), vec!["Možete"]);
+    }
 }

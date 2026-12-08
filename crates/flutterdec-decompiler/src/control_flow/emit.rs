@@ -466,21 +466,9 @@ impl<'a> FuncEmitter<'a> {
                 &self.pool_value_hints,
                 &self.pool_semantic_hints,
             );
-            let target_selector_name = infer_selector_name_from_context(
-                std::slice::from_ref(&target_value),
-                &self.pool_value_hints,
-                &self.pool_semantic_hints,
-            );
-            let target_library_intent = infer_library_intent_from_context(
-                std::slice::from_ref(&target_value),
-                &self.pool_semantic_hints,
-            );
             // The callee's own evidence: its symbol name and the target
             // expression it was loaded into. Never the arguments.
-            let intent = infer_call_intent(&named_target)
-                .or(target_selector_intent.clone())
-                .or(target_library_intent.clone());
-            let selector_name = target_selector_name;
+            let intent = infer_call_intent(&named_target).or(target_selector_intent.clone());
             // An SDK fact about the callee outranks a heuristic rename of it. The
             // intent rewrite below fires first otherwise, and 1,180 error-stub
             // sites resolve that way and keep the Dart-call model.
@@ -516,9 +504,8 @@ impl<'a> FuncEmitter<'a> {
             {
                 self.semantic_indirect_calls += 1;
                 self.target_va_symbol_calls += 1;
-                let target_intent = infer_call_intent(&target_call_name)
-                    .or(target_selector_intent.clone())
-                    .or(target_library_intent.clone());
+                let target_intent =
+                    infer_call_intent(&target_call_name).or(target_selector_intent.clone());
                 let emitted_name =
                     readable_call_name_from_intent(&target_call_name, target_intent.as_deref())
                         .unwrap_or_else(|| target_call_name.clone());
@@ -541,31 +528,6 @@ impl<'a> FuncEmitter<'a> {
                 self.push_line(
                     indent,
                     &format!("final {} = {}({});{}", tname, emitted_name, args, suffix),
-                );
-            } else if let Some(selector) = selector_name.clone() {
-                self.dispatch_selector_calls += 1;
-                let (dispatch_name, constructor_like) = fallback_call_name_from_selector(&selector);
-                let mut comments = Vec::new();
-                comments.push(format!("selector: {}", selector));
-                if constructor_like {
-                    comments.push("heuristic: constructor-like selector".to_string());
-                }
-                comments.push(format!("indirect via: {}", named_target));
-                if target_value != named_target {
-                    comments.push(format!(
-                        "target: {}",
-                        self.display_indirect_target_value(&target_value)
-                    ));
-                }
-                self.push_line(
-                    indent,
-                    &format!(
-                        "final {} = {}({}); // {}",
-                        tname,
-                        dispatch_name,
-                        args,
-                        comments.join(", ")
-                    ),
                 );
             } else {
                 let mut comments = Vec::new();

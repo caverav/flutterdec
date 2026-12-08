@@ -1507,6 +1507,13 @@ that never ran: `unknown_key`, `no_stub_prologues`, `table_disagreement`, `named
 
 ## R14. Two naming subsystems are dormant on real input
 
+> Resolved by deletion in `fix(decompiler): drop naming paths that guess from pool metadata`.
+> The standard selector table, the `dispatch.<selector>` / `<Selector>.new` fallback and the
+> `<library>.invoke` intent are gone. No metadata on LocalSend 1.17.0 reached them, and the
+> shapes that could (an owner class that sanitizes away, or a library kept after its owner was
+> dropped) printed a guess. Owner-qualified `[selector]` names and symbol-name intents remain.
+> Line references below describe the code before that change.
+
 Measured zero output on both binaries:
 
 - `[selector]`, `// stdlib:`, `// framework:`, `// package:` intent annotations.

@@ -695,8 +695,9 @@ metadata that only appears in a call argument says what the call passes, not wha
 never becomes the call name; on an unresolved indirect call it is reported as `selector candidate,
 unverified: <x>`. The target expression is read the same way: a pool string it holds is annotated
 (`target: pool[40 /* "_offsetInBytes" */].f8`) and names nothing, a selector stored into a field and
-loaded back as the target names nothing, and only pool metadata carrying an owner class or a library
-names the callee from it. On Serwalker output for LocalSend 1.17.0 this used to print
+loaded back as the target names nothing, and only pool metadata carrying an owner class names the
+callee from it; the library a value came from does not name a method. On Serwalker output for
+LocalSend 1.17.0 this used to print
 `dart.core.contains(..., "contains-task-list") // stdlib:dart.core.contains [selector], was:
 fn_0xc61608`.
 

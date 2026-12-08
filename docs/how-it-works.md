@@ -108,27 +108,16 @@ sequenceDiagram
 - canonical Dart direct-call symbols preserve patch-library and owner segments in emitted semantic paths (for example `dart.core_patch.bool_patch.fromEnvironment` and `dart.typed_data.TypedData.offsetInBytes`)
 - a call is named only from evidence about the callee: its recovered symbol name, a dispatch-table selector offset, or the indirect target expression (the `target_va` symbol or pool metadata of the slot the call branches through). An argument's contents are never a naming source, pool metadata included: a selector-shaped argument string is reported as `selector candidate, unverified: <x>` on unresolved indirect calls and dropped on direct calls; a library URI or owner marker in an argument never renames the callee. The target expression is not read for strings either: `pool[40 /* "_offsetInBytes" */].f8` is a field of a String object, so it is annotated and nothing more
 - a selector reachable through `state.selector_hints` (a value stored into a field or slot and loaded back as the call target) is not evidence about the callee, so `str x1,[x0,#15]` then `ldr x9,[x0,#15]; blr x9` keeps the recovered target name instead of `dart.core.List.removeAt`
-- pool selector metadata names a call only when it also carries an owner class or the library it was recovered from. Without either, the standard table's token matcher read Serwalker's `Map._fromLiteral@0150898` (no class edge) as `map` and printed `dart.core.map()` at 52 LocalSend 1.17.0 sites; the call now keeps the `target_va` symbol `Map__fromLiteral_0150898`
+- pool selector metadata names a call only when it also carries an owner class. A selector name alone does not say which class declares it: Serwalker's `Map._fromLiteral@0150898` (no class edge) was read as `map` and printed `dart.core.map()` at 52 LocalSend 1.17.0 sites, and the call now keeps the `target_va` symbol `Map__fromLiteral_0150898`. The library a slot was recovered from never names a method on its own, so there is no `<library>.invoke` name either
 - selector-backed intent can also rewrite indirect callsites from the indirect target expression and annotate `indirect via: <target_alias>`
 - when a call argument is exactly `pool[<idx>]` and a string hint is known, it is rendered as `"value" /* pool[<idx>] */`
 - non-exact pool expressions preserve structure and gain inline pool mapping comments (`pool[<idx> /* "value" */]`)
-- selector intent coverage includes additional Flutter/Dart standards (for example `Stream.listen`, `Future.catchError`, `SchedulerBinding.addPostFrameCallback`, and `ChangeNotifier.addListener`). These mappings name a call only when the selector comes from the indirect target expression
-- selector catalog now also covers more standard APIs such as `Navigator.pushNamed` and `List.removeAt`
-- constructor-style standard selectors are recognized too (for example `flutter.widgets.KeyedSubtree.new`, `dart.async.StreamIterator.new`, `dart.typed_data.Float32x4List.new`)
-- selector catalog now includes more `dart:io` and typed-data APIs (for example `Stdout.supportsAnsiEscapes`, `TypedData.offsetInBytes`, and `ByteData.setFloat32`)
-- selector catalog now also includes internal stdlib constructor names such as `dart.io._NativeSocket.new` and `dart.core._CompileTimeError.new`
-- selector catalog also includes internal std/core forms like `match_end_index` -> `dart.core.Match.end`
-- the standard selector table (including internal forms such as `_prependTypeArguments` -> `dart_vm.prependTypeArguments` and `_StreamController` -> `dart.async.StreamController.new`) is consulted only for pool selector metadata that carries a library and no owner class; with an owner class the owner-qualified path names the call
-- internal typed-data selector names can also map deterministic stdlib paths, such as `_nativeSetFloat32x4` -> `dart.typed_data.ByteData.setFloat32x4`, `_UnmodifiableUint8ArrayView` -> `dart.typed_data._UnmodifiableUint8ArrayView.new`, and `_Int32ArrayView` -> `dart.typed_data._Int32ArrayView.new`
-- runtime helper selectors such as `yieldStarIterable` are now rewritten to runtime semantic paths (`runtime:dart_vm.*`)
-- VM-internal constructor selectors such as `_Closure` and `_TypeParameter` are rewritten to runtime constructor paths (`dart_vm.*.new`)
-- if selector evidence with an owner class or a library exists but no known standard mapping applies, indirect callsites use readable selector fallback forms: `dispatch.<selector>(...)` for general selectors and `<Selector>.new(...)` for constructor-like selectors (annotated with `heuristic: constructor-like selector`)
-- selector evidence names an indirect call when it is pool metadata on the indirect target expression that carries an owner class or a library; a selector in a call argument, or a pool string the target slot merely holds, is only reported, never used to rename the callee
+- selector evidence names an indirect call when it is pool metadata on the indirect target expression that carries an owner class; a selector in a call argument, or a pool string the target slot merely holds, is only reported, never used to rename the callee
 - selector resolution also uses pool metadata to build deterministic owner-qualified semantic paths when the metadata is evidence about the callee (the indirect target expression); in ProgramModel v4 a pool entry carries only `kind`, `value`, and `target_va`, so owner and library come from the function that `target_va` points at, resolved through typed `ClassId`/`LibraryId` edges; the same metadata on a call argument names nothing
 - owner-only metadata (a selector plus a resolved owning class whose library is unknown) can still deterministically rewrite to owner-qualified call paths (`owner:Class.method`) when that evidence is about the callee
 - where the model resolves no owner at all, host-side `ProgramHints` can supply a selector or owner; a hint never overrides a model fact
 - if pool metadata carries `target_va` and symbol resolution for that VA is non-generic, indirect callsites can rewrite through that symbol path with `target_va` traceability comments
-- selector extraction ignores file/URI/path-like strings to reduce false-positive standard-call rewrites
+- selector extraction ignores file/URI/path-like strings to reduce false-positive selector claims
 - unresolved `dispatchTarget` callsites use callable target form `<resolvedTarget>(...)` when the target expression is known, and otherwise the `dispatch.invoke(...)` fallback to reduce raw `dynamicCall(...)` noise; a library URI in an argument does not supply a semantic invoke path
 - noisy dispatch slot target expressions like `reg21.f0` are normalized behind a readable alias (`dispatchTargetFn`) before unresolved callable calls
 - unresolved generic indirect aliases (for example `indirectTarget9`) now render as callable fallback `<target>(...)` before resorting to raw `dynamicCall(...)`
@@ -861,7 +850,7 @@ Current metrics include:
 - `indirect_call_ratio`
 - `semantic_direct_calls`
 - `semantic_indirect_calls`
-- `dispatch_selector_calls`
+- `dispatch_selector_calls` (always 0; the selector fallback was removed, field kept for schema)
 - `target_va_symbol_calls`
 - `block_helper_refs`
 - `raw_arg_name_refs`
@@ -874,8 +863,8 @@ The run fails when thresholds are violated.
 
 `report.json` also includes a `semantic_rewrite` aggregate section with direct/indirect/fallback/target-va-symbol counts and ratios.
 `report.json` also includes a `semantic_intent` aggregate section with framework/stdlib/runtime/native counts, selector-tagged count, and constructor-call count.
-`report.json` also includes `selector_fallback` diagnostics with total/unique unresolved selector fallback counts, top selector names, and sample call lines.
-`report.json` also includes `call_fallback` diagnostics for `dynamicCall(...)`, `dispatch.invoke(...)`, `dispatchTarget` non-dispatch fallback call forms (`<target>(...)` and semantic library `*.invoke(...)`), and generic `indirectTargetN(...)` fallback forms.
+`report.json` also includes `selector_fallback` diagnostics with total/unique unresolved selector fallback counts (always 0 since the selector fallback was removed), top selector names, and sample call lines.
+`report.json` also includes `call_fallback` diagnostics for `dynamicCall(...)`, `dispatch.invoke(...)`, `dispatchTarget` non-dispatch fallback call forms (`<target>(...)`), and generic `indirectTargetN(...)` fallback forms.
 `report.json` also includes `bootflow_discovery` diagnostics with deterministic categorized candidates (`main`, `runapp`, `deeplink`, `activity`, `bootstrap`) sourced from adapter metadata and selector evidence.
 Activity/bootstrap candidate synthesis is context-aware (owner/library gating), and overlapping category hits with the same target/selector are deduplicated.
 `report.json` also includes `android_manifest` diagnostics (APK inputs): parse mode (`binary_axml` or heuristic fallback), per-signal confidence (`high`/`medium`/`low`), launcher/deeplink flags, manifest activity candidates, deeplink entries, parse errors, and the number of manifest-derived synthetic bootflow hints injected into the model.

@@ -53,13 +53,9 @@ Current module layout:
     - expression simplification in `src/helpers/expr.rs`
     - instruction parsing in `src/helpers/instruction_parse.rs`
     - naming helpers in `src/helpers/naming.rs`
-    - selector catalog in `src/helpers/selector_table.rs`
-    - selector catalog categories in `src/helpers/selector_table/categories.rs`
-    - selector candidate normalization in `src/helpers/selector_table/candidates.rs`
-    - selector catalog matching in `src/helpers/selector_table/matching.rs`
     - call-intent entry in `src/helpers/call_intent.rs`
     - call-intent intent mapping in `src/helpers/call_intent/intent.rs`
-    - call-intent library-context mapping in `src/helpers/call_intent/library.rs`
+    - call-intent package library segment parsing in `src/helpers/call_intent/library.rs`
     - call-intent selector resolution in `src/helpers/call_intent/selector_resolution.rs`
     - call-intent text extraction helpers in `src/helpers/call_intent/extract.rs`
     - lift-state and branch-condition helpers in `src/helpers/state_and_flow.rs`
@@ -162,11 +158,11 @@ The CLI writes `quality.json` and fails the run when strict thresholds are viola
 - indirect call ratio
 - semantic direct-call rewrite count
 - semantic indirect-call rewrite count
-- dispatch-selector fallback count
+- dispatch-selector fallback count (always 0 since the selector fallback was removed)
 - target-va symbol rewrite count
 - report-level semantic intent counts (`framework`, `stdlib`, `runtime`, `native`, selector-tagged, constructor calls)
 - metadata coverage counters in `report.json` (`pool_value_hints`, `pool_semantic_hints`, `pool_target_symbols`)
-- selector fallback diagnostics in `report.json` (`total`, `unique`, top unresolved `selector:` names, and sample call lines)
+- selector fallback diagnostics in `report.json` (`total`, `unique`, top unresolved `selector:` names, and sample call lines; always 0 since the selector fallback was removed)
 - call fallback diagnostics in `report.json` (`dynamicCall`, `dispatch.invoke`, `dispatchTarget` non-dispatch fallback calls, and generic `indirectTargetN(...)` fallback counts)
 - prioritization diagnostics in `report.json` (`prioritization.enabled`, `selected_count`, and per-function component score breakdown for selected capped functions)
 - readability regressions such as raw token leakage, plus the three markers of the removed depth-first fallback (`_block_` helpers, omitted-path and loop back-edge summaries), which current output no longer emits
@@ -213,18 +209,16 @@ Current scope:
 - external symbol names are normalized (including C++ demangle and runtime/native prefixes) before pseudocode emission
 - pseudocode call sites now include semantic intent comments for recognized stdlib/runtime/native targets
 - when intent is deterministic, callsites are rewritten to semantic paths and keep traceability via `was: <original_name>`
-- a call is named only from evidence about the callee: its recovered symbol name, a dispatch-table selector offset, or the indirect target expression (the `target_va` symbol or pool metadata of the slot the call branches through). An argument's contents are never a naming source, pool metadata included: a selector-shaped argument string is reported as `selector candidate, unverified: <x>` on unresolved indirect calls and dropped on direct calls; a library URI or owner marker in an argument never renames the callee. The target expression is not read for strings either: a pool string `pool[40 /* "_offsetInBytes" */].f8` is annotated (`target: ...`) and names nothing, a selector reachable through a store into a field or slot and a load back from it (`str x1,[x0,#15]`, `ldr x9,[x0,#15]; blr x9`) names nothing, and a pool selector metadata entry names a call only when it also carries an owner class or the library it was recovered from (Serwalker's `Map._fromLiteral@0150898`, which has no class edge, no longer becomes `dart.core.map` through the table's token matcher)
+- a call is named only from evidence about the callee: its recovered symbol name, a dispatch-table selector offset, or the indirect target expression (the `target_va` symbol or pool metadata of the slot the call branches through). An argument's contents are never a naming source, pool metadata included: a selector-shaped argument string is reported as `selector candidate, unverified: <x>` on unresolved indirect calls and dropped on direct calls; a library URI or owner marker in an argument never renames the callee. The target expression is not read for strings either: a pool string `pool[40 /* "_offsetInBytes" */].f8` is annotated (`target: ...`) and names nothing, a selector reachable through a store into a field or slot and a load back from it (`str x1,[x0,#15]`, `ldr x9,[x0,#15]; blr x9`) names nothing, and a pool selector metadata entry names a call only when it also carries an owner class (Serwalker's `Map._fromLiteral@0150898`, which has no class edge, no longer becomes `dart.core.map`), and the library a slot was recovered from never names a method on its own
 - deterministic selector evidence about the indirect target expression can also rewrite indirect callsites and records `indirect via: <target_alias>` in comments
 - when a call argument is exactly `pool[<idx>]` and a string hint exists, it is rendered as `"value" /* pool[<idx>] */`
 - non-exact pool expressions now keep structure and add inline pool mapping comments (for example `pool[40 /* "_offsetInBytes" */]`)
-- selector coverage now includes more Flutter and Dart standard methods (for example `Stream.listen`, `Future.catchError`, `SchedulerBinding.addPostFrameCallback`, and ChangeNotifier listener APIs); these mappings name a call only when the selector is evidence about the callee
-- when selector evidence exists but no standard mapping matches, indirect callsites now use readable selector fallback forms: `dispatch.<selector>(...)` for general selectors and `<Selector>.new(...)` for constructor-like selectors (annotated with `heuristic: constructor-like selector`)
 - indirect target expressions are scanned for selector hints, enabling more deterministic rewrites away from `dynamicCall(...)`; call arguments are not a naming source, they only yield the unverified candidate comment
 - unresolved `dispatchTarget` calls fall back to callable target form `<resolvedTarget>(...)` when target expressions are known, and otherwise to `dispatch.invoke(...)`; a library URI in an argument is no longer turned into a semantic library invoke name; unresolved generic aliases render as callable `<target>(...)`, so raw `dynamicCall(...)` only remains for truly unknown target forms
 - unresolved generic direct call targets (`sub_*`/`fn_0x*`) keep their recovered name even when call arguments carry a library URI marker and an owner-class marker: those markers describe values the call passes (for example the old rewrite produced `framework:flutter.widgets.RenderErrorBox.invoke` from `package:flutter/src/widgets/heroes.dart` + `RenderErrorBox.` beside a `sub_*` callee)
 - noncanonical indirect targets (for example `xzr`) now also prefer callable fallback form (`xzr(...)`) with traceability comments, further reducing raw `dynamicCall(...)` output noise
 - low-level dispatch slot expressions such as `reg21.f0` are now surfaced through a readable alias (`dispatchTargetFn`) before unresolved callable callsites
-- selector extraction now ignores likely file/URI/path-like strings (`*.dart`, paths, URLs) to reduce false-positive standard-call labeling
+- selector extraction now ignores likely file/URI/path-like strings (`*.dart`, paths, URLs) to reduce false-positive selector claims
 - declaration typing now uses deterministic context: semantic call ownership (`flutter.*`/`dart.*`/owner-qualified package paths), and literal assignments can upgrade `dynamic` declarations into concrete types (for example `flutter.widgets.State`, `dart.async.Future`, `String`, `bool`)
 - declaration typing now also treats pool-mapped literal assignments (`"value" /* pool[...] */`) as concrete `String` locals instead of leaving them as `dynamic`
 - declaration typing now also infers `bool` from condition context (`if (x)`, `x && y`, `x == true`) so argument/local declarations keep less `dynamic` noise in control-flow-heavy functions
@@ -255,17 +249,8 @@ Current scope:
 - framework-machine intent parsing now preserves underscore-heavy class/method splits (for example `flutter_widgets_Render_Flex_perform_layout` -> `flutter.widgets.Render_Flex.perform_layout`)
 - Dart patch-library semantic naming now includes patch module stems when available (for example `dart:core-patch/bool_patch.dart` -> `dart.core_patch.bool_patch.*`) to reduce ambiguous `dart.core_patch.*` callsites
 - direct-call intent parsing now preserves full Dart library token paths and owner class segments from canonical names (for example `dart_core_patch_bool_patch_fromEnvironment` and `dart_typed_data_TypedData_offsetInBytes`) instead of collapsing to `dart.core.*`
-- selector coverage now includes additional standard families such as `Navigator.pushNamed` and `List.removeAt`, improving deterministic semantic rewrites on real samples
-- selector coverage also includes internal/std selector forms such as `match_end_index` -> `dart.core.Match.end`
-- constructor-like standard selectors are now recognized too (for example `KeyedSubtree`, `StreamIterator`, `Float32x4List`, `Int64List`) and rewritten to semantic `.new` paths
 - stack-pointer-derived base expressions now collapse into indexed stack slots (for example `sp[-0x30]`) instead of synthetic field forms
-- selector resolution now also handles `dart:io` and typed-data style selectors such as `supportsAnsiEscapes`, `offsetInBytes`, and `nativeSetFloat32`
-- selector mapping now also recognizes internal stdlib constructors such as `_NativeSocket` and `_CompileTimeError`
-- the internal selector map (`_current`, `_equivalentYear`, `_listEquals`, `_RawDatagramSocket`, plus five entries the standard table also holds) is gone: only a plain pool string on the target slot reached it, and that names nothing now
-- internal typed-data selector mappings now also include `_nativeSetFloat32x4` -> `dart.typed_data.ByteData.setFloat32x4`, `_UnmodifiableUint8ArrayView` -> `dart.typed_data._UnmodifiableUint8ArrayView.new`, and `_Int32ArrayView` -> `dart.typed_data._Int32ArrayView.new`
-- selector coverage now also includes additional deterministic Flutter observer/scheduler/navigation APIs (for example `didPushRouteInformation`, `handleCommitBackGesture`, `scheduleWarmUpFrame`, `restorablePushNamed`) plus broader async/core/typed-data standard selectors (for example `scheduleMicrotask`, `runtimeType`, `setInt64`, `getFloat64x2`)
-- runtime helper selectors such as `yieldStarIterable` are now tagged and rewritten to readable runtime semantic paths
-- VM-internal selector constructors such as `_Closure` and `_TypeParameter` now rewrite to runtime semantic constructor paths
+- selector naming no longer has a table of known method names: a name alone never says which class declares it, so only pool metadata on the target slot that names an owner class names a call, and a standard-table hit, a `dispatch.<selector>` fallback, and an invented `<library>.invoke` name are gone
 - standalone stack-pointer offset arguments now print as addresses (`(sp - 0x10)`) instead of slot notation (`sp[-0x10]`), so an address and the value loaded from it cannot be confused
 - repeated read-only stack slots now hoist into named locals (for example `stackSlot8`), but only slots at or above the entry stack pointer, which hold an incoming argument; a slot below it holds nothing until this function writes it, and the hoist cannot see a write that does not print as `sp[N] =`
 - noisy wrapped field-access chains are now simplified (`((((obj.f7)).f23)).f7` -> `obj.f7.f23.f7`)
