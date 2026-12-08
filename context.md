@@ -88,7 +88,7 @@ The decompiler expects a normalized model from the adapter layer: ProgramModel v
 only accepted contract. That model includes:
 
 - `model_version`, always 5; v4 documents are rejected as unsupported, while documents
-  carrying `schema_version` are rejected as legacy v2/v3/v4 models
+  carrying `schema_version` are rejected as legacy v2/v3 models
 - `functions[]` with optional names and owners, each referencing a `code_id`
 - `codes[]` with the full body `range`, section, provenance, and typed callable
   `entry_points` grouped by address
@@ -226,7 +226,7 @@ Current scope:
 - declaration typing now also infers `bool` from condition context (`if (x)`, `x && y`, `x == true`) so argument/local declarations keep less `dynamic` noise in control-flow-heavy functions
 - repeated pool-mapped selector literals now hoist into local `String` aliases (for example `poolStr42`) so repeated callsites stay compact and readable
 - adapter object-pool entry fields (`kind`, `value`, `target_va`, `provenance`) are consumed by decompile for deterministic owner-qualified selector rewrites when the metadata is evidence about the callee (the indirect target expression); owner and library are not pool fields, they are resolved through the function `target_va` points at; the same metadata on a call argument names nothing
-- adapter model contract accepts ProgramModel v4 and nothing else: `model_version` must be 4, a document carrying `schema_version` is rejected as a legacy v2/v3 model, and there is no migration shim. Every recovered fact carries `provenance` (`exact`/`derived`/`heuristic`), unrecovered names/owners/libraries are absent rather than fabricated, and per-domain `capabilities` say what the producer could and could not do
+- adapter model contract accepts ProgramModel v5 and nothing else: `model_version` must be 5, a document carrying `schema_version` is rejected as a legacy v2/v3 model, and there is no migration shim. Every recovered fact carries `provenance` (`exact`/`derived`/`heuristic`), unrecovered names/owners/libraries are absent rather than fabricated, and per-domain `capabilities` say what the producer could and could not do
 - adapter execution now supports backend selection (`auto`, `internal`, `serwalker`, `blutter`, `r2flutter`) so deterministic parser backends can be introduced without changing decompiler core contracts
 - default adapter backend mode is `auto`: it runs the adapter the exact compatibility record authorizes, which is Serwalker (the native parser, bundled with release archives and the Nix package) wherever a Serwalker record exists, and falls back to core machine-code recovery when no adapter is authorized and installed; records list the pinned backends they serve, and a pinned backend outside that list is refused before anything runs
 - r2flutter backend (`--adapter-backend r2-flutter`, `FLUTTERDEC_R2FLUTTER_BIN`/`FLUTTERDEC_R2FLUTTER_CMD`) shells out to the MIT tool [radareorg/r2flutter](https://github.com/radareorg/r2flutter) and maps `-ji` (AOT instruction table), `-jc` (classes), `-jxz` (pool-referenced strings with their slot indices), `-jzz` (library URIs), and `-jp` (pool geometry) onto `ProgramModel`; on a Dart 3.9.2 sample it returns 37258 exactly-named functions and 8986 classes where the internal adapter returns 7458 `sub_*` placeholders and 1 synthetic class

@@ -1,6 +1,8 @@
-use flutterdec_adapter::model::{Function, PoolEntryKind, PoolIndexSpace, ProgramModel, Provenance};
+use flutterdec_adapter::model::{
+    Function, PoolEntryKind, PoolIndexSpace, ProgramModel, Provenance,
+};
 use flutterdec_decompiler::PoolSemanticHint;
-use flutterdec_disasm_arm64::ProgramHints;
+use flutterdec_disasm_arm64::{FunctionDisassembly, ProgramHints};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -93,15 +95,15 @@ pub(super) fn infer_symbol_name_quality(name: &str) -> SymbolNameQuality {
 /// Built from the whole model, not from the run's selection: a function inside
 /// the selection can call one the model named outside it, and dropping that name
 /// printed `fn_0x...` for a function whose Dart name was in hand. The selection's
-/// own records own their addresses, named or not, so widening the table cannot
-/// rename a function the run already reports on, and the counters below stay
-/// over the selection.
+/// counters describe selected body starts; full-model ambiguity suppresses names
+/// at shared addresses regardless of selection or declaration order.
 #[derive(Debug, Default)]
 pub(super) struct ModelSymbolTable {
     pub(super) names: HashMap<u64, String>,
+    pub(super) ambiguous: HashSet<u64>,
     /// Quality of `names`, keyed the same way.
     pub(super) quality: HashMap<u64, SymbolNameQuality>,
-    /// Entry addresses of the run's selection, which is what the counters below
+    /// Body starts of the run's selection, which is what the counters below
     /// describe.
     pub(super) selection_vas: HashSet<u64>,
     /// Selection functions renamed to a canonical `dart_*`/`flutter_*` form.
@@ -116,61 +118,85 @@ pub(super) fn build_model_symbol_table(
     let selection_vas: HashSet<u64> = selection
         .functions
         .iter()
-        .map(|f| f.code.start_va)
+        .filter_map(|f| model.code(f.code_id).map(|c| c.range.start_va))
         .collect();
-    let mut table = ModelSymbolTable::default();
-    // The selection's records go first and own their addresses, named or not. The
-    // rest of the model only names addresses outside it; at a shared one the first
-    // record wins.
-    let rest = model
-        .functions
-        .iter()
-        .filter(|f| !selection_vas.contains(&f.code.start_va))
-        .map(|f| (f, false));
-    for (f, owns_address) in selection
-        .functions
-        .iter()
-        .map(|f| (f, true))
-        .chain(rest)
-    {
-        let va = f.code.start_va;
-        // A function with no recovered name contributes no symbol. It gets an
-        // address-derived label at emit time instead, so nothing downstream can
-        // mistake `fn_0x1000` for something the snapshot said.
-        let Some(model_name) = f.name_text() else {
-            if owns_address {
-                table.quality.insert(va, SymbolNameQuality::Placeholder);
-            }
+    let selected_ids: HashSet<_> = selection.functions.iter().map(|f| f.id).collect();
+    let mut table = ModelSymbolTable {
+        ambiguous: flutterdec_adapter::model::FunctionAddressIndex::new(
+            model,
+            model.functions.iter(),
+        )
+        .ambiguous_addresses()
+        .into_iter()
+        .collect(),
+        selection_vas,
+        ..ModelSymbolTable::default()
+    };
+    for f in &model.functions {
+        let Some(code) = model.code(f.code_id) else {
             continue;
         };
-        let model_quality = f
+        let Some(name) = f.name_text() else { continue };
+        let quality = f
             .name
             .as_ref()
-            .map(|name| symbol_name_quality_from_provenance(name.provenance))
+            .map(|n| symbol_name_quality_from_provenance(n.provenance))
             .unwrap_or(SymbolNameQuality::Placeholder);
-        let (resolved, resolved_quality) = if canonical_model_symbols {
+        let (name, quality) = if canonical_model_symbols {
             match canonical_standard_model_name(model, f) {
-                Some(canonical) if canonical != model_name => {
-                    if owns_address {
+                Some(canonical) if canonical != name => {
+                    if selected_ids.contains(&f.id)
+                        && !table.ambiguous.contains(&code.range.start_va)
+                    {
                         table.canonical_standard_count += 1;
                     }
                     (canonical, SymbolNameQuality::Heuristic)
                 }
-                _ => (model_name.to_string(), model_quality),
+                _ => (name.to_string(), quality),
             }
         } else {
-            (model_name.to_string(), model_quality)
+            (name.to_string(), quality)
         };
-        if owns_address {
-            table.names.insert(va, resolved);
-            table.quality.insert(va, resolved_quality);
-        } else {
-            table.names.entry(va).or_insert(resolved);
-            table.quality.entry(va).or_insert(resolved_quality);
+        for va in std::iter::once(code.range.start_va).chain(code.entry_points.iter().map(|e| e.va))
+        {
+            if table.ambiguous.contains(&va) {
+                continue;
+            }
+            table.names.entry(va).or_insert_with(|| name.clone());
+            table.quality.entry(va).or_insert(quality);
         }
     }
-    table.selection_vas = selection_vas;
+    for va in &table.selection_vas {
+        table
+            .quality
+            .entry(*va)
+            .or_insert(SymbolNameQuality::Placeholder);
+    }
     table
+}
+
+pub(super) fn merge_disassembly_symbols(
+    names: &mut HashMap<u64, String>,
+    quality: &mut HashMap<u64, SymbolNameQuality>,
+    ambiguous: &HashSet<u64>,
+    disasm: &[FunctionDisassembly],
+) {
+    for f in disasm {
+        if ambiguous.contains(&f.entry_va) {
+            quality.insert(f.entry_va, SymbolNameQuality::Placeholder);
+            continue;
+        }
+        if let Some(name) = &f.function_name {
+            if let std::collections::hash_map::Entry::Vacant(entry) = names.entry(f.entry_va) {
+                entry.insert(name.clone());
+                quality.insert(f.entry_va, SymbolNameQuality::Heuristic);
+            }
+        } else {
+            quality
+                .entry(f.entry_va)
+                .or_insert(SymbolNameQuality::Placeholder);
+        }
+    }
 }
 
 /// Name-quality mix of the functions the run reports on.
@@ -470,15 +496,21 @@ fn build_function_metadata_lookup(
     model: &ProgramModel,
 ) -> (HashMap<u64, FunctionMetadata>, HashSet<u64>) {
     let mut out = HashMap::new();
-    let addresses = flutterdec_adapter::model::FunctionAddressIndex::new(model, model.functions.iter());
-    let ambiguous = addresses.ambiguous_addresses().into_iter().collect::<HashSet<_>>();
+    let addresses =
+        flutterdec_adapter::model::FunctionAddressIndex::new(model, model.functions.iter());
+    let ambiguous = addresses
+        .ambiguous_addresses()
+        .into_iter()
+        .collect::<HashSet<_>>();
     for f in &model.functions {
         let meta = (
             f.name_text().map(str::to_string),
             model.owner_name(f).map(str::to_string),
             model.owner_library_uri(f).map(str::to_string),
         );
-        let Some(code) = model.code(f.code_id) else { continue };
+        let Some(code) = model.code(f.code_id) else {
+            continue;
+        };
         // Pool targets may refer to a body start even when it is not callable.
         // This lookup supplies descriptive metadata only; call resolution uses
         // the explicit entry-point set in FunctionAddressIndex.
@@ -561,7 +593,11 @@ fn dart_library_segment(uri: &str) -> Option<String> {
 fn flutter_library_segment(uri: &str) -> Option<String> {
     let rest = uri.strip_prefix("package:flutter/")?;
     let rest = rest.strip_prefix("src/").unwrap_or(rest);
-    let seg = rest.split('/').next().unwrap_or("").trim_end_matches(".dart");
+    let seg = rest
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(".dart");
     let seg = sanitize_symbol_token_stream(seg);
     if seg.is_empty() { None } else { Some(seg) }
 }

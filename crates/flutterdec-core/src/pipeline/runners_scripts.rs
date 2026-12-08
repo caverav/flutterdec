@@ -180,7 +180,7 @@ fn build_ida_symbol_script(
     out.push_str("        suffix = 1\n");
     out.push_str("        while name in used_names:\n");
     out.push_str("            suffix += 1\n");
-    out.push_str("            name = f\"{base_name}__entry_{va:x}_{suffix}\"\n");
+    out.push_str("            name = f\"{base_name}_{va:x}_{suffix}\"\n");
     out.push_str("    used_names.add(name)\n");
     out.push_str("    if not ida_name.set_name(va, name, NAME_FLAGS):\n");
     out.push_str("        if va in BODY_ONLY_LABELS or ida_funcs.get_func(va) is not None:\n");

@@ -1183,119 +1183,6 @@ struct TargetSelectionStats {
     matched_count: usize,
 }
 
-fn ambiguous_model_symbol_addresses(model: &ProgramModel) -> std::collections::HashSet<u64> {
-    flutterdec_adapter::model::FunctionAddressIndex::new(model, model.functions.iter())
-        .ambiguous_addresses()
-        .into_iter()
-        .collect()
-}
-
-fn insert_unambiguous_model_symbol(
-    names: &mut std::collections::HashMap<u64, String>,
-    qualities: &mut std::collections::HashMap<u64, SymbolNameQuality>,
-    ambiguous: &std::collections::HashSet<u64>,
-    va: u64,
-    _body_start: u64,
-    candidate: String,
-    quality: SymbolNameQuality,
-) {
-    if ambiguous.contains(&va) {
-        names.remove(&va);
-        qualities.remove(&va);
-        return;
-    }
-    match names.get(&va) {
-        Some(existing) if existing != &candidate => {
-            names.remove(&va);
-            qualities.remove(&va);
-        }
-        Some(_) => {
-            let current = qualities
-                .entry(va)
-                .or_insert(SymbolNameQuality::Placeholder);
-            if quality > *current {
-                *current = quality;
-            }
-        }
-        None => {
-            names.insert(va, candidate);
-            qualities.insert(va, quality);
-        }
-    }
-}
-
-fn merge_model_function_symbols(
-    full_model: &ProgramModel,
-    selected_model: &ProgramModel,
-    disasm: &[FunctionDisassembly],
-    canonical_model_symbols: bool,
-    symbol_names: &mut HashMap<u64, String>,
-    symbol_quality: &mut HashMap<u64, SymbolNameQuality>,
-) -> usize {
-    let mut standard_model_symbol_count = 0;
-    // Resolve entry-to-body collisions before processing declarations so every
-    // body start participating in a shared entry is treated identically.
-    let ambiguous_model_entries = ambiguous_model_symbol_addresses(full_model);
-    for f in &selected_model.functions {
-        // A function with no recovered name contributes no symbol. It gets an
-        // address-derived label at emit time instead, so nothing downstream can
-        // mistake `fn_0x1000` for something the snapshot said.
-        let Some(model_name) = f.name_text() else {
-            symbol_quality
-                .entry(selected_model.code(f.code_id).map(|code| code.range.start_va).unwrap_or(0))
-                .or_insert(SymbolNameQuality::Placeholder);
-            continue;
-        };
-        let model_quality = f
-            .name
-            .as_ref()
-            .map(|name| symbol_name_quality_from_provenance(name.provenance))
-            .unwrap_or(SymbolNameQuality::Placeholder);
-        let (resolved, resolved_quality) = if canonical_model_symbols {
-            match canonical_standard_model_name(selected_model, f) {
-                Some(canonical) if canonical != model_name => {
-                    standard_model_symbol_count += 1;
-                    (canonical, SymbolNameQuality::Heuristic)
-                }
-                _ => (model_name.to_string(), model_quality),
-            }
-        } else {
-            (model_name.to_string(), model_quality)
-        };
-        if let Some(code) = selected_model.code(f.code_id) {
-            for va in std::iter::once(code.range.start_va)
-                .chain(code.entry_points.iter().map(|entry| entry.va))
-            {
-                insert_unambiguous_model_symbol(
-                    symbol_names,
-                    symbol_quality,
-                    &ambiguous_model_entries,
-                    va,
-                    code.range.start_va,
-                    resolved.clone(),
-                    resolved_quality,
-                );
-            }
-        }
-    }
-    for f in disasm {
-        if ambiguous_model_entries.contains(&f.entry_va) {
-            continue;
-        }
-        let Some(name) = f.function_name.clone() else {
-            symbol_quality
-                .entry(f.entry_va)
-                .or_insert(SymbolNameQuality::Placeholder);
-            continue;
-        };
-        symbol_names.entry(f.entry_va).or_insert(name);
-        symbol_quality
-            .entry(f.entry_va)
-            .or_insert(SymbolNameQuality::Heuristic);
-    }
-    standard_model_symbol_count
-}
-
 // Display labels at non-callable body starts must not imply callable targets.
 // Symbols outside model bodies (for example runtime stubs) remain available.
 fn call_target_symbols(model: &ProgramModel, symbols: &HashMap<u64, String>) -> (HashMap<u64, String>, std::collections::BTreeSet<u64>) {
@@ -1378,9 +1265,9 @@ fn apply_target_function_filter(
             .take(8)
             .map(|func| {
                 format!(
-                    "id={} body_va=0x{:x} {}",
+                    "id={} body_va={} {}",
                     func.id,
-                    full_model.code(func.code_id).map(|code| code.range.start_va).unwrap_or(0),
+                    full_model.code(func.code_id).map(|code| format!("0x{:x}", code.range.start_va)).unwrap_or_else(|| "<missing>".into()),
                     func.name_text().unwrap_or("<unnamed>")
                 )
             })
@@ -1617,21 +1504,7 @@ pub fn run_decompile(
         HashMap::new()
     };
 
-    for f in &disasm {
-        if ambiguous_model_entries.contains(&f.entry_va) {
-            continue;
-        }
-        let Some(name) = f.function_name.clone() else {
-            symbol_quality
-                .entry(f.entry_va)
-                .or_insert(SymbolNameQuality::Placeholder);
-            continue;
-        };
-        symbol_names.entry(f.entry_va).or_insert(name);
-        symbol_quality
-            .entry(f.entry_va)
-            .or_insert(SymbolNameQuality::Heuristic);
-    }
+    runners_symbols::merge_disassembly_symbols(&mut symbol_names, &mut symbol_quality, &model_symbols.ambiguous, &disasm);
     for (va, name) in &pool_target_symbols {
         merge_symbol_name(
             &mut symbol_names,

@@ -866,11 +866,17 @@ impl FunctionAddressIndex {
         ambiguous
     }
 
+    /// Resolve a callable entry to one Code body, even if declarations share it.
+    /// Declaration ambiguity still applies to names via `is_ambiguous`.
     pub fn body_start_for_entry(&self, va: u64) -> Option<u64> {
-        if !self.callable_entries.contains(&va) || self.is_ambiguous(va) {
+        if !self.callable_entries.contains(&va) {
             return None;
         }
-        self.addresses.get(&va)?.body_start
+        let associations = self.addresses.get(&va)?;
+        if associations.multiple_codes || associations.other_body_starts.is_some() {
+            return None;
+        }
+        associations.body_start
     }
 }
 
@@ -1009,7 +1015,7 @@ pub fn schema() -> Value {
     let entry_point = object(
         json!({
             "va": u64_schema(),
-            "kinds": { "type": "array", "items": { "type": "string", "enum": ["entry", "monomorphic", "unchecked", "monomorphic_unchecked"] } },
+            "kinds": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "enum": ["entry", "monomorphic", "unchecked", "monomorphic_unchecked"] } },
         }),
         vec!["va", "kinds"],
     );
