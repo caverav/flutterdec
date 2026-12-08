@@ -33,6 +33,32 @@ fn compacts_empty_else_and_duplicate_null_returns() {
 }
 
 #[test]
+fn prunes_duplicate_null_returns_as_dead_statements() {
+    // No rule of its own: a `return null;` behind another `return null;` is
+    // unreachable, and the terminal-statement pruning drops it.
+    let ir = FunctionIr {
+        function_id: 47,
+        name: "dupNull".to_string(),
+        entry_va: 0x21000,
+        blocks: Vec::new(),
+    };
+    let symbols = HashMap::new();
+    let mut emitter = FuncEmitter::new(&ir, &symbols);
+    emitter.lines = vec![
+            "dynamic dupNull(dynamic arg0) {".to_string(),
+            "  return null;".to_string(),
+            "  return null;".to_string(),
+            "}".to_string(),
+        ];
+
+    emitter.compact_lines();
+    assert_eq!(
+        emitter.lines.join("\n"),
+        "dynamic dupNull(dynamic arg0) {\n  return null;\n}"
+    );
+}
+
+#[test]
 fn emits_flag_predicate_when_cmp_is_missing() {
     let ir = FunctionIr {
         function_id: 7,

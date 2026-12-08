@@ -146,24 +146,6 @@ impl<'a> FuncEmitter<'a> {
         Some((final_ret, then_end))
     }
 
-    pub(super) fn null_checked_ident(line_trim: &str) -> Option<String> {
-        let cond = Self::if_condition(line_trim)?;
-        let (lhs, rhs) = cond.split_once("==")?;
-        let lhs = lhs.trim();
-        let rhs = rhs.trim();
-        let ident = if rhs == "null" {
-            lhs
-        } else if lhs == "null" {
-            rhs
-        } else {
-            return None;
-        };
-        if ident.is_empty() || !ident.chars().all(Self::is_ident_char) {
-            return None;
-        }
-        Some(ident.to_string())
-    }
-
     pub(super) fn assigns_ident(line: &str, ident: &str) -> bool {
         let t = line.trim();
         if t.starts_with("if (") {

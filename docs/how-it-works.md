@@ -811,8 +811,6 @@ Recent readability features include:
   - `if (g1) { return null; } if (g2) { return null; } return null;` to `return null;`
 - terminating-branch else hoisting:
   - `if (cond) { return x; } else { body }` to `if (cond) { return x; } body`
-- redundant null-check elimination:
-  - `if (v == null) { return x; } ... if (v == null) { continue; }` removes the second check when `v` was not reassigned
 - nested guard merge:
   - `if (a) { if (b) { body } }` to `if ((a) && (b)) { body }`
 - continue-guard merge:

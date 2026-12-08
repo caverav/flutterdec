@@ -143,7 +143,6 @@ Readability wins over low level fidelity when there is a tradeoff. For example:
 - collapse empty `if { } else { ... }` forms into negated `if` blocks
 - hoist `else` bodies when the `if` branch terminates, to reduce nested indentation noise
 - collapse redundant guarded returns (`if (cond) return x; return x;`) into a single `return x;`
-- remove redundant repeated null-guard checks when the first guard already terminates and the checked variable was not reassigned
 - fold simple nested guard `if` blocks into combined conditions when the outer block contains only the inner guard
 - merge consecutive same-scope `if (...) { continue; }` guards into combined `||` guard conditions
 - rewrite adjacent `if (x > K) return ...; if (x >= L) continue;` pairs into explicit bounded continue ranges
