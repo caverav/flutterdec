@@ -564,51 +564,6 @@ fn aliases_frame_and_return_registers_with_semantic_names() {
 
 
 #[test]
-fn annotation_comment_does_not_trigger_minus_one_aliasing() {
-    let ir = FunctionIr {
-        function_id: 1018,
-        name: "annotationInert".to_string(),
-        entry_va: 0x1000,
-        blocks: Vec::new(),
-    };
-    let symbols = HashMap::new();
-    let mut emitter = FuncEmitter::new(&ir, &symbols);
-    emitter.lines = vec![
-        "dynamic annotationInert() {".to_string(),
-        "  sink(reg1 /* = (reg1 - 1) */);".to_string(),
-        "}".to_string(),
-    ];
-    emitter.extract_minus_one_aliases();
-    let out = emitter.lines.join("\n");
-    assert!(!out.contains("reg1Minus1"), "annotation must not create an alias:\n{out}");
-    assert!(out.contains("/* = (reg1 - 1) */"), "annotation must survive verbatim:\n{out}");
-}
-
-#[test]
-fn minus_one_aliasing_still_uses_code_beside_annotation() {
-    let ir = FunctionIr {
-        function_id: 1019,
-        name: "annotationInertCode".to_string(),
-        entry_va: 0x1000,
-        blocks: Vec::new(),
-    };
-    let symbols = HashMap::new();
-    let mut emitter = FuncEmitter::new(&ir, &symbols);
-    emitter.lines = vec![
-        "dynamic annotationInertCode() {".to_string(),
-        "  sink((reg1 - 1)); /* = obj1.f8 */".to_string(),
-        "  sink((reg1 - 1));".to_string(),
-        "  sink((reg1 - 1));".to_string(),
-        "  sink((reg1 - 1));".to_string(),
-        "}".to_string(),
-    ];
-    emitter.extract_minus_one_aliases();
-    let out = emitter.lines.join("\n");
-    assert!(out.contains("final int reg1Minus1 = (reg1 - 1);"), "code must still alias normally:\n{out}");
-    assert!(out.contains("/* = obj1.f8 */"), "annotation must remain decoration:\n{out}");
-}
-
-#[test]
 fn strip_join_annotation_span_leaves_other_comments_intact() {
     let line = "  sink(reg0 /* cond */); // unlifted instruction: x1 { }";
     assert_eq!(
@@ -2435,33 +2390,6 @@ fn rename_order_is_total_regardless_of_map_iteration_order() {
     crate::passes::sort_rename_pairs(&mut forward);
     crate::passes::sort_rename_pairs(&mut reverse);
     assert_eq!(forward, reverse, "rename order must not depend on map insertion order");
-}
-
-#[test]
-fn alias_candidate_order_is_total_regardless_of_map_iteration_order() {
-    // Equal counts are the case a frequency-only comparator leaves to the per-process
-    // HashMap seed, and `sort_unstable_by` does not preserve input order for them
-    // either. Building the vectors directly reproduces both orders without needing a
-    // seed, so this fails deterministically if the lexicographic tie-break is removed.
-    let mk = |v: &[(&str, usize)]| -> Vec<(String, usize)> {
-        v.iter().map(|(a, b)| ((*a).to_string(), *b)).collect()
-    };
-    let mut forward = mk(&[("reg8", 5), ("reg9", 5), ("value2", 9)]);
-    let mut reverse = mk(&[("reg9", 5), ("value2", 9), ("reg8", 5)]);
-
-    crate::passes::sort_alias_candidates(&mut forward);
-    crate::passes::sort_alias_candidates(&mut reverse);
-
-    assert_eq!(
-        forward, reverse,
-        "alias order must not depend on the order the map yielded"
-    );
-    let names: Vec<&str> = forward.iter().map(|(k, _)| k.as_str()).collect();
-    assert_eq!(
-        names,
-        vec!["value2", "reg8", "reg9"],
-        "most frequent first, then lexicographic"
-    );
 }
 
 /// `resultTmpN` claims the local was assigned from a call result, so a `t`-prefixed

@@ -428,7 +428,6 @@ impl<'a> FuncEmitter<'a> {
             *line = Self::clean_expr(line.clone());
         }
         self.apply_name_and_type_hints(&fn_name);
-        self.extract_minus_one_aliases();
         // Before the appenders: they replay the renames onto candidates, and the
         // audit's snapshot rule compares a candidate against the snapshot it cites,
         // so both sides have to be in the same namespace.

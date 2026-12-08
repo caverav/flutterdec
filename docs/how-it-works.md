@@ -776,7 +776,6 @@ The decompiler has two layers:
 - normalizing negated comparisons (`!((a) != b)` -> `((a) == b)`)
 - removing redundant outer parentheses in `if` conditions after expression rewrites
 - naming and type hinting
-- extracting stable repeated `(<value> - 1)` expressions into aliases (for example `codePoint`)
 - compacting empty or redundant control flow patterns
 
 Important pass ordering:
@@ -785,13 +784,11 @@ Important pass ordering:
 2. compact empty or redundant patterns (structured bodies only; iterative, up to 16 passes)
 3. clean expressions
 4. apply naming and type hints
-5. extract repeated stable arithmetic aliases
 
 Why this ordering matters:
 
 - compaction reads nesting, so it runs on structured bodies only; its tail pruning would delete every block after the first return of a flat listing
 - naming should run near the end so it sees near-final text
-- expression cleanup should run before naming aliases to avoid odd token interactions
 
 Recent readability features include:
 
@@ -832,8 +829,6 @@ Recent readability features include:
   - `!((a) != b)` to `((a) == b)` and `!((a) == b)` to `((a) != b)`
 - condition wrapper cleanup:
   - `if (((x == y))) {` to `if (x == y) {`
-- repeated minus-one alias extraction:
-  - repeated `(value3 - 1)` style expressions become a named alias such as `final int codePoint = (value3 - 1);`
 - early loop structuring:
   - detect loop headers from backward CFG edges
   - emit `while (true)` with `continue` for back-edge paths
