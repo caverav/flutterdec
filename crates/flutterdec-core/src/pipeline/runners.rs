@@ -140,6 +140,28 @@ struct EngineSymbolIngestion {
     error: Option<String>,
 }
 
+/// A run that finished, wrote every artifact, and then failed its own gates.
+///
+/// Typed rather than a formatted message so `error_category` reports the
+/// condition: a gate failure is a measurement an operator acts on, not an
+/// unclassified crash.
+#[derive(Debug)]
+struct QualityGateFailed {
+    message: String,
+}
+
+impl std::fmt::Display for QualityGateFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for QualityGateFailed {}
+
+fn quality_gate_failed(message: String) -> anyhow::Error {
+    anyhow::Error::new(QualityGateFailed { message })
+}
+
 fn format_quality_gate_failure_message(
     report: &QualityReport,
     quality_path: &Path,
@@ -2265,18 +2287,15 @@ pub fn run_decompile(
 
     if !report.passed {
         let report_path = opt.out_dir.join("report.json");
-        bail!(
-            "{}",
-            format_quality_gate_failure_message(
-                &report,
-                &quality_path,
-                &report_path,
-                input_path,
-                Some(resolved_backend),
-                core_fallback,
-                &symbol_quality_counts,
-            )
-        );
+        return Err(quality_gate_failed(format_quality_gate_failure_message(
+            &report,
+            &quality_path,
+            &report_path,
+            input_path,
+            Some(resolved_backend),
+            core_fallback,
+            &symbol_quality_counts,
+        )));
     }
 
     Ok(report)

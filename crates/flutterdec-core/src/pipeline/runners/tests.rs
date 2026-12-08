@@ -268,6 +268,20 @@
     }
 
     #[test]
+    fn a_quality_gate_failure_keeps_its_own_error_category() {
+        let err = quality_gate_failed("quality gate failed after artifact generation".to_string());
+
+        assert_eq!(err.to_string(), "quality gate failed after artifact generation");
+        assert_eq!(error_category(&err), "quality_gate_failed", "{err:#}");
+        // The CLI sees the failure through the context it wraps the run in, so
+        // the category has to survive that chain.
+        assert_eq!(
+            error_category(&err.context("decompile")),
+            "quality_gate_failed"
+        );
+    }
+
+    #[test]
     fn builds_ghidra_symbol_script_with_sorted_entries_and_escaped_names() {
         let mut symbols = HashMap::new();
         symbols.insert(0x2000, "sub_2000".to_string());

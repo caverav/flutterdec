@@ -242,6 +242,59 @@ fn an_unknown_snapshot_is_recovered_by_core_with_no_adapter_execution() {
     assert_eq!(prefix.spawns(), 0);
 }
 
+/// A gate that trips after the run finished is a measurement, not a crash: the
+/// artifacts stay, and the failure carries a token a script can match on instead
+/// of `unclassified`.
+#[test]
+fn a_failed_quality_gate_reports_its_own_error_category() {
+    let prefix = Prefix::answering();
+    assert_eq!(code(&prefix.install()), 0);
+    let input = write_libapp(&prefix, "unknown.so", UNKNOWN_HASH);
+    let out = out_dir(&prefix, "gated");
+    let out_arg = out.to_str().expect("path").to_string();
+
+    // Every other gate is held open, and no ratio can reach the threshold, so
+    // the condition under test is a gate failure and nothing else - including
+    // whatever the internal recovery happens to emit.
+    let decompile = prefix.run(&[
+        "decompile",
+        &input,
+        "-o",
+        &out_arg,
+        "--function-scope",
+        "all",
+        "--max-placeholder-ifs",
+        "999999",
+        "--max-unresolved-cf",
+        "999999",
+        "--max-indirect-call-ratio",
+        "1.0",
+        "--min-disassembly-ratio",
+        "2.0",
+    ]);
+
+    assert_eq!(code(&decompile), 1, "{}", stderr(&decompile));
+    assert_eq!(
+        category(&decompile),
+        "quality_gate_failed",
+        "{}",
+        stderr(&decompile)
+    );
+    let failure = stderr(&decompile);
+    assert!(
+        failure.contains("quality gate failed after artifact generation"),
+        "the message lost its summary: {failure}"
+    );
+    assert!(
+        failure.contains("reasons: disassembly ratio below threshold"),
+        "the failure does not name the gate: {failure}"
+    );
+    assert!(
+        out.join("quality.json").is_file() && out.join("report.json").is_file(),
+        "a gate failure discarded the artifacts it measured"
+    );
+}
+
 /// The control for the case above: the same prefix, the same producer, a hash
 /// the registry does cover. Without this, zero spawns could mean the fixture
 /// producer never works.
