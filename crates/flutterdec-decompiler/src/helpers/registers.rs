@@ -37,3 +37,17 @@ pub(super) fn is_w_register(token: &str) -> bool {
     };
     !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
 }
+
+/// Bytes one register of a load or store pair occupies.
+///
+/// The second register of a pair sits one register width past the first, and
+/// the width is in the register's own name: 4 for `w`/`s`, 8 for `x`/`d`, 16 for
+/// `q`. Reading it as 8 unless the name starts with `w` was wrong for the `q`
+/// and `s` forms, which hold 16 and 4 bytes.
+pub(super) fn pair_stride(first: &str) -> i64 {
+    match first.trim().chars().next() {
+        Some('w' | 's') => 4,
+        Some('q') => 16,
+        _ => 8,
+    }
+}

@@ -100,10 +100,10 @@ impl<'a> FuncEmitter<'a> {
     /// Whether the lifter models this instruction at all.
     ///
     /// Anything else reaches `apply_other_lift`'s fallthrough and is silently
-    /// discarded: no statement, no state change, no counter. Floating point,
-    /// vector work and load/store pairs all land here. Knowing this matters for
-    /// any pass that reads "emitted nothing" as "does nothing", which would
-    /// otherwise delete real computation.
+    /// discarded: no statement, no state change, no counter. Floating point and
+    /// vector work land here. Knowing this matters for any pass that reads
+    /// "emitted nothing" as "does nothing", which would otherwise delete real
+    /// computation.
     /// Indexed access rendered as an element read rather than as field zero.
     ///
     /// A shift of 3 scales by the machine word, which is the element size of a
@@ -166,6 +166,7 @@ impl<'a> FuncEmitter<'a> {
                 | "ldnp"
                 | "stur"
                 | "str"
+                | "stp"
                 | "strb"
                 | "sturb"
                 | "strh"
@@ -286,6 +287,33 @@ impl<'a> FuncEmitter<'a> {
         let op = if displacement < 0 { "-" } else { "+" };
         let value = simplify_bin_expr(current, op, fmt_int(magnitude));
         self.state.reg_values.insert(base, value);
+    }
+
+    /// One store line, shared by `str` and by each half of `stp`.
+    ///
+    /// `extra_offset` is the displacement past the one the operand carries: a
+    /// pair store writes its second register one register width further along the
+    /// same base, which is this function twice rather than a second store printer.
+    fn emit_store(&mut self, src: &str, mem: &str, extra_offset: i64, indent: usize) {
+        if let Some(target) = self.indexed_expr(mem) {
+            let rhs = self.operand_expr(src);
+            self.update_selector_binding_from_assignment(&target, &rhs);
+            self.push_line(indent, &format!("{} = {};", target, rhs));
+            return;
+        }
+        let Some((base, off)) = parse_mem_operand(mem) else {
+            return;
+        };
+        let off = off + extra_offset;
+        let rhs = self.operand_expr(src);
+        let target = if base == "x29" {
+            self.locals.get(&off).cloned().unwrap_or_else(|| local_name(off))
+        } else {
+            let base_expr = self.capped_reg_value(&base).unwrap_or(base);
+            Self::field_expr(&base_expr, off)
+        };
+        self.update_selector_binding_from_assignment(&target, &rhs);
+        self.push_line(indent, &format!("{} = {};", target, rhs));
     }
 
     /// Lift one non-terminator instruction, then retire any pre-call value it
@@ -668,7 +696,7 @@ impl<'a> FuncEmitter<'a> {
             // `x` pair, 4 for a `w` pair. The largest single unmodelled
             // mnemonic, 79,645 sites across both samples.
             "ldp" | "ldnp" if ops.len() >= 3 => {
-                let stride = if ops[0].trim().starts_with('w') { 4 } else { 8 };
+                let stride = pair_stride(&ops[0]);
                 let first = self.operand_expr(&ops[2]);
                 if let Some(dst) = canonical_reg(&ops[0]) {
                     self.state.reg_values.insert(dst, first);
@@ -693,26 +721,26 @@ impl<'a> FuncEmitter<'a> {
                 self.apply_index_writeback(&ops);
             }
             "stur" | "str" | "strb" | "sturb" | "strh" | "sturh" if ops.len() >= 2 => {
-                if let Some(target) = self.indexed_expr(&ops[1]) {
-                    let rhs = self.operand_expr(&ops[0]);
-                    self.update_selector_binding_from_assignment(&target, &rhs);
-                    self.push_line(indent, &format!("{} = {};", target, rhs));
-                } else if let Some((base, off)) = parse_mem_operand(&ops[1]) {
-                    let rhs = self.operand_expr(&ops[0]);
-                    if base == "x29" {
-                        let local = self
-                            .locals
-                            .get(&off)
-                            .cloned()
-                            .unwrap_or_else(|| local_name(off));
-                        self.update_selector_binding_from_assignment(&local, &rhs);
-                        self.push_line(indent, &format!("{} = {};", local, rhs));
-                    } else {
-                        let base_expr = self.capped_reg_value(&base).unwrap_or(base);
-                        let lhs = Self::field_expr(&base_expr, off);
-                        self.update_selector_binding_from_assignment(&lhs, &rhs);
-                        self.push_line(indent, &format!("{} = {};", lhs, rhs));
-                    }
+                self.emit_store(&ops[0], &ops[1], 0, indent);
+                self.apply_index_writeback(&ops);
+            }
+            // A store pair is two stores: `stp x1, x2, [x15, #0x10]` writes x1 to
+            // `sp[0x10]` and x2 to the next register width along, which is what
+            // two `str` lines over the same base say. Unmodelled before this, so
+            // both stores were missing: on the LocalSend 1.17.0 sample 46,826
+            // `stp` sites reach the emitter, 29,045 of them the frame record
+            // below, which leaves 35,562 store lines that were not there before.
+            //
+            // The frame record is exempt. `stp x29, x30, [x15, #-0x10]!` saves
+            // the caller's frame pointer and link register as prologue
+            // bookkeeping, not as Dart state, and `ldp`'s matching pop is not
+            // emitted either. Its writeback still moves x15, so an access after
+            // it names the slot it reaches rather than `reg15`.
+            "stp" if ops.len() >= 3 => {
+                if !is_frame_record_push(&ops) {
+                    let stride = pair_stride(&ops[0]);
+                    self.emit_store(&ops[0], &ops[2], 0, indent);
+                    self.emit_store(&ops[1], &ops[2], stride, indent);
                 }
                 self.apply_index_writeback(&ops);
             }
@@ -819,4 +847,32 @@ impl<'a> FuncEmitter<'a> {
             }
         }
     }
+}
+
+/// Whether a store pair is the frame record push, `stp x29, x30, [x15, #-0x10]!`.
+///
+/// This saves the caller's frame pointer and link register at the top of the new
+/// frame, so both halves are prologue bookkeeping rather than Dart state: the
+/// emitter names the frame through the stack pointer, and the matching `ldp` pop
+/// is not emitted either. Emitting it would add two lines per function that no
+/// reader can use.
+///
+/// The form is matched exactly, writeback included. All 29,045 sites on the
+/// LocalSend 1.17.0 sample are this one instruction, and any other pair off x15
+/// may store something a reader needs, so a wider match could drop a real store
+/// silently.
+fn is_frame_record_push(ops: &[String]) -> bool {
+    let first = ops.first().and_then(|o| canonical_reg(o));
+    let second = ops.get(1).and_then(|o| canonical_reg(o));
+    let mem = ops.get(2).map(|o| o.trim()).unwrap_or_default();
+    let Some(inside) = mem.strip_prefix('[').and_then(|m| m.strip_suffix("]!")) else {
+        return false;
+    };
+    let Some((base, offset)) = inside.split_once(',') else {
+        return false;
+    };
+    first.as_deref() == Some("x29")
+        && second.as_deref() == Some("x30")
+        && canonical_reg(base).as_deref() == Some("x15")
+        && parse_int(offset) == Some(-0x10)
 }
