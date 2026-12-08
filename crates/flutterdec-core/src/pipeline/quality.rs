@@ -83,10 +83,15 @@ fn quality_from_artifacts(
     model: &ProgramModel,
     pseudo: &[PseudocodeArtifact],
     opt: &DecompileOptions,
-    // Records decoded, before any record split. The ratio's denominator is the
-    // model's function list, so counting split pieces in the numerator would
-    // compare unlike things and report a fraction above one.
+    // Records decoded, before any record split. Both sides of the ratio count
+    // pre-split records, so counting split pieces in the numerator would compare
+    // unlike things and report a fraction above one.
     decoded_records: usize,
+    // Functions handed to the decoder. Under `--max-functions` a function that
+    // fails to decode is replaced by the next-ranked one, so dividing by the cap
+    // would hide the failure, and dividing by the model would report the cap
+    // itself as a miss.
+    decode_attempted: usize,
 ) -> QualityReport {
     let function_count = model.functions.len();
     let disassembled_function_count = decoded_records;
@@ -138,10 +143,10 @@ fn quality_from_artifacts(
     // Deliberately `decoded_records`, not `disasm.len()`: with a record split the
     // latter counts recovered functions the model never declared, which would push
     // this above 1.0 and turn a minimum gate into a meaningless one.
-    let disassembly_ratio = if function_count == 0 {
+    let disassembly_ratio = if decode_attempted == 0 {
         0.0
     } else {
-        disassembled_function_count as f64 / function_count as f64
+        disassembled_function_count as f64 / decode_attempted as f64
     };
     let indirect_call_ratio = if total_calls == 0 {
         0.0

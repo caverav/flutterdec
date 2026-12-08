@@ -195,7 +195,7 @@ fn format_quality_gate_failure_message(
         notes.push("input is not an APK, so manifest/startup evidence is unavailable".to_string());
     }
     if let Some(reason) = core_fallback {
-        // The gate's denominators are the model's own function list, and a
+        // The gate's counts come from the model's own function list, and a
         // core-recovered list is prologue guesses. Saying which fallback ran is
         // the difference between "your snapshot decompiles badly" and "nothing
         // parsed your snapshot".
@@ -1396,24 +1396,25 @@ pub fn run_decompile(
         );
     }
 
-    let (disasm, selected_priorities) = disassemble_program_with_priorities_and_package_hints(
-        &selected_model,
-        &hints,
-        &bundle.isolate_instr,
-        bundle.isolate_instr_va,
-        if target_selection_stats.enabled {
-            None
-        } else {
-            opt.focus.as_deref()
-        },
-        if target_selection_stats.enabled {
-            None
-        } else {
-            opt.max_functions
-        },
-        &priority_package_hints,
-        opt.engine_options.bootflow_category_seeds,
-    );
+    let (disasm, selected_priorities, decode_attempted) =
+        disassemble_program_with_priorities_and_package_hints(
+            &selected_model,
+            &hints,
+            &bundle.isolate_instr,
+            bundle.isolate_instr_va,
+            if target_selection_stats.enabled {
+                None
+            } else {
+                opt.focus.as_deref()
+            },
+            if target_selection_stats.enabled {
+                None
+            } else {
+                opt.max_functions
+            },
+            &priority_package_hints,
+            opt.engine_options.bootflow_category_seeds,
+        );
     // Records that span several real functions are split before the IR is built, so
     // each piece gets dense block ids and an entry at block 0, which is what
     // `Regions::build` requires. Opt-in, because it multiplies the function count.
@@ -1668,8 +1669,13 @@ pub fn run_decompile(
         None
     };
 
-    let report =
-        quality_from_artifacts(&selected_model, &pseudo, opt, pre_split_disassembled);
+    let report = quality_from_artifacts(
+        &selected_model,
+        &pseudo,
+        opt,
+        pre_split_disassembled,
+        decode_attempted,
+    );
     let (semantic_intent, call_fallback, selector_fallback, selector_fallback_top) =
         if opt.engine_options.semantic_reporting {
             let semantic_intent = collect_semantic_intent_summary(&pseudo);
@@ -2198,9 +2204,9 @@ pub fn run_decompile(
             "selector_tagged": semantic_intent.selector_tagged,
             "constructor_calls": semantic_intent.constructor_calls
         },
-        // Reported separately, and never folded into the disassembly ratio: the
-        // ratio's denominator is the model's function list, so counting split
-        // pieces in its numerator would compare unlike things.
+        // Reported separately, and never folded into the disassembly ratio: both
+        // sides of the ratio count pre-split records, so counting split pieces
+        // in its numerator would compare unlike things.
         "record_split": {
             "enabled": opt.split_records,
             "records_declared": pre_split_disassembled,

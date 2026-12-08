@@ -891,7 +891,7 @@ Activity/bootstrap candidate synthesis is context-aware (owner/library gating), 
 
 Metric formulas:
 
-- `disassembly_ratio = disassembled_function_count / function_count`
+- `disassembly_ratio = disassembled_function_count / functions handed to the decoder`: every function in scope (every `--focus` match when a focus is set), or under `--max-functions` the functions tried while filling the cap, so one that fails to decode still counts against the ratio when the next-ranked function takes its slot
 - `indirect_call_ratio = indirect_calls / total_calls`
 
 Gate mapping to CLI options:
@@ -1045,7 +1045,6 @@ Symptom: `no packaged data directory holds adapters/registry.json`
 
 Symptom: quality gate fails with low disassembly ratio
 
-- increase sample size with `--max-functions`
 - check adapter function boundaries
 - inspect emitted asm for many fallback `word` instructions
 

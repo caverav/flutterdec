@@ -268,6 +268,70 @@
     }
 
     #[test]
+    fn the_disassembly_ratio_divides_by_the_functions_handed_to_the_decoder() {
+        let functions = (0..100u32)
+            .map(|index| {
+                fun(
+                    index,
+                    named(&format!("fn_{index}")),
+                    None,
+                    0x1000 * (u64::from(index) + 1),
+                    4,
+                )
+            })
+            .collect();
+        let model = test_model(Vec::new(), Vec::new(), functions, ordinal_pool(Vec::new()));
+        let opt = ratio_gated_options(0.80);
+
+        let capped = quality_from_artifacts(&model, &[], &opt, 10, 10);
+
+        assert_eq!(capped.function_count, 100, "the reported count is the model's");
+        assert_eq!(capped.disassembled_function_count, 10);
+        assert_eq!(
+            capped.disassembly_ratio, 1.0,
+            "every function handed to the decoder was decoded"
+        );
+        assert!(capped.passed, "the default gate rejects its own capped run");
+
+        let uncapped = quality_from_artifacts(&model, &[], &opt, 10, 100);
+
+        assert_eq!(uncapped.disassembly_ratio, 0.1);
+        assert!(!uncapped.passed, "a 10 of 100 miss must still fail the gate");
+    }
+
+    /// The four thresholds `quality_from_artifacts` reads, with every gate but
+    /// the disassembly ratio held open so a case asserts one thing.
+    fn ratio_gated_options(min_disassembly_ratio: f64) -> DecompileOptions {
+        DecompileOptions {
+            out_dir: std::path::PathBuf::from("out"),
+            emit_asm: false,
+            emit_asm_opcodes: false,
+            emit_ghidra_script: false,
+            emit_ida_script: false,
+            emit_ir: false,
+            output_layout: OutputLayout::Library,
+            split_records: false,
+            extra_symbol_elfs: Vec::new(),
+            extra_symbol_map_targets: Vec::new(),
+            include_nearest_symbol_map: false,
+            focus: None,
+            function_target: None,
+            max_functions: None,
+            max_placeholder_ifs: usize::MAX,
+            max_unresolved_cf: usize::MAX,
+            max_indirect_call_ratio: 1.0,
+            min_disassembly_ratio,
+            function_scope: FunctionScope::All,
+            app_packages: Vec::new(),
+            adapter_backend: AdapterBackend::Internal,
+            adapter_timeout_seconds: None,
+            require_snapshot_hash_match: false,
+            analysis_profile: DecompileAnalysisProfile::Balanced,
+            engine_options: DecompileEngineOptions::for_profile(DecompileAnalysisProfile::Balanced),
+        }
+    }
+
+    #[test]
     fn a_quality_gate_failure_keeps_its_own_error_category() {
         let err = quality_gate_failed("quality gate failed after artifact generation".to_string());
 

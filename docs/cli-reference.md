@@ -79,9 +79,9 @@ General options:
   Off by default, and the reasons matter: it changes the emitted function count, which **moves every
   absolute quality counter**, and it
   makes `--max-functions` and `--function-scope` apply to *records* rather than to what is emitted.
-  `disassembly_ratio` deliberately keeps the model's pre-split function list as its denominator, so the
-  ratio is not inflated by split pieces. Comparing a split run against an unsplit one compares unlike
-  populations.
+  `disassembly_ratio` deliberately counts pre-split records on both sides (records decoded over
+  records handed to the decoder), so the ratio is not inflated by split pieces. Comparing a split
+  run against an unsplit one compares unlike populations.
 - `--adapter-backend <auto|internal|serwalker|blutter|r2-flutter>` (default `auto`: the registry-authorized adapter, Serwalker where registered, or machine-code-only recovery)
 - `--adapter-timeout <SECONDS>`: wall-clock deadline for one adapter invocation
 - `--require-snapshot-hash-match` (fail if adapter-reported snapshot hash differs from loader hash)
