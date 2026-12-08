@@ -12,32 +12,6 @@ impl<'a> FuncEmitter<'a> {
                 let cur = &self.lines[i];
                 let cur_trim = cur.trim();
 
-                if let Some(var) = Self::retry_decl_var(cur_trim) {
-                    if i + 1 < self.lines.len() {
-                        let next_trim = self.lines[i + 1].trim();
-                        if Self::while_var(next_trim).as_deref() == Some(var.as_str()) {
-                            if let Some(loop_end) = Self::find_block_end(&self.lines, i + 1) {
-                                let has_continue = (i + 2..loop_end)
-                                    .any(|idx| self.lines[idx].trim() == "continue;");
-                                if !has_continue {
-                                    for idx in i + 2..loop_end {
-                                        let t = self.lines[idx].trim();
-                                        if t == format!("{var} = false;")
-                                            || t == format!("{var} = true;")
-                                        {
-                                            continue;
-                                        }
-                                        out.push(Self::dedent_once(&self.lines[idx]));
-                                    }
-                                    i = loop_end + 1;
-                                    changed = true;
-                                    continue;
-                                }
-                            }
-                        }
-                    }
-                }
-
                 if cur_trim == "while (true) {" {
                     if let Some(j) = Self::find_block_end(&self.lines, i) {
                         let mut rel_depth = 1i32;
@@ -74,19 +48,6 @@ impl<'a> FuncEmitter<'a> {
                             && Self::block_terminates_at_top_level(&self.lines, i + 1, j)
                         {
                             for idx in i + 1..j {
-                                out.push(Self::dedent_once(&self.lines[idx]));
-                            }
-                            i = j + 1;
-                            changed = true;
-                            continue;
-                        }
-
-                        if break_at_top_level && !has_continue {
-                            for idx in i + 1..j {
-                                if Some(idx) == last_non_empty && self.lines[idx].trim() == "break;"
-                                {
-                                    continue;
-                                }
                                 out.push(Self::dedent_once(&self.lines[idx]));
                             }
                             i = j + 1;
@@ -247,39 +208,6 @@ impl<'a> FuncEmitter<'a> {
                                                 }
                                             }
                                         }
-                                    }
-                                }
-                            }
-                        }
-
-                        if let Some(then_end) = Self::find_block_end(&self.lines, i) {
-                            let mut then_else = then_end + 1;
-                            while then_else < self.lines.len()
-                                && self.lines[then_else].trim().is_empty()
-                            {
-                                then_else += 1;
-                            }
-                            let has_else = then_else < self.lines.len()
-                                && self.lines[then_else].trim() == "else {";
-                            if !has_else {
-                                if let Some(then_ret) =
-                                    Self::single_top_level_return(&self.lines, i + 1, then_end)
-                                {
-                                    let mut next = then_end + 1;
-                                    while next < self.lines.len()
-                                        && self.lines[next].trim().is_empty()
-                                    {
-                                        next += 1;
-                                    }
-                                    if next < self.lines.len()
-                                        && self.lines[next].trim() == then_ret
-                                    {
-                                        let indent =
-                                            cur.chars().take_while(|c| c.is_whitespace()).count();
-                                        out.push(format!("{}{}", " ".repeat(indent), then_ret));
-                                        i = next + 1;
-                                        changed = true;
-                                        continue;
                                     }
                                 }
                             }
@@ -515,33 +443,6 @@ impl<'a> FuncEmitter<'a> {
                         }
                     }
 
-                    let cond = cur_trim
-                        .strip_prefix("if (")
-                        .and_then(|s| s.strip_suffix(") {"))
-                        .unwrap_or("");
-
-                    if !cond.contains("flags.") && !cond.contains("/* cond */") {
-                        if let Some(then_end) = Self::find_block_end(&self.lines, i) {
-                            if let Some(then_ret) =
-                                Self::single_top_level_return(&self.lines, i + 1, then_end)
-                            {
-                                let mut next = then_end + 1;
-                                while next < self.lines.len() && self.lines[next].trim().is_empty()
-                                {
-                                    next += 1;
-                                }
-                                if next < self.lines.len() && self.lines[next].trim() == then_ret {
-                                    let indent =
-                                        cur.chars().take_while(|c| c.is_whitespace()).count();
-                                    out.push(format!("{}{}", " ".repeat(indent), then_ret));
-                                    i = next + 1;
-                                    changed = true;
-                                    continue;
-                                }
-                            }
-                        }
-                    }
-
                     if let Some(then_end) = Self::find_block_end(&self.lines, i) {
                         let mut else_start = then_end + 1;
                         while else_start < self.lines.len()
@@ -564,50 +465,6 @@ impl<'a> FuncEmitter<'a> {
                                     i = else_end + 1;
                                     changed = true;
                                     continue;
-                                }
-                            }
-                        }
-                    }
-
-                    if !cond.contains("flags.") && !cond.contains("/* cond */") {
-                        let mut j = i + 1;
-                        while j < self.lines.len() && self.lines[j].trim().is_empty() {
-                            j += 1;
-                        }
-                        if j < self.lines.len() && self.lines[j].trim().starts_with("return ") {
-                            let then_ret = self.lines[j].trim().to_string();
-                            let mut k = j + 1;
-                            while k < self.lines.len() && self.lines[k].trim().is_empty() {
-                                k += 1;
-                            }
-                            if k < self.lines.len() && self.lines[k].trim() == "}" {
-                                let mut l = k + 1;
-                                while l < self.lines.len() && self.lines[l].trim().is_empty() {
-                                    l += 1;
-                                }
-                                if l < self.lines.len() && self.lines[l].trim() == "else {" {
-                                    let mut m = l + 1;
-                                    while m < self.lines.len() && self.lines[m].trim().is_empty() {
-                                        m += 1;
-                                    }
-                                    if m < self.lines.len() && self.lines[m].trim() == then_ret {
-                                        let mut n = m + 1;
-                                        while n < self.lines.len()
-                                            && self.lines[n].trim().is_empty()
-                                        {
-                                            n += 1;
-                                        }
-                                        if n < self.lines.len() && self.lines[n].trim() == "}" {
-                                            let indent = cur
-                                                .chars()
-                                                .take_while(|c| c.is_whitespace())
-                                                .count();
-                                            out.push(format!("{}{}", " ".repeat(indent), then_ret));
-                                            i = n + 1;
-                                            changed = true;
-                                            continue;
-                                        }
-                                    }
                                 }
                             }
                         }

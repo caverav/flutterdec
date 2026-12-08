@@ -356,8 +356,6 @@ impl<'a> FuncEmitter<'a> {
 
     pub(super) fn clean_expr(expr: String) -> String {
         let mut s = expr;
-        s = s.replace(" + x28 /* lsl #32 */", "");
-        s = s.replace(" + x28", "");
         s = Self::rewrite_negated_comparisons(&s);
         s = Self::rewrite_bitfield_classid(&s);
         s = normalize_pool_page_field_exprs(&s);

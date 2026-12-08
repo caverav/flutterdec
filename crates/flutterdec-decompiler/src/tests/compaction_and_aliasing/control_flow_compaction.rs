@@ -402,39 +402,3 @@ fn rewrites_return_then_continue_range_pattern() {
         "upper tail return branch should remain:\n{out}"
     );
 }
-
-#[test]
-fn unwraps_retry_loop_when_no_retry_paths_remain() {
-    let ir = FunctionIr {
-        function_id: 31,
-        name: "retryCleanup".to_string(),
-        entry_va: 0x10000,
-        blocks: Vec::new(),
-    };
-    let symbols = HashMap::new();
-    let mut emitter = FuncEmitter::new(&ir, &symbols);
-    emitter.lines = vec![
-            "dynamic retryCleanup(dynamic arg0, dynamic arg1, dynamic arg2, dynamic arg3, dynamic arg4, dynamic arg5, dynamic arg6, dynamic arg7) {".to_string(),
-            "  bool retryLoop1 = true;".to_string(),
-            "  while (retryLoop1) {".to_string(),
-            "    retryLoop1 = false;".to_string(),
-            "    if (arg0 == null) {".to_string(),
-            "      return arg1;".to_string(),
-            "    }".to_string(),
-            "    return arg2;".to_string(),
-            "  }".to_string(),
-            "}".to_string(),
-        ];
-
-    emitter.compact_lines();
-    let out = emitter.lines.join("\n");
-    assert!(
-        !out.contains("retryLoop1"),
-        "one-shot retry wrappers should collapse:\n{out}"
-    );
-    assert!(
-        out.contains("if (arg0 == null) {"),
-        "loop body should remain:\n{out}"
-    );
-}
-
