@@ -1,24 +1,26 @@
+/// Selector intent from pool metadata on the slot the call branches through.
+///
+/// Callers pass the call's target expression and nothing else. An argument
+/// register holds a value the callee receives, so a selector in one names
+/// nothing, and a pool string on the target slot without metadata that says
+/// what it is names nothing either: `pool[40 /* "_offsetInBytes" */].f8` is a
+/// field of a String, not a selector.
 pub(super) fn infer_selector_intent_from_context(
-    args: &[String],
+    target_exprs: &[String],
     pool_value_hints: &HashMap<u64, String>,
     pool_semantic_hints: &HashMap<u64, crate::PoolSemanticHint>,
 ) -> Option<String> {
-    if let Some(v) =
-        infer_selector_intent_from_pool_metadata(args, pool_value_hints, pool_semantic_hints)
-    {
-        return Some(v);
-    }
-    infer_selector_intent_from_pool(args, pool_value_hints)
+    infer_selector_intent_from_pool_metadata(target_exprs, pool_value_hints, pool_semantic_hints)
 }
 
 /// Selector name from pool metadata on the slot itself. Callers apply it only
 /// to the call's own target expression.
 pub(super) fn infer_selector_name_from_context(
-    args: &[String],
+    target_exprs: &[String],
     pool_value_hints: &HashMap<u64, String>,
     pool_semantic_hints: &HashMap<u64, crate::PoolSemanticHint>,
 ) -> Option<String> {
-    infer_selector_name_from_pool_metadata(args, pool_value_hints, pool_semantic_hints)
+    infer_selector_name_from_pool_metadata(target_exprs, pool_value_hints, pool_semantic_hints)
 }
 
 /// Identifier-shaped string reachable from an argument register.
@@ -55,15 +57,22 @@ pub(super) fn infer_selector_candidate_from_context(
 }
 
 fn infer_selector_name_from_pool_metadata(
-    args: &[String],
+    target_exprs: &[String],
     pool_value_hints: &HashMap<u64, String>,
     pool_semantic_hints: &HashMap<u64, crate::PoolSemanticHint>,
 ) -> Option<String> {
-    for arg in args {
-        for idx in extract_pool_indices(arg) {
+    for expr in target_exprs {
+        for idx in extract_pool_indices(expr) {
             let Some(hint) = pool_semantic_hints.get(&idx) else {
                 continue;
             };
+            // The same bar the intent path applies, for the same reason: a
+            // bare selector name would come back out as `dispatch.<name>`,
+            // which is still a callee named from a string that only says
+            // where the call branched.
+            if !hint_names_owner_or_library(hint) {
+                continue;
+            }
             if let Some(sel) = selector_from_pool_hint(hint, pool_value_hints.get(&idx)) {
                 return Some(sel);
             }
@@ -73,12 +82,12 @@ fn infer_selector_name_from_pool_metadata(
 }
 
 fn infer_selector_intent_from_pool_metadata(
-    args: &[String],
+    target_exprs: &[String],
     pool_value_hints: &HashMap<u64, String>,
     pool_semantic_hints: &HashMap<u64, crate::PoolSemanticHint>,
 ) -> Option<String> {
-    for arg in args {
-        for idx in extract_pool_indices(arg) {
+    for expr in target_exprs {
+        for idx in extract_pool_indices(expr) {
             let Some(hint) = pool_semantic_hints.get(&idx) else {
                 continue;
             };
@@ -88,12 +97,31 @@ fn infer_selector_intent_from_pool_metadata(
             if let Some(tag) = semantic_intent_from_pool_hint(hint, &sel) {
                 return Some(format!("{} [selector]", tag));
             }
+            // The standard table tries every token of a name, so Serwalker's
+            // `Map._fromLiteral@0150898`, a function with no class edge,
+            // matched `map` and printed `dart.core.map()` (52
+            // `strings_*_g.dart` files on LocalSend 1.17.0). A name alone does
+            // not say which class declares it, so the slot names a callee only
+            // when the metadata also carries the owner class or the library.
+            if !hint_names_owner_or_library(hint) {
+                continue;
+            }
             if let Some(tag) = classify_standard_selector(&sel) {
                 return Some(tag);
             }
         }
     }
     None
+}
+
+fn hint_names_owner_or_library(hint: &crate::PoolSemanticHint) -> bool {
+    hint.owner_class
+        .as_deref()
+        .is_some_and(|owner| !owner.trim().is_empty())
+        || hint
+            .library_uri
+            .as_deref()
+            .is_some_and(|uri| !uri.trim().is_empty())
 }
 
 fn selector_from_pool_hint(
@@ -248,86 +276,4 @@ fn flutter_library_segment(uri: &str) -> Option<String> {
     } else {
         Some(seg)
     }
-}
-
-fn infer_selector_intent_from_pool(
-    args: &[String],
-    pool_value_hints: &HashMap<u64, String>,
-) -> Option<String> {
-    for arg in args {
-        for idx in extract_pool_indices(arg) {
-            let Some(v) = pool_value_hints.get(&idx) else {
-                continue;
-            };
-            if let Some(tag) = classify_internal_standard_selector(v) {
-                return Some(tag);
-            }
-            let Some(sel) = extract_selector_name(v) else {
-                continue;
-            };
-            if let Some(tag) = classify_standard_selector(&sel) {
-                return Some(tag);
-            }
-        }
-        for lit in extract_string_literals(arg) {
-            if let Some(tag) = classify_internal_standard_selector(&lit) {
-                return Some(tag);
-            }
-            let Some(sel) = extract_selector_name(&lit) else {
-                continue;
-            };
-            if let Some(tag) = classify_standard_selector(&sel) {
-                return Some(tag);
-            }
-        }
-    }
-    None
-}
-
-fn classify_internal_standard_selector(raw: &str) -> Option<String> {
-    let mut t = raw.trim();
-    if let Some(inner) = t.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-        t = inner.trim();
-    }
-    if let Some((prefix, _)) = t.split_once("/* pool[") {
-        t = prefix.trim();
-    }
-    const INTERNAL_SELECTOR_MAP: &[(&str, &str)] = &[
-        ("_current", "stdlib:dart.core.Iterator.current [selector]"),
-        (
-            "_equivalentYear",
-            "stdlib:dart.core.DateTime.equivalentYear [selector]",
-        ),
-        ("_listEquals", "framework:flutter.foundation.listEquals [selector]"),
-        (
-            "_prependTypeArguments",
-            "runtime:dart_vm.prependTypeArguments [selector]",
-        ),
-        (
-            "_StreamController",
-            "stdlib:dart.async.StreamController.new [selector]",
-        ),
-        (
-            "_RawDatagramSocket",
-            "stdlib:dart.io.RawDatagramSocket.new [selector]",
-        ),
-        (
-            "_nativeSetFloat32x4",
-            "stdlib:dart.typed_data.ByteData.setFloat32x4 [selector]",
-        ),
-        (
-            "_UnmodifiableUint8ArrayView",
-            "stdlib:dart.typed_data._UnmodifiableUint8ArrayView.new [selector]",
-        ),
-        (
-            "_Int32ArrayView",
-            "stdlib:dart.typed_data._Int32ArrayView.new [selector]",
-        ),
-    ];
-    for (selector, tag) in INTERNAL_SELECTOR_MAP {
-        if t.eq_ignore_ascii_case(selector) {
-            return Some((*tag).to_string());
-        }
-    }
-    None
 }

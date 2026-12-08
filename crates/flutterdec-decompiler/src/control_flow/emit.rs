@@ -454,20 +454,25 @@ impl<'a> FuncEmitter<'a> {
             let target_value = self
                 .capped_reg_value(&target)
                 .unwrap_or_else(|| named_target.clone());
-            let target_selector_context = self.selector_context_expr(&target_value);
+            // The target expression exactly as the register holds it, never a
+            // selector laundered into a quoted literal. `selector_context_expr`
+            // reports any selector-shaped string reachable through the
+            // expression, unverified candidates included, so `str x1,[x0,#15]`
+            // then `ldr x9,[x0,#15]; blr x9` with "removeAt" in x1 named the
+            // call `dart.core.List.removeAt`: the field held a value some other
+            // call receives, and nothing said the callee was it.
             let target_selector_intent = infer_selector_intent_from_context(
-                std::slice::from_ref(&target_selector_context),
+                std::slice::from_ref(&target_value),
                 &self.pool_value_hints,
                 &self.pool_semantic_hints,
             );
             let target_selector_name = infer_selector_name_from_context(
-                std::slice::from_ref(&target_selector_context),
+                std::slice::from_ref(&target_value),
                 &self.pool_value_hints,
                 &self.pool_semantic_hints,
             );
             let target_library_intent = infer_library_intent_from_context(
                 std::slice::from_ref(&target_value),
-                &self.pool_value_hints,
                 &self.pool_semantic_hints,
             );
             // The callee's own evidence: its symbol name and the target

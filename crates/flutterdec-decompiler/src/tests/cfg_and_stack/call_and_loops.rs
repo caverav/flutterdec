@@ -1092,6 +1092,146 @@ fn names_the_callee_from_pool_selector_metadata_on_the_target_slot() {
     );
 }
 
+/// A selector name on its own says nothing about the class that declares it.
+///
+/// The standard table tries every token of a name, so Serwalker's
+/// `Map._fromLiteral@0150898`, a function with no class edge, matched `map` and
+/// printed `dart.core.map()` (52 `strings_*_g.dart` files on LocalSend 1.17.0).
+/// The slot's `target_va` names the callee, so that is what stays.
+#[test]
+fn does_not_name_a_call_from_a_bare_selector_name_on_the_target_slot() {
+    let ir = FunctionIr {
+        function_id: 562,
+        name: "indirectBareSelectorTarget".to_string(),
+        entry_va: 0xc360,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0xc360,
+            instrs: vec![
+                LlirInstr {
+                    va: 0xc360,
+                    op: IROp::LoadPool,
+                    src: "x9".to_string(),
+                    target: "pool[12]".to_string(),
+                },
+                LlirInstr {
+                    va: 0xc364,
+                    op: IROp::Call,
+                    src: "blr x9".to_string(),
+                    target: "x9".to_string(),
+                },
+                LlirInstr {
+                    va: 0xc368,
+                    op: IROp::Return,
+                    src: "ret".to_string(),
+                    target: String::new(),
+                },
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+
+    let mut symbols = HashMap::new();
+    symbols.insert(0x9000, "Map__fromLiteral_0150898".to_string());
+    let pool = HashMap::new();
+    let mut metadata = HashMap::new();
+    metadata.insert(
+        12u64,
+        PoolSemanticHint {
+            selector: Some("Map._fromLiteral@0150898".to_string()),
+            owner_class: None,
+            library_uri: None,
+            target_va: Some(0x9000),
+        },
+    );
+
+    let artifact = emit_pseudocode_with_pool_context(&ir, &symbols, &pool, &metadata);
+    assert!(
+        artifact.source.contains("= Map__fromLiteral_0150898();"),
+        "a bare selector name must leave the target_va symbol as the callee name:\n{}",
+        artifact.source
+    );
+    assert!(
+        !artifact.source.contains("dart.core.map"),
+        "a bare selector name must not become a stdlib path through the table's token matcher:\n{}",
+        artifact.source
+    );
+    assert!(
+        !artifact.source.contains("dispatch."),
+        "a bare selector name must not become a dispatch method name:\n{}",
+        artifact.source
+    );
+}
+
+/// r2flutter marks any identifier-shaped pool string `kind: selector` and
+/// gives it no `target_va`: a name with nothing about the declaring class.
+#[test]
+fn does_not_name_a_call_from_a_bare_pool_selector_without_a_target_va() {
+    let ir = FunctionIr {
+        function_id: 564,
+        name: "indirectBareSelectorNoTargetVa".to_string(),
+        entry_va: 0xc3c0,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0xc3c0,
+            instrs: vec![
+                LlirInstr {
+                    va: 0xc3c0,
+                    op: IROp::LoadPool,
+                    src: "x9".to_string(),
+                    target: "pool[13]".to_string(),
+                },
+                LlirInstr {
+                    va: 0xc3c4,
+                    op: IROp::Other,
+                    src: "ldr x9, [x9, #7]".to_string(),
+                    target: String::new(),
+                },
+                LlirInstr {
+                    va: 0xc3c8,
+                    op: IROp::Call,
+                    src: "blr x9".to_string(),
+                    target: "x9".to_string(),
+                },
+                LlirInstr {
+                    va: 0xc3cc,
+                    op: IROp::Return,
+                    src: "ret".to_string(),
+                    target: String::new(),
+                },
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+
+    let mut metadata = HashMap::new();
+    metadata.insert(
+        13u64,
+        PoolSemanticHint {
+            selector: Some("veryCustomProjectSelector".to_string()),
+            owner_class: None,
+            library_uri: None,
+            target_va: None,
+        },
+    );
+    let artifact =
+        emit_pseudocode_with_pool_context(&ir, &HashMap::new(), &HashMap::new(), &metadata);
+    assert!(
+        artifact.source.contains(
+            "indirectTarget9(); // target: pool[13].f8, indirect via: indirectTarget9"
+        ),
+        "a bare pool selector with no target_va must keep the recovered target name:\n{}",
+        artifact.source
+    );
+    assert!(
+        !artifact.source.contains("dispatch.veryCustomProjectSelector("),
+        "a bare pool selector with no target_va must not become a dispatch method name:\n{}",
+        artifact.source
+    );
+}
+
 #[test]
 fn rewrites_indirect_call_from_target_va_metadata_using_symbol_name() {
     let ir = FunctionIr {
@@ -1291,6 +1431,10 @@ fn does_not_rewrite_indirect_call_from_target_va_when_symbol_is_tool_placeholder
     );
 }
 
+/// The pool mapping of the slot the call branches through belongs in the
+/// comment and nowhere else. `pool[40 /* "_offsetInBytes" */].f8` is a field of
+/// a String object, so the name the slot holds is a value some call receives,
+/// not evidence that this call branches to `TypedData.offsetInBytes`.
 #[test]
 fn annotates_pool_mapping_in_indirect_target_comment() {
     let ir = FunctionIr {
@@ -1336,10 +1480,142 @@ fn annotates_pool_mapping_in_indirect_target_comment() {
     pool.insert(40u64, "_offsetInBytes".to_string());
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
-        artifact
-            .source
-            .contains("dart.typed_data.TypedData.offsetInBytes(); // stdlib:dart.typed_data.TypedData.offsetInBytes [selector], indirect via: indirectTarget9, target: pool[40 /* \"_offsetInBytes\" */].f8"),
-        "pool mapping should drive typed_data semantic selector rewrite:\n{}",
+        artifact.source.contains(
+            "indirectTarget9(); // target: pool[40 /* \"_offsetInBytes\" */].f8, indirect via: indirectTarget9"
+        ),
+        "pool mapping on the target slot should stay an annotation:\n{}",
+        artifact.source
+    );
+    assert!(
+        !artifact.source.contains("TypedData.offsetInBytes"),
+        "a pool string on the target slot must not name the callee:\n{}",
+        artifact.source
+    );
+}
+
+/// A library URI the target slot holds is a String object, not the library of
+/// the code the call branches to.
+#[test]
+fn does_not_name_a_call_from_a_library_uri_string_on_the_target_slot() {
+    let ir = FunctionIr {
+        function_id: 565,
+        name: "indirectTargetLibraryUri".to_string(),
+        entry_va: 0xc3e0,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0xc3e0,
+            instrs: vec![
+                LlirInstr {
+                    va: 0xc3e0,
+                    op: IROp::LoadPool,
+                    src: "x9".to_string(),
+                    target: "pool[44]".to_string(),
+                },
+                LlirInstr {
+                    va: 0xc3e4,
+                    op: IROp::Other,
+                    src: "ldr x9, [x9, #7]".to_string(),
+                    target: String::new(),
+                },
+                LlirInstr {
+                    va: 0xc3e8,
+                    op: IROp::Call,
+                    src: "blr x9".to_string(),
+                    target: "x9".to_string(),
+                },
+                LlirInstr {
+                    va: 0xc3ec,
+                    op: IROp::Return,
+                    src: "ret".to_string(),
+                    target: String::new(),
+                },
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+
+    let mut pool = HashMap::new();
+    pool.insert(44u64, "package:flutter/src/widgets/heroes.dart".to_string());
+    let artifact = emit_pseudocode_with_pool_hints(&ir, &HashMap::new(), &pool);
+    assert!(
+        artifact.source.contains(
+            "indirectTarget9(); // target: pool[44 /* \"package:flutter/src/widgets/heroes.dart\" */].f8, indirect via: indirectTarget9"
+        ),
+        "a library URI on the target slot must not name the callee:\n{}",
+        artifact.source
+    );
+    assert!(
+        !artifact.source.contains("[library]") && !artifact.source.contains(".invoke("),
+        "a library URI on the target slot must not become a library invoke name:\n{}",
+        artifact.source
+    );
+}
+
+/// A selector stored into a field and loaded back as the call target is still
+/// the value that was stored there, not the callee.
+///
+/// `str x1,[x0,#15]` then `ldr x9,[x0,#15]; blr x9` with "removeAt" in x1
+/// printed `dart.core.List.removeAt(...)`: the target site read the stored
+/// hint back as a quoted literal. The field held a string some other call
+/// receives, and nothing says the callee is it.
+#[test]
+fn does_not_name_a_call_from_a_selector_stored_into_the_target_slot() {
+    let ir = FunctionIr {
+        function_id: 563,
+        name: "indirectStoredSelectorTarget".to_string(),
+        entry_va: 0xc3a0,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0xc3a0,
+            instrs: vec![
+                LlirInstr {
+                    va: 0xc3a0,
+                    op: IROp::LoadPool,
+                    src: "x1".to_string(),
+                    target: "pool[52]".to_string(),
+                },
+                LlirInstr {
+                    va: 0xc3a4,
+                    op: IROp::Other,
+                    src: "str x1, [x0, #15]".to_string(),
+                    target: String::new(),
+                },
+                LlirInstr {
+                    va: 0xc3a8,
+                    op: IROp::Other,
+                    src: "ldr x9, [x0, #15]".to_string(),
+                    target: String::new(),
+                },
+                LlirInstr {
+                    va: 0xc3ac,
+                    op: IROp::Call,
+                    src: "blr x9".to_string(),
+                    target: "x9".to_string(),
+                },
+                LlirInstr {
+                    va: 0xc3b0,
+                    op: IROp::Return,
+                    src: "ret".to_string(),
+                    target: String::new(),
+                },
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+
+    let mut pool = HashMap::new();
+    pool.insert(52u64, "removeAt".to_string());
+    let artifact = emit_pseudocode_with_pool_hints(&ir, &HashMap::new(), &pool);
+    assert!(
+        !artifact.source.contains("dart.core.List.removeAt"),
+        "a selector stored into the target slot must not name the callee:\n{}",
+        artifact.source
+    );
+    assert!(
+        artifact.source.contains("indirectTarget9("),
+        "without evidence about the callee the call keeps its recovered name:\n{}",
         artifact.source
     );
 }

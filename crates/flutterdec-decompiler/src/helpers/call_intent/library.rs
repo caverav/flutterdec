@@ -1,28 +1,18 @@
+/// Library intent from pool metadata on the slot the call branches through.
+/// A `dart:`/`package:` string the slot merely holds is a String object and
+/// names nothing.
 pub(super) fn infer_library_intent_from_context(
-    args: &[String],
-    pool_value_hints: &HashMap<u64, String>,
+    target_exprs: &[String],
     pool_semantic_hints: &HashMap<u64, crate::PoolSemanticHint>,
 ) -> Option<String> {
-    for arg in args {
-        for idx in extract_pool_indices(arg) {
+    for expr in target_exprs {
+        for idx in extract_pool_indices(expr) {
             if let Some(uri) = pool_semantic_hints
                 .get(&idx)
                 .and_then(|hint| hint.library_uri.as_deref())
                 .map(str::trim)
             {
                 if let Some(tag) = library_intent_from_uri(uri) {
-                    return Some(tag);
-                }
-            }
-            if let Some(uri) = pool_value_hints.get(&idx).and_then(|v| normalize_library_uri(v)) {
-                if let Some(tag) = library_intent_from_uri(&uri) {
-                    return Some(tag);
-                }
-            }
-        }
-        for lit in extract_string_literals(arg) {
-            if let Some(uri) = normalize_library_uri(&lit) {
-                if let Some(tag) = library_intent_from_uri(&uri) {
                     return Some(tag);
                 }
             }
@@ -40,20 +30,6 @@ fn library_intent_from_uri(uri: &str) -> Option<String> {
     }
     if let Some(seg) = package_library_segment(uri) {
         return Some(format!("package:{}.invoke [library]", seg));
-    }
-    None
-}
-
-fn normalize_library_uri(raw: &str) -> Option<String> {
-    let mut t = raw.trim();
-    if let Some(inner) = t.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-        t = inner.trim();
-    }
-    if let Some((before, _)) = t.split_once("/* pool[") {
-        t = before.trim();
-    }
-    if t.starts_with("dart:") || t.starts_with("package:") {
-        return Some(t.to_string());
     }
     None
 }
