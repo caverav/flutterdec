@@ -361,7 +361,7 @@ fn emits_callable_style_for_noncanonical_indirect_targets() {
 }
 
 #[test]
-fn rewrites_dispatch_target_fallback_to_dispatch_invoke() {
+fn keeps_an_unrecorded_dispatch_target_as_the_callee() {
     let ir = FunctionIr {
         function_id: 45,
         name: "dispatchInvokeFallback".to_string(),
@@ -392,8 +392,13 @@ fn rewrites_dispatch_target_fallback_to_dispatch_invoke() {
     assert!(
         artifact
             .source
-            .contains("dispatch.invoke(); // indirect via: dispatchTarget"),
-        "dispatchTarget fallback should use dispatch.invoke form:\n{}",
+            .contains("final t1 = dispatchTarget(); // indirect via: dispatchTarget"),
+        "an unrecorded dispatch target should print its own alias as the callee:\n{}",
+        artifact.source
+    );
+    assert!(
+        !artifact.source.contains("dispatch.invoke("),
+        "nothing in the binary names the callee invoke:\n{}",
         artifact.source
     );
     assert!(
@@ -446,10 +451,8 @@ fn rewrites_dispatch_target_fallback_to_resolved_target_invoke() {
         artifact.source
     );
     assert!(
-        !artifact
-            .source
-            .contains("dispatch.invoke("),
-        "resolved dispatch target should avoid plain dispatch.invoke fallback:\n{}",
+        !artifact.source.contains("dispatchTarget("),
+        "resolved dispatch target should avoid the unrecorded dispatchTarget fallback:\n{}",
         artifact.source
     );
 }
@@ -497,10 +500,12 @@ fn does_not_rewrite_dispatch_target_fallback_from_a_library_uri_argument() {
         let mut pool = HashMap::new();
         pool.insert(*pool_index, uri.to_string());
         let artifact = emit_pseudocode_with_pool_hints(&ir, &HashMap::new(), &pool);
+        let expected = format!(
+            "final t1 = dispatchTarget(slot0, \"{uri}\" /* pool[{pool_index}] */);{}",
+            " // indirect via: dispatchTarget"
+        );
         assert!(
-            artifact.source.contains(&format!(
-                "final t1 = dispatch.invoke(slot0, \"{uri}\" /* pool[{pool_index}] */); // indirect via: dispatchTarget"
-            )),
+            artifact.source.contains(&expected),
             "a library URI in an argument must not rename the dispatch fallback:\n{}",
             artifact.source
         );

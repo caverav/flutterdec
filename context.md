@@ -163,7 +163,7 @@ The CLI writes `quality.json` and fails the run when strict thresholds are viola
 - report-level semantic intent counts (`framework`, `stdlib`, `runtime`, `native`, selector-tagged, constructor calls)
 - metadata coverage counters in `report.json` (`pool_value_hints`, `pool_semantic_hints`, `pool_target_symbols`)
 - selector fallback diagnostics in `report.json` (`total`, `unique`, top unresolved `selector:` names, and sample call lines; always 0 since the selector fallback was removed)
-- call fallback diagnostics in `report.json` (`dynamicCall`, `dispatch.invoke`, `dispatchTarget` non-dispatch fallback calls, and generic `indirectTargetN(...)` fallback counts)
+- call fallback diagnostics in `report.json` (`dynamicCall`, `dispatchTarget` calls whose target the lifter never recorded under the unchanged `dispatch_invoke` key, `dispatchTarget` non-dispatch fallback calls, and generic `indirectTargetN(...)` fallback counts)
 - prioritization diagnostics in `report.json` (`prioritization.enabled`, `selected_count`, and per-function component score breakdown for selected capped functions)
 - readability regressions such as raw token leakage, plus the three markers of the removed depth-first fallback (`_block_` helpers, omitted-path and loop back-edge summaries), which current output no longer emits
 
@@ -214,7 +214,7 @@ Current scope:
 - when a call argument is exactly `pool[<idx>]` and a string hint exists, it is rendered as `"value" /* pool[<idx>] */`
 - non-exact pool expressions now keep structure and add inline pool mapping comments (for example `pool[40 /* "_offsetInBytes" */]`)
 - indirect target expressions are scanned for selector hints, enabling more deterministic rewrites away from `dynamicCall(...)`; call arguments are not a naming source, they only yield the unverified candidate comment
-- unresolved `dispatchTarget` calls fall back to callable target form `<resolvedTarget>(...)` when target expressions are known, and otherwise to `dispatch.invoke(...)`; a library URI in an argument is no longer turned into a semantic library invoke name; unresolved generic aliases render as callable `<target>(...)`, so raw `dynamicCall(...)` only remains for truly unknown target forms
+- unresolved `dispatchTarget` calls fall back to callable target form `<resolvedTarget>(...)` when target expressions are known, and otherwise to `dispatchTarget(...)` itself, since the lifter recorded no target and nothing in the binary names the callee `invoke`; a library URI in an argument is no longer turned into a semantic library invoke name; unresolved generic aliases render as callable `<target>(...)`, so raw `dynamicCall(...)` only remains for truly unknown target forms
 - unresolved generic direct call targets (`sub_*`/`fn_0x*`) keep their recovered name even when call arguments carry a library URI marker and an owner-class marker: those markers describe values the call passes (for example the old rewrite produced `framework:flutter.widgets.RenderErrorBox.invoke` from `package:flutter/src/widgets/heroes.dart` + `RenderErrorBox.` beside a `sub_*` callee)
 - noncanonical indirect targets (for example `xzr`) now also prefer callable fallback form (`xzr(...)`) with traceability comments, further reducing raw `dynamicCall(...)` output noise
 - low-level dispatch slot expressions such as `reg21.f0` are now surfaced through a readable alias (`dispatchTargetFn`) before unresolved callable callsites
