@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/flutterdec_logo.png" alt="flutterdec banner" width="1200">
+  <img src="docs/assets/flutterdec-banner.png" alt="flutterdec banner" width="1200">
 </p>
 
 # flutterdec
