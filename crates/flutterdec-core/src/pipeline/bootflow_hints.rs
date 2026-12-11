@@ -162,6 +162,21 @@ pub(crate) fn hint_kinds_for_selector(
     out
 }
 
+/// The function's name as a Dart selector: its text when the producer read it
+/// from the snapshot, `None` otherwise.
+///
+/// A `Derived` or `Heuristic` name is a label its producer composed, such as
+/// `allocate_Main` for the allocation stub of a class named `Main`. It is not a
+/// Dart identifier, so its shape says nothing about the code: matched as a
+/// selector, that stub would be an entry point because it ends in `_main`, and
+/// prefixed with its owner's library it would read as a member of the class.
+/// Every pass that treats a function name as a Dart member name goes through
+/// here.
+pub(crate) fn dart_selector_of(function: &flutterdec_adapter::model::Function) -> Option<&str> {
+    let name = function.name.as_ref()?;
+    (name.provenance == flutterdec_adapter::model::Provenance::Exact).then_some(name.text.as_str())
+}
+
 /// Hints derived from the names the adapter already recovered.
 ///
 /// This is the replacement for the producer-side "bootflow candidate" pool
@@ -173,7 +188,7 @@ pub(crate) fn collect_model_name_hints(
 ) -> usize {
     let mut added = 0;
     for function in &model.functions {
-        let Some(name) = function.name_text() else {
+        let Some(name) = dart_selector_of(function) else {
             continue;
         };
         let owner = model.owner_name(function);

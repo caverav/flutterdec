@@ -458,6 +458,12 @@ type FunctionMetadata = (Option<String>, Option<String>, Option<String>);
 fn build_function_metadata_lookup(model: &ProgramModel) -> HashMap<u64, FunctionMetadata> {
     let mut out = HashMap::new();
     for f in &model.functions {
+        // A pool entry that points at code whose name the producer composed (a
+        // runtime stub) gets no selector, owner or library from it: those would
+        // describe a call to a member of the stub's class.
+        if f.name.is_some() && crate::dart_selector_of(f).is_none() {
+            continue;
+        }
         let meta = (
             f.name_text().map(str::to_string),
             model.owner_name(f).map(str::to_string),
@@ -482,7 +488,10 @@ fn semantic_token_eq(lhs: &str, rhs: &str) -> bool {
 }
 
 pub(super) fn canonical_standard_model_name(model: &ProgramModel, f: &Function) -> Option<String> {
-    let name = f.name_text()?;
+    // `dart_<lib>_<method>` and `flutter_<seg>_<Class>_<method>` name a member of
+    // a Dart library. A name its producer composed is not one: the allocation
+    // stub of `Text` stays `allocate_Text`, not `flutter_widgets_Text_allocate_Text`.
+    let name = crate::dart_selector_of(f)?;
     if is_generic_symbol_name(name) {
         return None;
     }

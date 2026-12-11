@@ -2371,3 +2371,79 @@
             .expect_err("ambiguous");
         assert!(err.to_string().contains("ambiguous"));
     }
+
+    /// A function whose name its producer composed, as the serwalker reports the
+    /// allocation stub of a class.
+    fn composed(id: u32, text: &str, owner: Option<u32>, start_va: u64) -> Function {
+        Function {
+            name: Some(Name {
+                text: text.to_string(),
+                provenance: Provenance::Derived,
+                confidence: None,
+            }),
+            ..fun(id, None, owner, start_va, 4)
+        }
+    }
+
+    #[test]
+    fn a_name_the_producer_composed_is_never_read_as_a_dart_member() {
+        let model = test_model(
+            vec![
+                lib(0, "package:flutter/src/widgets/text.dart"),
+                lib(1, "dart:core"),
+                lib(2, "package:app/main.dart"),
+            ],
+            vec![
+                cls(0, "Text", Some(0)),
+                cls(1, "StateError", Some(1)),
+                cls(2, "Main", Some(2)),
+            ],
+            vec![
+                composed(1, "allocate_Text", Some(0), 0x1000),
+                composed(2, "allocate_StateError", Some(1), 0x2000),
+                composed(3, "allocate_Main", Some(2), 0x3000),
+                // The same shapes read from the snapshot are Dart members.
+                fun(4, named("build"), Some(0), 0x4000, 4),
+                fun(5, named("_main"), Some(2), 0x5000, 4),
+            ],
+            hardware_pool(vec![PoolEntry {
+                index: 9,
+                kind: PoolEntryKind::Code,
+                value: None,
+                target_va: Some(0x1000),
+                provenance: Provenance::Exact,
+                confidence: None,
+            }]),
+        );
+
+        // Not `flutter_widgets_Text_allocate_Text` and not `dart_core_allocate_StateError`.
+        for stub in &model.functions[..3] {
+            assert_eq!(canonical_standard_model_name(&model, stub), None);
+        }
+        assert_eq!(
+            canonical_standard_model_name(&model, &model.functions[3]).as_deref(),
+            Some("flutter_widgets_Text_build")
+        );
+        let table = build_model_symbol_table(&model, &model, true);
+        assert_eq!(table.names.get(&0x1000).map(String::as_str), Some("allocate_Text"));
+        assert_eq!(
+            table.names.get(&0x2000).map(String::as_str),
+            Some("allocate_StateError")
+        );
+
+        // `allocate_Main` ends in `_main`, which is the shape of an entry point.
+        let mut hints = ProgramHints::new();
+        collect_model_name_hints(&model, &mut hints);
+        collect_manifest_bootflow_hints(&model, &manifest_signals(), &mut hints);
+        collect_apk_startup_bootflow_hints(&model, &startup_evidence(), &mut hints);
+        assert!(hints.iter().all(|h| h.target_va != Some(0x3000)));
+        assert!(hints.iter().any(|h| h.target_va == Some(0x5000)));
+
+        // A pool entry that points at the stub says nothing about `Text`.
+        let semantic = build_pool_semantic_hints(&model, &hints);
+        let stub_hint = semantic.get(&9).expect("the code entry keeps its target");
+        assert_eq!(stub_hint.target_va, Some(0x1000));
+        assert_eq!(stub_hint.selector, None);
+        assert_eq!(stub_hint.owner_class, None);
+        assert_eq!(stub_hint.library_uri, None);
+    }
