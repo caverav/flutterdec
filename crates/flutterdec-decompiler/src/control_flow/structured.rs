@@ -1124,8 +1124,8 @@ impl<'a> FuncEmitter<'a> {
     /// destination is read from there; parsed as an instruction, the register is
     /// taken for the mnemonic and the write is lost. A call clobbers the volatile
     /// set (`(0..18)` swept in SPREG, which a call preserves, and omitted x18, which
-    /// it does not), and so does `br`: it never falls through, but the IR gives its
-    /// block a fall-through edge, so whatever follows was entered from elsewhere.
+    /// it does not), and so does `br`: it leaves the function for a callee that
+    /// may write any of them.
     fn instruction_writes(op: &IROp, src: &str) -> Vec<String> {
         if matches!(op, IROp::LoadPool) {
             return split_operands(src)
