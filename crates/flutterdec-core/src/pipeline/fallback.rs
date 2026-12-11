@@ -129,8 +129,8 @@ fn recover_code_candidates(instr: &[u8], base_va: u64) -> Vec<Function> {
     let mut starts: BTreeSet<u64> = BTreeSet::new();
     let mut call_targets: BTreeSet<u64> = BTreeSet::new();
     let mut previous: Option<u32> = None;
-    for (index, chunk) in instr.chunks_exact(4).enumerate() {
-        let word = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+    for (index, chunk) in instr.as_chunks::<4>().0.iter().enumerate() {
+        let word = u32::from_le_bytes(*chunk);
         let pc = base_va + (index as u64 * 4);
         if let Some(target) = decode_bl_target(pc, word) {
             if in_region(target) {

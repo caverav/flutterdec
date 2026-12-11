@@ -361,10 +361,8 @@ impl<'a> FuncEmitter<'a> {
         let t = line.trim();
         let rhs = if let Some((_, r)) = t.split_once('=') {
             r.trim()
-        } else if let Some(rest) = t.strip_prefix("return ") {
-            rest.trim()
         } else {
-            return None;
+            t.strip_prefix("return ")?.trim()
         };
 
         let open = rhs.find('(')?;
