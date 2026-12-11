@@ -1180,6 +1180,104 @@ fn both_emitters_render_a_tail_call_identically() {
     );
 }
 
+/// `br xN` through a value loaded from memory leaves the function for an entry
+/// point. Where the function ends is known, so it is a tail call and not
+/// unresolved control flow: only the callee is unknown, and it is printed as the
+/// value the register holds.
+#[test]
+fn a_register_jump_through_a_loaded_value_is_an_indirect_tail_call() {
+    let ir = FunctionIr {
+        function_id: 1011,
+        name: "tailLoaded".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![blk(
+            0,
+            0x1000,
+            vec![
+                other_instr(0x1000, "ldr x16, [x26, #0x278]"),
+                register_jump(0x1004, "x16"),
+            ],
+            Vec::new(),
+        )],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new());
+    assert!(
+        out.source
+            .contains("return tailCall(thread.f632); // indirect via: indirectTarget16"),
+        "a register jump prints the value its register holds:\n{}",
+        out.source
+    );
+    assert_eq!(out.unresolved_cf, 0, "{}", out.source);
+}
+
+/// A jump table adds an offset to an address and jumps to the sum. The target
+/// is one of the function's own blocks, so calling it a tail call would say the
+/// function ends where it does not.
+#[test]
+fn a_register_jump_through_a_computed_address_is_unresolved() {
+    let ir = FunctionIr {
+        function_id: 1012,
+        name: "jumpTable".to_string(),
+        entry_va: 0x2000,
+        blocks: vec![blk(
+            0,
+            0x2000,
+            vec![
+                other_instr(0x2000, "ldr x16, [x26, #0x278]"),
+                other_instr(0x2004, "add x5, x5, x16"),
+                register_jump(0x2008, "x5"),
+            ],
+            Vec::new(),
+        )],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new());
+    assert!(
+        out.source.contains("// unresolved jump: computed target ("),
+        "a computed target is reported, not called:\n{}",
+        out.source
+    );
+    assert!(!out.source.contains("tailCall"), "{}", out.source);
+    assert_eq!(out.unresolved_cf, 1, "{}", out.source);
+}
+
+/// Nothing says what a register holds when no instruction of the function wrote
+/// it, so nothing says whether the jump leaves the function.
+#[test]
+fn a_register_jump_through_an_unrecovered_register_is_unresolved() {
+    let ir = FunctionIr {
+        function_id: 1013,
+        name: "jumpUnknown".to_string(),
+        entry_va: 0x3000,
+        blocks: vec![blk(0, 0x3000, vec![register_jump(0x3000, "x4")], Vec::new())],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new());
+    assert!(
+        out.source.contains("// unresolved jump"),
+        "an unrecovered target is reported:\n{}",
+        out.source
+    );
+    assert!(!out.source.contains("tailCall"), "{}", out.source);
+    assert_eq!(out.unresolved_cf, 1, "{}", out.source);
+}
+
+fn other_instr(va: u64, src: &str) -> LlirInstr {
+    LlirInstr {
+        va,
+        op: IROp::Other,
+        src: src.to_string(),
+        target: String::new(),
+    }
+}
+
+fn register_jump(va: u64, reg: &str) -> LlirInstr {
+    LlirInstr {
+        va,
+        op: IROp::Jump,
+        src: format!("br {reg}"),
+        target: reg.to_string(),
+    }
+}
+
 /// `ldp` reads two consecutive registers' worth, so the second destination is
 /// one register width past the first: 8 bytes for an `x` pair, 4 for a `w`
 /// pair. Both were unmodelled before, which left stale values in both
