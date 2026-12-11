@@ -146,6 +146,11 @@ The other Code objects have no name in the snapshot and are not reported: 964 ow
 by a `Type`, 5 owned by an object of class 50 (`record_type` in the profile), and
 13 with a null owner that no ObjectStore field references.
 
+A `String` object pool entry holds the text of the string, without quotes or
+escapes. A string with an unpaired surrogate has no UTF-8 form, so its entry is
+`undecoded` and its UTF-16 code units are in the extension
+`serwalker.pool.<index>`, as `string_code_units`.
+
 A `Field` object pool entry shows the field's name: `<class>.<field>`, or only the
 field name for a top-level field (its class is named `::`) and when the owner does
 not resolve to a named class. A field whose own name does not resolve is
