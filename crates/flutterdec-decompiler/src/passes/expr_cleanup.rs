@@ -96,8 +96,7 @@ impl<'a> FuncEmitter<'a> {
             match bytes[i] {
                 b'/' if bytes.get(i + 1) == Some(&b'/') => break,
                 b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                    // Pool hints nest a literal in a comment (`pool[7 /* "a*/b" */]`)
-                    // and the literal is not escaped for `*/`.
+                    // Pool hints nest a literal in a comment (`pool[7 /* "a" */]`).
                     i += 2;
                     while i < bytes.len() && !bytes[i..].starts_with(b"*/") {
                         i += Self::string_literal_len(bytes, i).unwrap_or(1);

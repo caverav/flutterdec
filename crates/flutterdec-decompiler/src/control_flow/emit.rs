@@ -144,7 +144,7 @@ impl<'a> FuncEmitter<'a> {
             return trimmed.to_string();
         }
         if let Some(sel) = self.selector_hint_from_expr(trimmed) {
-            return format!("\"{}\"", Self::escape_hint_text(&sel));
+            return format!("\"{}\"", escape_pool_string_text(&sel));
         }
         trimmed.to_string()
     }
@@ -178,21 +178,6 @@ impl<'a> FuncEmitter<'a> {
         rendered
     }
 
-    fn escape_hint_text(value: &str) -> String {
-        let mut escaped = String::new();
-        for c in value.chars() {
-            match c {
-                '\\' => escaped.push_str("\\\\"),
-                '"' => escaped.push_str("\\\""),
-                '\n' => escaped.push_str("\\n"),
-                '\r' => escaped.push_str("\\r"),
-                '\t' => escaped.push_str("\\t"),
-                _ => escaped.push(c),
-            }
-        }
-        escaped
-    }
-
     fn render_pool_value_hint(&self, expr: &str) -> String {
         let t = expr.trim();
         let Some(inner) = t.strip_prefix("pool[").and_then(|s| s.strip_suffix(']')) else {
@@ -204,7 +189,7 @@ impl<'a> FuncEmitter<'a> {
         let Some(value) = self.pool_value_hints.get(&idx) else {
             return self.pool_field_ref(idx).unwrap_or_else(|| expr.to_string());
         };
-        let escaped = Self::escape_hint_text(value);
+        let escaped = escape_pool_string_text(value);
         format!("\"{}\" /* pool[{}] */", escaped, idx)
     }
 
@@ -259,7 +244,12 @@ impl<'a> FuncEmitter<'a> {
                         out.extend_from_slice(b"pool[");
                         out.extend_from_slice(idx.to_string().as_bytes());
                         out.extend_from_slice(b" /* \"");
-                        out.extend_from_slice(Self::escape_hint_text(value).as_bytes());
+                        // A `*/` in the string would end the comment around the
+                        // literal and a `/*` would nest one.
+                        let literal = escape_pool_string_text(value)
+                            .replace("*/", "*\\/")
+                            .replace("/*", "/\\*");
+                        out.extend_from_slice(literal.as_bytes());
                         out.extend_from_slice(b"\" */]");
                         i = j + 1;
                         continue;

@@ -112,6 +112,7 @@ sequenceDiagram
 - selector-backed intent can also rewrite indirect callsites from the indirect target expression and annotate `indirect via: <target_alias>`
 - when a call argument is exactly `pool[<idx>]` and a string hint is known, it is rendered as `"value" /* pool[<idx>] */`
 - a `Field` pool entry is rendered as `pool[N /* field: X */]` (and ` (field: X)` in Ghidra comments), never as a string literal
+- a pool string prints as a one-line literal: `\n`, `\r` and `\t` keep their short escape, other control characters, line separators and bidirectional controls are escaped as `\u{..}`, and inside a comment `*/` and `/*` print as `*\/` and `/\*`
 - non-exact pool expressions preserve structure and gain inline pool mapping comments (`pool[<idx> /* "value" */]`)
 - selector evidence names an indirect call when it is pool metadata on the indirect target expression that carries an owner class; a selector in a call argument, or a pool string the target slot merely holds, is only reported, never used to rename the callee
 - selector resolution also uses pool metadata to build deterministic owner-qualified semantic paths when the metadata is evidence about the callee (the indirect target expression); in ProgramModel v5 a pool entry carries only `kind`, `value`, and `target_va`, so owner and library come from the function that `target_va` points at, resolved through typed `ClassId`/`LibraryId` edges; the same metadata on a call argument names nothing

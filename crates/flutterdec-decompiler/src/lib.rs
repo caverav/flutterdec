@@ -229,8 +229,8 @@ use control_flow::{JOIN_LOSS_SITE, LOOP_LOSS_SITE};
 use helpers::*;
 
 pub use helpers::{
-    AnnotationLiteral, ANNOTATION_LITERALS, EXHAUSTIVE_JOIN_ANNOTATION, LOOP_ENTRY_ANNOTATION,
-    NON_EXHAUSTIVE_JOIN_ANNOTATION, PRE_CALL_ANNOTATION,
+    escape_pool_string_text, AnnotationLiteral, ANNOTATION_LITERALS, EXHAUSTIVE_JOIN_ANNOTATION,
+    LOOP_ENTRY_ANNOTATION, NON_EXHAUSTIVE_JOIN_ANNOTATION, PRE_CALL_ANNOTATION,
 };
 
 /// Remove every value annotation from a source line, whichever loss site
