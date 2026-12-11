@@ -37,10 +37,10 @@ use runners_manifest::{
 #[path = "runners/symbols.rs"]
 mod runners_symbols;
 use runners_symbols::{
-    build_model_symbol_table, build_pool_semantic_hints, build_pool_target_symbols,
-    build_pool_value_hints, collect_pool_metadata_stats,
-    collect_selected_symbol_quality_counts, merge_symbol_name, SymbolMergeStats,
-    SymbolNameQuality, SymbolQualityCounts,
+    build_model_symbol_table, build_pool_field_hints, build_pool_semantic_hints,
+    build_pool_target_symbols, build_pool_value_hints, collect_pool_metadata_stats,
+    collect_selected_symbol_quality_counts, merge_symbol_name, SymbolMergeStats, SymbolNameQuality,
+    SymbolQualityCounts,
 };
 #[cfg(test)]
 use runners_symbols::{
@@ -1489,8 +1489,15 @@ pub fn run_decompile(
         collect_function_name_provenance_stats(&model.functions);
     let pool_semantic_hints = if opt.engine_options.pool_semantic_hints {
         build_pool_semantic_hints(&model, &hints)
+    } else if opt.engine_options.pool_value_hints {
+        build_pool_field_hints(&model)
     } else {
         HashMap::new()
+    };
+    let pool_semantic_hint_count = if opt.engine_options.pool_semantic_hints {
+        pool_semantic_hints.len()
+    } else {
+        0
     };
     let pool_target_symbols = if opt.engine_options.pool_semantic_hints
         && opt.engine_options.canonical_model_symbols
@@ -1698,7 +1705,7 @@ pub fn run_decompile(
         None
     };
     let script_pool_comments = if opt.emit_ghidra_script || opt.emit_ida_script {
-        collect_ghidra_pool_comments(&disasm, &pool_value_hints)
+        collect_ghidra_pool_comments(&disasm, &pool_value_hints, &pool_semantic_hints)
     } else {
         Vec::new()
     };
@@ -2217,7 +2224,7 @@ pub fn run_decompile(
         "standard_model_symbols": standard_model_symbol_count
         ,
         "pool_value_hints": pool_value_hints.len(),
-        "pool_semantic_hints": pool_semantic_hints.len(),
+        "pool_semantic_hints": pool_semantic_hint_count,
         "pool_target_symbols": pool_target_symbols.len(),
         "pool_metadata": {
             "total_entries": pool_metadata.total_entries,

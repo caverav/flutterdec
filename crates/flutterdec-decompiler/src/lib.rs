@@ -35,6 +35,9 @@ pub struct PoolSemanticHint {
     pub owner_class: Option<String>,
     pub library_uri: Option<String>,
     pub target_va: Option<u64>,
+    /// The name of the field a `Field` pool entry holds. Printed as an annotation on
+    /// the pool reference and read nowhere else.
+    pub field: Option<String>,
 }
 
 #[derive(Debug, Default, Clone)]

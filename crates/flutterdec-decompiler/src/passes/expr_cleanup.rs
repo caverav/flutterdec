@@ -35,6 +35,18 @@ impl<'a> FuncEmitter<'a> {
         None
     }
 
+    /// What opens the annotation that names the field a pool entry holds.
+    pub(crate) const FIELD_ANNOTATION_OPEN: &'static str = "/* field: ";
+
+    /// Length of the field annotation that `bytes` starts with. The emitter prints
+    /// no field name that contains `*/`.
+    fn field_annotation_len(bytes: &[u8]) -> Option<usize> {
+        if !bytes.starts_with(Self::FIELD_ANNOTATION_OPEN.as_bytes()) {
+            return None;
+        }
+        bytes.windows(2).position(|w| w == b"*/").map(|end| end + 2)
+    }
+
     /// Net `{` minus `}` on `line`, counting only code. A brace inside a string
     /// literal or a comment is text: a recovered pool string such as `"^\\s{0,"`
     /// opened a block that never closed, so every block finder that counted it ran
