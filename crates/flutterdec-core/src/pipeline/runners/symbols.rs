@@ -297,22 +297,23 @@ fn pool_is_addressable(model: &ProgramModel) -> bool {
 ///
 /// A `Field` entry's value names a field, not a string the program loads, so it
 /// travels in `PoolSemanticHint::field` instead.
+///
+/// A `String` value is kept as it is: `""` and `" "` are constants too. A `Selector`
+/// is an identifier, so it is trimmed and must not be empty.
 pub(super) fn build_pool_value_hints(model: &ProgramModel) -> HashMap<u64, String> {
     let mut out = HashMap::new();
     if !pool_is_addressable(model) {
         return out;
     }
     for e in &model.object_pool.entries {
-        if !matches!(e.kind, PoolEntryKind::String | PoolEntryKind::Selector) {
-            continue;
-        }
-        let Some(value) = e.value.as_deref().map(str::trim) else {
-            continue;
+        let value = match (&e.kind, e.value.as_deref()) {
+            (PoolEntryKind::String, Some(value)) => value,
+            (PoolEntryKind::Selector, Some(value)) if !value.trim().is_empty() => value.trim(),
+            _ => continue,
         };
-        if value.is_empty() || value.len() > 256 {
-            continue;
+        if value.len() <= 256 {
+            out.insert(e.index, value.to_string());
         }
-        out.insert(e.index, value.to_string());
     }
     out
 }
