@@ -32,6 +32,8 @@ pub enum Provenance {
     /// Read from the snapshot by a parser that understands its layout.
     Exact,
     /// Computed from exact facts by a rule that cannot be wrong if they are not.
+    /// On a function name it means the producer composed the text (`allocate_Foo`),
+    /// so the host does not read it as the name of a Dart member.
     Derived,
     /// A guess from pattern evidence. May be wrong, and callers must treat it so.
     Heuristic,
