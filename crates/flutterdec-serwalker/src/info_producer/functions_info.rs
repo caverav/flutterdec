@@ -1,14 +1,125 @@
 use crate::cluster::{CodeCluster, FunctionCluster};
 use crate::constants::ClassKind;
-use crate::info_producer::utils::{find_object_by_id, find_string_by_id};
-use crate::raw_object::{Class, Code as RawCode, PatchClass};
+use crate::info_producer::stub_functions_info::produce_code_stub_functions;
+use crate::info_producer::utils::{find_object_by_id, find_owner_class, find_string_by_id};
+use crate::raw_object::Code as RawCode;
 use crate::snapshot::{DataSnapshot, InstructionsSnapshot};
 use flutterdec_adapter::model::{
     ClassId, Code, CodeEntryPoint, CodeEntryPointKind, CodeId, CodeRange, Function, FunctionId,
     Name, ProgramModel, Provenance,
 };
 use serde_json::json;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+
+pub(super) struct CodeBody<'a> {
+    pub(super) ref_id: u32,
+    pub(super) code: &'a RawCode,
+    pub(super) payload_start: u64,
+}
+
+pub(super) fn code_body_at<'a>(
+    snapshot: &'a DataSnapshot,
+    code_cluster: &CodeCluster,
+    table_index: usize,
+) -> anyhow::Result<Option<CodeBody<'a>>> {
+    let first_entry_with_code = snapshot.instruction_table.first_entry_with_code();
+    let cluster_index = table_index.checked_sub(first_entry_with_code).ok_or_else(|| {
+        anyhow::anyhow!(
+            "instruction-table index {table_index} is before the first entry with code {first_entry_with_code}"
+        )
+    })?;
+    let cluster_index = u32::try_from(cluster_index)
+        .map_err(|_| anyhow::anyhow!("Code cluster index does not fit in u32"))?;
+    let ref_id = code_cluster
+        .first_ref_id
+        .checked_add(cluster_index)
+        .ok_or_else(|| anyhow::anyhow!("Code reference ID overflow"))?;
+    let code = find_object_by_id::<RawCode>(snapshot, ref_id)?;
+
+    // deferred code case
+    if table_index >= snapshot.instruction_table.len() {
+        return Ok(None);
+    }
+
+    anyhow::ensure!(
+        code.entry_point != u64::MAX,
+        "Code object {ref_id} (instruction-table index {table_index}) has an unresolved entry point"
+    );
+    Ok(Some(CodeBody {
+        ref_id,
+        code,
+        payload_start: snapshot.instruction_table.pc_offset_at(table_index)?,
+    }))
+}
+
+pub(super) fn code_entry_points(
+    instructions: &InstructionsSnapshot,
+    code: &RawCode,
+) -> anyhow::Result<Vec<CodeEntryPoint>> {
+    let mut points: Vec<CodeEntryPoint> = Vec::new();
+    for (kind, offset) in [
+        (CodeEntryPointKind::Entry, code.entry_point),
+        (
+            CodeEntryPointKind::Monomorphic,
+            code.monomorphic_entry_point,
+        ),
+        (CodeEntryPointKind::Unchecked, code.unchecked_entry_point),
+        (
+            CodeEntryPointKind::MonomorphicUnchecked,
+            code.monomorphic_unchecked_entry_point,
+        ),
+    ] {
+        if offset == u64::MAX {
+            continue;
+        }
+        let va = instructions
+            .image_va
+            .checked_add(offset)
+            .ok_or_else(|| anyhow::anyhow!("Code entry-point address overflow"))?;
+        match points.iter_mut().find(|point| point.va == va) {
+            Some(point) => point.add_kind(kind),
+            None => points.push(CodeEntryPoint::new(va, kind)),
+        }
+    }
+    points.sort_by_key(|point| point.va);
+    Ok(points)
+}
+
+pub(super) fn code_record(
+    instructions: &InstructionsSnapshot,
+    id: CodeId,
+    payload_start: u64,
+    instructions_length: u64,
+    mut entry_points: Vec<CodeEntryPoint>,
+) -> anyhow::Result<Code> {
+    let start_va = instructions
+        .image_va
+        .checked_add(payload_start)
+        .ok_or_else(|| anyhow::anyhow!("Code body virtual address overflow"))?;
+    if entry_points.is_empty() {
+        entry_points.push(CodeEntryPoint::new(start_va, CodeEntryPointKind::Entry));
+    }
+
+    /* for code objects we can return three ranges:
+        let P = payload_start = instruction_table(first_entry_with_code + code_cluster_index).pc_offset
+        S = length of the instructions in bytes and E = end of instructions
+        1. Payload/body start: [P, E = P + S]
+        2. Monomorphic entry: [P + 8, E = P + S]
+        3. Polymorphic entry: [P + 24, E = P + S]
+
+        I return the first one, giving us the a view of the WHOLE function code.
+    */
+    Ok(Code {
+        id,
+        range: CodeRange {
+            start_va,
+            size: instructions_length,
+        },
+        code_section_va: instructions.image_va,
+        provenance: Provenance::Derived,
+        entry_points,
+    })
+}
 
 pub fn produce_functions_info(
     snapshot: &DataSnapshot,
@@ -22,8 +133,7 @@ pub fn produce_functions_info(
     let code_cluster = snapshot.get_cluster::<CodeCluster>(ClassKind::Code)?;
 
     let first_entry_with_code = snapshot.instruction_table.first_entry_with_code();
-    let instruction_table_len = snapshot.instruction_table.len();
-    let mut codes: std::collections::BTreeMap<CodeId, Code> = std::collections::BTreeMap::new();
+    let mut codes: BTreeMap<CodeId, Code> = BTreeMap::new();
     for (index, function) in function_cluster.objs.iter().enumerate() {
         if function.code_index == 0 {
             continue;
@@ -33,8 +143,9 @@ pub fn produce_functions_info(
             .map_err(|_| anyhow::anyhow!("Function code index does not fit in usize"))?;
 
         // discarded code case
-        let mut entries_for_function = Vec::new();
-        let (entry_offset, instructions_length) = if table_index < first_entry_with_code {
+        let (payload_start, instructions_length, entry_points) = if table_index
+            < first_entry_with_code
+        {
             let entry_offset = snapshot.instruction_table.pc_offset_at(table_index)?;
             anyhow::ensure!(
                 function.entry_point == entry_offset,
@@ -52,51 +163,16 @@ pub fn produce_functions_info(
                 .checked_sub(entry_offset)
                 .ok_or_else(|| anyhow::anyhow!("instruction-table entries are not ordered"))?;
 
-            (entry_offset, instructions_length)
+            (entry_offset, instructions_length, Vec::new())
         } else {
-            let cluster_index = table_index - first_entry_with_code;
-            let cluster_index = u32::try_from(cluster_index)
-                .map_err(|_| anyhow::anyhow!("Code cluster index does not fit in u32"))?;
-            let code_ref_id = code_cluster
-                .first_ref_id
-                .checked_add(cluster_index)
-                .ok_or_else(|| anyhow::anyhow!("Code reference ID overflow"))?;
-            let code = find_object_by_id::<RawCode>(snapshot, code_ref_id)?;
-
-            // deferred code case
-            if table_index >= instruction_table_len {
+            let Some(body) = code_body_at(snapshot, code_cluster, table_index)? else {
                 continue;
-            }
-
-            anyhow::ensure!(
-                code.entry_point != u64::MAX,
-                "Code object for Function code index {} has an unresolved entry point",
-                function.code_index
-            );
-
-            let payload_start = snapshot.instruction_table.pc_offset_at(table_index)?;
-            for (kind, offset) in [
-                (CodeEntryPointKind::Entry, code.entry_point),
-                (
-                    CodeEntryPointKind::Monomorphic,
-                    code.monomorphic_entry_point,
-                ),
-                (CodeEntryPointKind::Unchecked, code.unchecked_entry_point),
-                (
-                    CodeEntryPointKind::MonomorphicUnchecked,
-                    code.monomorphic_unchecked_entry_point,
-                ),
-            ] {
-                if offset != u64::MAX {
-                    let va = instructions
-                        .image_va
-                        .checked_add(offset)
-                        .ok_or_else(|| anyhow::anyhow!("Code entry-point address overflow"))?;
-                    entries_for_function.push(CodeEntryPoint::new(va, kind));
-                }
-            }
-
-            (payload_start, code.instructions_length_)
+            };
+            (
+                body.payload_start,
+                body.code.instructions_length_,
+                code_entry_points(instructions, body.code)?,
+            )
         };
 
         let id = function_cluster
@@ -107,22 +183,11 @@ pub fn produce_functions_info(
             .ok()
             .filter(|name| !name.trim().is_empty())
             .map(Name::exact);
-        let mut func_owner_class = find_object_by_id::<Class>(snapshot, function.owner)
-            .ok()
+        // account for functions having PatchClass owners
+        let func_owner_class = find_owner_class(snapshot, function.owner)
             .and_then(|class| u32::try_from(class.id).ok())
             .map(ClassId)
             .filter(|id| known_classes.contains(id));
-        // account for functions having PatchClass owners
-        if func_owner_class.is_none() {
-            func_owner_class = find_object_by_id::<PatchClass>(snapshot, function.owner)
-                .ok()
-                .and_then(|patch_class| {
-                    find_object_by_id::<Class>(snapshot, patch_class.wrapped_class).ok()
-                })
-                .and_then(|class| u32::try_from(class.id).ok())
-                .map(ClassId)
-                .filter(|id| known_classes.contains(id));
-        }
 
         if func_name.is_none() || func_owner_class.is_none() {
             model.extensions.insert(
@@ -132,44 +197,17 @@ pub fn produce_functions_info(
             );
         }
 
-        let entry_va = instructions
-            .image_va
-            .checked_add(entry_offset)
-            .ok_or_else(|| anyhow::anyhow!("Function entry virtual address overflow"))?;
-        if entries_for_function.is_empty() {
-            entries_for_function.push(CodeEntryPoint::new(entry_va, CodeEntryPointKind::Entry));
-        }
         let code_id = CodeId(function.code_index);
-        let body = codes.entry(code_id).or_insert_with(|| Code {
-            id: code_id,
-            range: CodeRange {
-                start_va: entry_va,
-                size: instructions_length,
-            },
-            code_section_va: instructions.image_va,
-            provenance: Provenance::Derived,
-            entry_points: Vec::new(),
-        });
-        for point in entries_for_function {
-            if let Some(existing) = body.entry_points.iter_mut().find(|e| e.va == point.va) {
-                for kind in point.kinds {
-                    existing.add_kind(kind);
-                }
-            } else {
-                body.entry_points.push(point);
-            }
-        }
-        body.entry_points.sort_by_key(|point| point.va);
-
-        /* for code objects we can return three ranges:
-            let P = payload_start = instruction_table(first_entry_with_code + code_cluster_index).pc_offset
-            S = length of the instructions in bytes and E = end of instructions
-            1. Payload/body start: [P, E = P + S]
-            2. Monomorphic entry: [P + 8, E = P + S]
-            3. Polymorphic entry: [P + 24, E = P + S]
-
-            I return the first one, giving us the a view of the WHOLE function code.
-        */
+        codes.insert(
+            code_id,
+            code_record(
+                instructions,
+                code_id,
+                payload_start,
+                instructions_length,
+                entry_points,
+            )?,
+        );
         let function_info = Function {
             id: FunctionId(id),
             name: func_name,
@@ -178,6 +216,21 @@ pub fn produce_functions_info(
         };
         functions_info.push(function_info);
     }
+
+    let stubs = produce_code_stub_functions(snapshot, instructions, &mut codes, model)?;
+    let function_ids: HashSet<u32> = functions_info
+        .iter()
+        .map(|function| function.id.0)
+        .collect();
+    for stub in &stubs {
+        anyhow::ensure!(
+            !function_ids.contains(&stub.id.0),
+            "Code object reference ID {} is also a Function object reference ID",
+            stub.id.0
+        );
+    }
+    functions_info.extend(stubs);
+    functions_info.sort_by_key(|function| function.id);
 
     model.functions = functions_info;
     model.codes = codes.into_values().collect();
