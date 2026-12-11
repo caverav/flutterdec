@@ -38,6 +38,10 @@ pub struct PoolSemanticHint {
     /// The name of the field a `Field` pool entry holds. Printed as an annotation on
     /// the pool reference and read nowhere else.
     pub field: Option<String>,
+    /// The integer an `Immediate` pool entry holds, formatted for display. Printed as
+    /// an annotation and read nowhere else: the model does not say whether the slot
+    /// holds an integer or the bits of a double or a mask.
+    pub immediate: Option<String>,
 }
 
 #[derive(Debug, Default, Clone)]

@@ -187,17 +187,21 @@ impl<'a> FuncEmitter<'a> {
             return expr.to_string();
         };
         let Some(value) = self.pool_value_hints.get(&idx) else {
-            return self.pool_field_ref(idx).unwrap_or_else(|| expr.to_string());
+            return self.pool_annotated_ref(idx).unwrap_or_else(|| expr.to_string());
         };
         let escaped = escape_pool_string_text(value);
         format!("\"{}\" /* pool[{}] */", escaped, idx)
     }
 
-    /// `pool[N]` with the name of the field the entry holds, or `None` when the
-    /// name could end the comment or open a string for the scanners that read the
-    /// emitted text. The plain `pool[N]` stays then.
-    fn pool_field_ref(&self, idx: u64) -> Option<String> {
-        let field = self.pool_semantic_hints.get(&idx)?.field.as_deref()?.trim();
+    /// `pool[N]` with what a non-string entry holds: an integer, or the name of a
+    /// field. `None`, which leaves the plain `pool[N]`, when the name could end the
+    /// comment or open a string for the scanners that read the emitted text.
+    fn pool_annotated_ref(&self, idx: u64) -> Option<String> {
+        let hint = self.pool_semantic_hints.get(&idx)?;
+        if let Some(value) = &hint.immediate {
+            return Some(format!("pool[{idx} /* imm: {value} */]"));
+        }
+        let field = hint.field.as_deref()?.trim();
         let printable = !field.is_empty()
             && !field.contains("*/")
             && !field.contains("/*")
@@ -254,8 +258,8 @@ impl<'a> FuncEmitter<'a> {
                         i = j + 1;
                         continue;
                     }
-                    if let Some(field_ref) = self.pool_field_ref(idx) {
-                        out.extend_from_slice(field_ref.as_bytes());
+                    if let Some(annotated) = self.pool_annotated_ref(idx) {
+                        out.extend_from_slice(annotated.as_bytes());
                         i = j + 1;
                         continue;
                     }

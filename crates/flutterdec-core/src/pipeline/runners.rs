@@ -37,7 +37,7 @@ use runners_manifest::{
 #[path = "runners/symbols.rs"]
 mod runners_symbols;
 use runners_symbols::{
-    build_model_symbol_table, build_pool_field_hints, build_pool_semantic_hints,
+    build_model_symbol_table, build_pool_non_string_hints, build_pool_semantic_hints,
     build_pool_target_symbols, build_pool_value_hints, collect_pool_metadata_stats,
     collect_selected_symbol_quality_counts, merge_symbol_name, SymbolMergeStats, SymbolNameQuality,
     SymbolQualityCounts,
@@ -1490,7 +1490,7 @@ pub fn run_decompile(
     let pool_semantic_hints = if opt.engine_options.pool_semantic_hints {
         build_pool_semantic_hints(&model, &hints)
     } else if opt.engine_options.pool_value_hints {
-        build_pool_field_hints(&model)
+        build_pool_non_string_hints(&model)
     } else {
         HashMap::new()
     };

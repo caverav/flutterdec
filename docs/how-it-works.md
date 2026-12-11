@@ -112,6 +112,7 @@ sequenceDiagram
 - selector-backed intent can also rewrite indirect callsites from the indirect target expression and annotate `indirect via: <target_alias>`
 - when a call argument is exactly `pool[<idx>]` and a string hint is known, it is rendered as `"value" /* pool[<idx>] */`
 - a `Field` pool entry is rendered as `pool[N /* field: X */]` (and ` (field: X)` in Ghidra comments), never as a string literal
+- an `Immediate` pool entry is rendered as `pool[N /* imm: V */]` (and ` (imm: V)` in Ghidra comments): decimal, and for a negative value or one from `0x10000` up also the 64-bit pattern, `3238371032 (0xc1059ed8)`. It gets no type and feeds no inference, because the model does not say whether the bits are an integer or a double
 - a `String` pool entry is `pool[N] = "<literal>"` in Ghidra and IDA comments: the literal the pseudocode prints, cut at 160 characters with `...` after the closing quote. A string over 256 bytes has no hint and stays `pool[N]` everywhere
 - a pool string prints as a one-line literal: `\n`, `\r` and `\t` keep their short escape, other control characters, line separators and bidirectional controls are escaped as `\u{..}`, and inside a comment `*/` and `/*` print as `*\/` and `/\*`
 - a direct tail call (a `b` that leaves the function) prints `return <name>(); // tail call` when the table that names direct calls has a name for the target that is not a placeholder such as `sub_<va>`, and `return tailCall_0x<va>();` otherwise. Its arguments are not recovered, and it is not counted as a call
@@ -942,7 +943,7 @@ File naming convention:
 - `compatibility` summary (adapter schema support, manifest-entry presence, snapshot hash alignment, and warning list)
 - embedded `quality` object
 - `name_resolution` aggregate (final name-quality mix and merge replacement diagnostics)
-- `pool_value_hints`, `pool_semantic_hints`, and `pool_target_symbols` counts
+- `pool_value_hints`, `pool_semantic_hints`, and `pool_target_symbols` counts; `pool_semantic_hints` includes the `Field` and `Immediate` entries that carry only an annotation, and is zero with `--no-pool-semantic-hints` even when value hints still print those annotations
 - `shared_stub_naming`: stub and write-barrier-wrapper names derived from bytes; a name the model already gave is never replaced (`model_named` counts them); `write_barrier_wrappers_named` counts the wrappers; `analysis_only_scanned` counts out-of-selection callees disassembled for the recognisers only (never lifted, emitted or counted in `function_count`)
 - `semantic_rewrite` aggregate
 - `semantic_intent` aggregate

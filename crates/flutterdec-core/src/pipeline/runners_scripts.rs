@@ -65,6 +65,11 @@ fn collect_ghidra_pool_comments(
                     text.push_str(&name);
                     text.push(')');
                 }
+            } else if let Some(value) = pool_semantic_hints
+                .get(&pool_idx)
+                .and_then(|hint| hint.immediate.as_deref())
+            {
+                text.push_str(&format!(" (imm: {value})"));
             }
             comments.entry(ins.va).or_insert(text);
         }

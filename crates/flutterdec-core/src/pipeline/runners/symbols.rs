@@ -328,19 +328,42 @@ fn pool_field_name(e: &flutterdec_adapter::model::PoolEntry) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Hints that carry only field names, for a run with value hints but no semantic
-/// hints.
-pub(super) fn build_pool_field_hints(model: &ProgramModel) -> HashMap<u64, PoolSemanticHint> {
+/// The integer of an `Immediate` pool entry in decimal. A negative value, or one from
+/// 0x10000 up, also gets its 64-bit pattern, which is how a hash seed, a mask or a
+/// double is recognised.
+fn pool_immediate_text(e: &flutterdec_adapter::model::PoolEntry) -> Option<String> {
+    let text = e
+        .value
+        .as_deref()
+        .filter(|_| e.kind == PoolEntryKind::Immediate)?;
+    let value = text.trim().parse::<i128>().ok()?;
+    let bits = i64::try_from(value)
+        .map(|v| v as u64)
+        .or_else(|_| u64::try_from(value))
+        .ok()?;
+    Some(if bits < 0x10000 {
+        value.to_string()
+    } else {
+        format!("{value} (0x{bits:x})")
+    })
+}
+
+/// Hints that carry only field names and integers, for a run with value hints but no
+/// semantic hints.
+pub(super) fn build_pool_non_string_hints(model: &ProgramModel) -> HashMap<u64, PoolSemanticHint> {
     let mut out = HashMap::new();
     if !pool_is_addressable(model) {
         return out;
     }
     for e in &model.object_pool.entries {
-        if let Some(field) = pool_field_name(e) {
+        let field = pool_field_name(e);
+        let immediate = pool_immediate_text(e);
+        if field.is_some() || immediate.is_some() {
             out.insert(
                 e.index,
                 PoolSemanticHint {
-                    field: Some(field),
+                    field,
+                    immediate,
                     ..PoolSemanticHint::default()
                 },
             );
@@ -433,12 +456,14 @@ pub(super) fn build_pool_semantic_hints(
             .filter(|v| !v.is_empty() && v.len() <= 256);
         let target_va = e.target_va;
         let field = pool_field_name(e);
+        let immediate = pool_immediate_text(e);
 
         if selector.is_none()
             && owner_class.is_none()
             && library_uri.is_none()
             && target_va.is_none()
             && field.is_none()
+            && immediate.is_none()
         {
             continue;
         }
@@ -451,6 +476,7 @@ pub(super) fn build_pool_semantic_hints(
                 library_uri,
                 target_va,
                 field,
+                immediate,
             },
         );
     }
