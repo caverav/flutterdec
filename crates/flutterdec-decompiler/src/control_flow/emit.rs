@@ -202,17 +202,34 @@ impl<'a> FuncEmitter<'a> {
             return expr.to_string();
         };
         let Some(value) = self.pool_value_hints.get(&idx) else {
-            return expr.to_string();
+            return self.pool_field_ref(idx).unwrap_or_else(|| expr.to_string());
         };
         let escaped = Self::escape_hint_text(value);
         format!("\"{}\" /* pool[{}] */", escaped, idx)
+    }
+
+    /// `pool[N]` with the name of the field the entry holds, or `None` when the
+    /// name could end the comment or open a string for the scanners that read the
+    /// emitted text. The plain `pool[N]` stays then.
+    fn pool_field_ref(&self, idx: u64) -> Option<String> {
+        let field = self.pool_semantic_hints.get(&idx)?.field.as_deref()?.trim();
+        let printable = !field.is_empty()
+            && !field.contains("*/")
+            && !field.contains("/*")
+            && !field
+                .chars()
+                .any(|c| c.is_control() || c == '"' || c == '\\');
+        printable.then(|| format!("pool[{idx} {}{field} */]", Self::FIELD_ANNOTATION_OPEN))
     }
 
     fn annotate_pool_refs(&self, expr: &str) -> String {
         // Pool slots are resolved once, when the load lands in a register. Callers
         // downstream re-annotate their operands, so bail out on text that already
         // carries a resolved hint instead of nesting a second comment inside the first.
-        if expr.contains("/* pool[") || expr.contains("/* \"") {
+        if expr.contains("/* pool[")
+            || expr.contains("/* \"")
+            || expr.contains(Self::FIELD_ANNOTATION_OPEN)
+        {
             return expr.to_string();
         }
 
@@ -244,6 +261,11 @@ impl<'a> FuncEmitter<'a> {
                         out.extend_from_slice(b" /* \"");
                         out.extend_from_slice(Self::escape_hint_text(value).as_bytes());
                         out.extend_from_slice(b"\" */]");
+                        i = j + 1;
+                        continue;
+                    }
+                    if let Some(field_ref) = self.pool_field_ref(idx) {
+                        out.extend_from_slice(field_ref.as_bytes());
                         i = j + 1;
                         continue;
                     }

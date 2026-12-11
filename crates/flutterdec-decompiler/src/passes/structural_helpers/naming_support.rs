@@ -9,6 +9,14 @@ impl<'a> FuncEmitter<'a> {
         let mut out: Vec<u8> = Vec::with_capacity(bytes.len() + to.len());
         let mut i = 0usize;
         while i < bytes.len() {
+            // Text read from the binary, not identifiers of this function.
+            if let Some(len) = Self::string_literal_len(bytes, i)
+                .or_else(|| Self::field_annotation_len(&bytes[i..]))
+            {
+                out.extend_from_slice(&bytes[i..i + len]);
+                i += len;
+                continue;
+            }
             if i + from_bytes.len() <= bytes.len() && bytes[i..].starts_with(from_bytes) {
                 let prev_ok = if i == 0 {
                     true
@@ -559,6 +567,15 @@ mod naming_support_utf8_tests {
         let out = FuncEmitter::replace_identifier_token(line, "local", "renamed");
         assert!(out.contains(r#""Možete""#));
         assert!(out.contains("renamed + 1"));
+    }
+
+    #[test]
+    fn replace_identifier_token_leaves_recovered_text_alone() {
+        let line = r#"arg0 = f("arg0 \" arg0", pool[7 /* field: Widget.arg0 */], arg0);"#;
+        assert_eq!(
+            FuncEmitter::replace_identifier_token(line, "arg0", "slot0"),
+            r#"slot0 = f("arg0 \" arg0", pool[7 /* field: Widget.arg0 */], slot0);"#
+        );
     }
 
     /// The argument splitter copied each kept byte as a Latin-1 char, so an
