@@ -1,5 +1,10 @@
 impl<'a> FuncEmitter<'a> {
     pub(super) fn is_terminal_statement(line_trim: &str) -> bool {
+        // A named tail call is a `return` with a marker after the `;`. It ends
+        // the flow exactly as the unnamed form does.
+        let line_trim = line_trim
+            .strip_suffix(TAIL_CALL_MARKER)
+            .unwrap_or(line_trim);
         line_trim == "continue;"
             || line_trim == "break;"
             || (line_trim.starts_with("return ") && line_trim.ends_with(';'))

@@ -2,6 +2,7 @@ mod classes_info;
 mod functions_info;
 mod libraries_info;
 mod object_pool_info;
+mod stub_functions_info;
 mod utils;
 
 use crate::SnapshotInput;
@@ -131,7 +132,7 @@ pub fn finish_model(model: &mut ProgramModel) {
                 code: DiagnosticCode::DomainPartiallyRecovered,
                 severity: DiagnosticSeverity::Info,
                 subject: Some(domain.to_string()),
-                message: "Serwalker reports recovered root-unit records; VM/base objects and deferred units are not resolved. Unresolved references are retained in serwalker.* extensions.".into(),
+                message: "Serwalker reports recovered root-unit records; VM snapshot objects are resolved, deferred units are not. Unresolved references are retained in serwalker.* extensions.".into(),
             }),
             Complete => {}
         }

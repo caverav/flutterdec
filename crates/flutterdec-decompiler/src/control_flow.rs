@@ -29,4 +29,83 @@ mod annotate_pool_refs_utf8_tests {
             r#"f("é", pool[7 /* "日本" */])"#
         );
     }
+
+    /// A pool string is the string's raw text: the emitter adds the quotes and
+    /// escapes the text once, including control characters other than the
+    /// common whitespace ones.
+    #[test]
+    fn pool_string_hints_render_raw_text_escaped_once() {
+        let ir = FunctionIr {
+            function_id: 1,
+            name: "f".to_string(),
+            entry_va: 0,
+            blocks: Vec::new(),
+        };
+        let symbols = HashMap::new();
+        let mut emitter = FuncEmitter::new(&ir, &symbols);
+        for (idx, value) in [
+            (1u64, "SHA-256"),
+            (2, "\"quoted\""),
+            (3, ""),
+            (4, "a\u{0}b\u{1f}c\u{7f}d\ne"),
+        ] {
+            emitter
+                .pool_value_hints
+                .to_mut()
+                .insert(idx, value.to_string());
+        }
+        assert_eq!(
+            emitter.render_pool_value_hint("pool[1]"),
+            r#""SHA-256" /* pool[1] */"#
+        );
+        assert_eq!(
+            emitter.render_pool_value_hint("pool[2]"),
+            r#""\"quoted\"" /* pool[2] */"#
+        );
+        assert_eq!(
+            emitter.render_pool_value_hint("pool[3]"),
+            r#""" /* pool[3] */"#
+        );
+        assert_eq!(
+            emitter.render_pool_value_hint("pool[4]"),
+            r#""a\u{0}b\u{1f}c\u{7f}d\ne" /* pool[4] */"#
+        );
+    }
+
+    /// U+2028 and U+2029 are not control characters, but many tools end a line
+    /// at them, so they are escaped like one.
+    #[test]
+    fn pool_string_hints_escape_the_unicode_line_separators() {
+        assert_eq!(
+            crate::escape_pool_string_text("a\u{2028}b\u{2029}c\u{85}d"),
+            r"a\u{2028}b\u{2029}c\u{85}d"
+        );
+    }
+
+    /// Inside a larger expression the literal is printed in a comment. A string
+    /// that holds a comment delimiter must not end that comment or nest one.
+    #[test]
+    fn a_pool_string_in_a_comment_cannot_close_or_nest_it() {
+        let ir = FunctionIr {
+            function_id: 1,
+            name: "f".to_string(),
+            entry_va: 0,
+            blocks: Vec::new(),
+        };
+        let symbols = HashMap::new();
+        let mut emitter = FuncEmitter::new(&ir, &symbols);
+        emitter
+            .pool_value_hints
+            .to_mut()
+            .insert(7, "*/?> /* x".to_string());
+        let out = emitter.annotate_pool_refs("f(a, pool[7])");
+        assert_eq!(out, r#"f(a, pool[7 /* "*\/?> /\* x" */])"#);
+        assert_eq!(out.matches("*/").count(), 1, "{out}");
+        assert_eq!(out.matches("/*").count(), 1, "{out}");
+        // As a whole operand it is a plain literal: nothing to guard.
+        assert_eq!(
+            emitter.render_pool_value_hint("pool[7]"),
+            r#""*/?> /* x" /* pool[7] */"#
+        );
+    }
 }

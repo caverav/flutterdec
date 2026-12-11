@@ -1,3 +1,4 @@
+use flutterdec_decompiler::PoolSemanticHint;
 use std::fmt::Write as _;
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -27,9 +28,28 @@ fn pool_comment_literal(value: &str) -> String {
     out
 }
 
+/// A pool string as a comment shows it: the literal the pseudocode prints,
+/// cut at 160 characters.
+///
+/// The value is the string's own text. It may be empty, be blanks only or hold
+/// a control character, and none of those survives as bare text in a comment:
+/// an empty one reads like a slot with no value, and a NUL ends the comment in
+/// the disassembler. The quotes and the escapes keep each of them visible. The
+/// `...` of a cut string is outside the quotes, so it is not read as content.
+fn pool_comment_string(value: &str) -> String {
+    const MAX_CHARS: usize = 160;
+    let head: String = value.chars().take(MAX_CHARS).collect();
+    let cut = if head.len() < value.len() { "..." } else { "" };
+    format!(
+        "\"{}\"{cut}",
+        flutterdec_decompiler::escape_pool_string_text(&head)
+    )
+}
+
 fn collect_ghidra_pool_comments(
     disasm: &[FunctionDisassembly],
     pool_value_hints: &HashMap<u64, String>,
+    pool_semantic_hints: &HashMap<u64, PoolSemanticHint>,
 ) -> Vec<(u64, String)> {
     let mut comments: HashMap<u64, String> = HashMap::new();
     for func in disasm {
@@ -39,10 +59,30 @@ fn collect_ghidra_pool_comments(
             };
             let mut text = format!("pool[{pool_idx}]");
             if let Some(value) = pool_value_hints.get(&pool_idx) {
-                let literal = pool_comment_literal(value);
-                if !literal.is_empty() {
-                    text.push_str(" = ");
-                    text.push_str(&literal);
+                text.push_str(" = ");
+                text.push_str(&pool_comment_string(value));
+            } else if let Some(field) = pool_semantic_hints
+                .get(&pool_idx)
+                .and_then(|hint| hint.field.as_deref())
+            {
+                // A field entry is a field, not a string: the comment says so
+                // instead of reading `pool[N] = name` like a string value.
+                let name = pool_comment_literal(field);
+                if !name.is_empty() {
+                    text.push_str(" (field: ");
+                    text.push_str(&name);
+                    text.push(')');
+                }
+            } else if let Some(imm) = pool_semantic_hints
+                .get(&pool_idx)
+                .and_then(|hint| hint.immediate.as_deref())
+            {
+                // An integer word, not a string: say what the model reports.
+                let imm = pool_comment_literal(imm);
+                if !imm.is_empty() {
+                    text.push_str(" (imm: ");
+                    text.push_str(&imm);
+                    text.push(')');
                 }
             }
             comments.entry(ins.va).or_insert(text);

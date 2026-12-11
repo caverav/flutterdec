@@ -1013,7 +1013,7 @@ pub(super) fn collect_manifest_bootflow_hints(
     let has_deeplink_signal = signals.has_view_browsable || !signals.deeplink_entries.is_empty();
 
     for function in &model.functions {
-        let Some(name) = function.name_text() else {
+        let Some(name) = crate::dart_selector_of(function) else {
             continue;
         };
         let owner = model.owner_name(function);

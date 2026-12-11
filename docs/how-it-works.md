@@ -111,6 +111,7 @@ sequenceDiagram
 - pool selector metadata names a call only when it also carries an owner class. A selector name alone does not say which class declares it: Serwalker's `Map._fromLiteral@0150898` (no class edge) was read as `map` and printed `dart.core.map()` at 52 LocalSend 1.17.0 sites, and the call now keeps the `target_va` symbol `Map__fromLiteral_0150898`. The library a slot was recovered from never names a method on its own, so there is no `<library>.invoke` name either
 - selector-backed intent can also rewrite indirect callsites from the indirect target expression and annotate `indirect via: <target_alias>`
 - when a call argument is exactly `pool[<idx>]` and a string hint is known, it is rendered as `"value" /* pool[<idx>] */`
+- a direct tail call (a `b` that leaves the function) prints `return <name>(); // tail call` only when its target is exactly the start of a function whose name is not a placeholder; any other target keeps `return tailCall_0x<va>();`. The empty argument list is not a recovered arity (tail-call arguments are not recovered), and the line moves no call counter
 - non-exact pool expressions preserve structure and gain inline pool mapping comments (`pool[<idx> /* "value" */]`)
 - selector evidence names an indirect call when it is pool metadata on the indirect target expression that carries an owner class; a selector in a call argument, or a pool string the target slot merely holds, is only reported, never used to rename the callee
 - selector resolution also uses pool metadata to build deterministic owner-qualified semantic paths when the metadata is evidence about the callee (the indirect target expression); in ProgramModel v4 a pool entry carries only `kind`, `value`, and `target_va`, so owner and library come from the function that `target_va` points at, resolved through typed `ClassId`/`LibraryId` edges; the same metadata on a call argument names nothing
@@ -912,6 +913,7 @@ Interpretation guidance:
 File naming convention:
 
 - library source (default): `<library path>.dart`, one file per library; declarations are owner-qualified functions such as `<Class>_<function>`
+- a function whose class is exactly `::` (the library top level) has no owner part in its declaration or file stem (`main`, not `___main`); the header comment and `index.json` keep `class: ::`, and name collisions are disambiguated as for any other function
 - `--layout project` source: `<directory>/<Class>.<function>.dart`; constructors use `new`; an unnamed function uses `fn_0x<entry_va>.dart`
 - a case-insensitive path collision appends `__<function_id>` to the stem, and a numeric suffix if that is also taken
 - asm: `<per-function source path>.s` under `artifacts/asm/`, using the function's own projected path, not the composed library path
@@ -928,6 +930,10 @@ File naming convention:
 - embedded `quality` object
 - `name_resolution` aggregate (final name-quality mix and merge replacement diagnostics)
 - `pool_value_hints`, `pool_semantic_hints`, and `pool_target_symbols` counts
+- `shared_stub_naming`: stub and write-barrier-wrapper names derived from bytes; a name the model already gave is never replaced (`model_named` counts them); `analysis_only_scanned` counts out-of-selection callees disassembled for the recognisers only (never lifted, emitted or counted in `function_count`)
+- a `String` pool entry is `pool[N] = "<literal>"` in Ghidra and IDA comments: the same escaped literal the pseudocode prints, cut at 160 characters with `...` after the closing quote
+- a `Field` pool entry is rendered as `pool[N /* field: X */]` (and ` (field: X)` in Ghidra comments), never as a string literal
+- an `Immediate` pool entry is rendered as `pool[N /* imm: V */]` (and ` (imm: V)` in Ghidra comments): decimal below `0x10000`, otherwise decimal and the 64-bit pattern, `3238371032 (0xc1059ed8)`. It is an annotation only: the operand stays `pool[N]`, gets no type and feeds no inference, because the model does not say whether the bits are an integer or a double
 - `semantic_rewrite` aggregate
 - `semantic_intent` aggregate
 - `selector_fallback` aggregate

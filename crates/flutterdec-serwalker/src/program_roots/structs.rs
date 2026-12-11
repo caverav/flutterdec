@@ -13,6 +13,8 @@ use crate::{
 #[derive(Default)]
 pub(crate) struct ObjectStore {
     fields: HashMap<String, u32>,
+    /// The field names in the profile's order, which is the order of the stream.
+    order: Vec<String>,
 }
 
 impl ObjectStore {
@@ -29,6 +31,7 @@ impl ObjectStore {
             .context("decode ordered ObjectStore field names")?;
 
         let mut fields = HashMap::new();
+        let mut order = Vec::with_capacity(field_names.len());
         for field_name in field_names {
             anyhow::ensure!(
                 !fields.contains_key(&field_name),
@@ -37,10 +40,19 @@ impl ObjectStore {
             let reference = stream
                 .read_ref_id()
                 .with_context(|| format!("read ObjectStore field {field_name:?}"))?;
+            order.push(field_name.clone());
             fields.insert(field_name, reference);
         }
 
-        Ok(Self { fields })
+        Ok(Self { fields, order })
+    }
+
+    /// Every field with the reference ID it holds, named exactly as the profile
+    /// spells it, in the profile's order.
+    pub fn references(&self) -> impl Iterator<Item = (&str, u32)> {
+        self.order
+            .iter()
+            .map(|name| (name.as_str(), self.fields[name]))
     }
 
     pub fn global_object_pool(&self) -> anyhow::Result<u32> {

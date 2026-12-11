@@ -179,18 +179,7 @@ impl<'a> FuncEmitter<'a> {
     }
 
     fn escape_hint_text(value: &str) -> String {
-        let mut escaped = String::new();
-        for c in value.chars() {
-            match c {
-                '\\' => escaped.push_str("\\\\"),
-                '"' => escaped.push_str("\\\""),
-                '\n' => escaped.push_str("\\n"),
-                '\r' => escaped.push_str("\\r"),
-                '\t' => escaped.push_str("\\t"),
-                _ => escaped.push(c),
-            }
-        }
-        escaped
+        escape_pool_string_text(value)
     }
 
     fn render_pool_value_hint(&self, expr: &str) -> String {
@@ -202,17 +191,67 @@ impl<'a> FuncEmitter<'a> {
             return expr.to_string();
         };
         let Some(value) = self.pool_value_hints.get(&idx) else {
-            return expr.to_string();
+            // Not a string. A field or integer entry keeps the reference and says
+            // what it names or holds; it is never rendered as a literal.
+            return self
+                .pool_annotation(idx)
+                .map(|note| format!("pool[{idx} /* {note} */]"))
+                .unwrap_or_else(|| expr.to_string());
         };
         let escaped = Self::escape_hint_text(value);
         format!("\"{}\" /* pool[{}] */", escaped, idx)
+    }
+
+    /// The field a `Field` pool entry names, when it can sit inside a comment.
+    ///
+    /// The text is model data, so it is only printed when it cannot end the
+    /// comment or open a string for the scanners that skip comments
+    /// (`brace_delta`, `string_literal_len`): a value with a quote, a comment
+    /// delimiter, a backslash or a control character prints no annotation and the
+    /// plain `pool[N]` stays. Dropping it is the honest answer; rewriting it
+    /// would be a claim about the name.
+    fn pool_field_annotation(&self, idx: u64) -> Option<&str> {
+        let field = self.pool_semantic_hints.get(&idx)?.field.as_deref()?.trim();
+        let printable = !field.is_empty()
+            && !field.contains("*/")
+            && !field.contains("/*")
+            && !field
+                .chars()
+                .any(|c| c.is_control() || c == '"' || c == '\\');
+        printable.then_some(field)
+    }
+
+    /// The integer an `Immediate` pool entry holds, formatted by the host.
+    ///
+    /// Printed only when it cannot end the comment: the text is model-derived
+    /// data, so anything but digits, a sign, hex and the punctuation of the
+    /// host format prints nothing and the plain `pool[N]` stays.
+    fn pool_immediate_annotation(&self, idx: u64) -> Option<&str> {
+        let imm = self.pool_semantic_hints.get(&idx)?.immediate.as_deref()?.trim();
+        let printable = !imm.is_empty()
+            && imm
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || matches!(c, '-' | 'x' | ' ' | '(' | ')'));
+        printable.then_some(imm)
+    }
+
+    /// The comment text of a non-string pool entry: `field: X` or `imm: N`. A
+    /// field wins; the two kinds exclude each other in a valid model.
+    fn pool_annotation(&self, idx: u64) -> Option<String> {
+        if let Some(field) = self.pool_field_annotation(idx) {
+            return Some(format!("field: {field}"));
+        }
+        self.pool_immediate_annotation(idx)
+            .map(|imm| format!("imm: {imm}"))
     }
 
     fn annotate_pool_refs(&self, expr: &str) -> String {
         // Pool slots are resolved once, when the load lands in a register. Callers
         // downstream re-annotate their operands, so bail out on text that already
         // carries a resolved hint instead of nesting a second comment inside the first.
-        if expr.contains("/* pool[") || expr.contains("/* \"") {
+        if expr.contains("/* pool[") || expr.contains("/* \"") || expr.contains("/* field: ")
+            || expr.contains("/* imm: ")
+        {
             return expr.to_string();
         }
 
@@ -242,8 +281,23 @@ impl<'a> FuncEmitter<'a> {
                         out.extend_from_slice(b"pool[");
                         out.extend_from_slice(idx.to_string().as_bytes());
                         out.extend_from_slice(b" /* \"");
-                        out.extend_from_slice(Self::escape_hint_text(value).as_bytes());
+                        // Here the literal sits inside a comment. A `*/` in the
+                        // string would end it and a `/*` would nest one. `\/` and
+                        // `\*` are still `/` and `*` to a Dart reader.
+                        let literal = Self::escape_hint_text(value)
+                            .replace("*/", "*\\/")
+                            .replace("/*", "/\\*");
+                        out.extend_from_slice(literal.as_bytes());
                         out.extend_from_slice(b"\" */]");
+                        i = j + 1;
+                        continue;
+                    }
+                    if let Some(note) = self.pool_annotation(idx) {
+                        out.extend_from_slice(b"pool[");
+                        out.extend_from_slice(idx.to_string().as_bytes());
+                        out.extend_from_slice(b" /* ");
+                        out.extend_from_slice(note.as_bytes());
+                        out.extend_from_slice(b" */]");
                         i = j + 1;
                         continue;
                     }
@@ -261,6 +315,32 @@ impl<'a> FuncEmitter<'a> {
 
     fn is_generic_call_name(name: &str) -> bool {
         is_generic_symbol_placeholder(name)
+    }
+
+    /// Render a direct tail call (`b` out of the function).
+    ///
+    /// The name is looked up by exact key only: an address inside a function is
+    /// not that function, so a containing-function search would name a call the
+    /// code never makes. A placeholder name carries no information and keeps the
+    /// `tailCall_0x..` form. The `// tail call` marker stays so the reader still
+    /// sees that control does not come back here, and that the empty argument
+    /// list is not a recovered arity: the emitter recovers no tail-call
+    /// arguments. No call counter moves; this only names the line.
+    pub(super) fn tail_call_line(&self, normalized: &str) -> String {
+        let named = normalized
+            .strip_prefix("0x")
+            .and_then(|hex| u64::from_str_radix(hex, 16).ok())
+            .and_then(|va| self.symbol_names.get(&va))
+            // The raw name too: `sanitize_name` turns an empty one into `function`.
+            .filter(|raw| !Self::is_generic_call_name(raw))
+            .map(|raw| sanitize_name(raw))
+            .filter(|name| {
+                !Self::is_generic_call_name(name) && name.chars().any(|c| c != '_')
+            });
+        match named {
+            Some(name) => format!("return {name}();{TAIL_CALL_MARKER}"),
+            None => format!("return tailCall_{normalized}();"),
+        }
     }
 
     fn is_numeric_literal_expr(expr: &str) -> bool {

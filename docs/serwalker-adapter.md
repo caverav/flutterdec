@@ -87,11 +87,76 @@ The Nix package installs the same preparation program as
 above. Do not promote an experimental record without real-fixture and SDK-matched
 reference comparisons. Multiple exact records can share an executable and profile.
 
+## VM snapshot and base objects
+
+A `libapp.so` holds two data snapshots, the VM snapshot (`vm_data`) and the isolate
+snapshot (`isolate_data`). Every reference ID in the isolate snapshot up to its
+`num_base_objects` points at the VM snapshot, which is numbered the same way. Names
+shared by many records live there: on the LocalSend fixture the name of 1,447
+top-level classes and the name of 3,081 anonymous closures are VM snapshot strings.
+
+Serwalker parses `vm_data` with the same profile as a VM snapshot. Its String
+cluster has no canonical-set layout (the Dart serializer drops it for a VM
+snapshot, and for no other cluster), it has no class table, and its roots are only
+references: the symbol table and the VM stub `Code` objects, and on newer Dart
+versions one reference per predefined symbol before them. The roots are not used.
+They are checked only for what holds in every version: each one is a reference in
+the object range, there is at least one, and they end exactly at the clustered size.
+The isolate snapshot then resolves every base reference above the VM snapshot's own
+`num_base_objects` through it, in the same lookups it uses for its own objects. The
+first references (null and the other objects the Dart runtime creates itself, 95 on
+the fixture) are in no snapshot and stay unresolved. VM `Code` objects stay
+unresolved too: the VM instructions are not read, so they have no address.
+
+The VM snapshot is required. The run fails, with an error that names the check and
+what was expected and found, when any of these is not true: the region is present,
+it parses, its allocation count matches its header, its roots lie in the object
+range and end exactly at the clustered size, its version hash and features equal
+the isolate snapshot's, and the isolate snapshot's `num_base_objects` equals the
+VM snapshot's `num_objects`. There is no model without it: with the base
+references unresolved, thousands of classes and functions on the fixture would
+have no name.
+
+## Code bodies without a Function
+
+A `Function` record in the model is a code body. The root unit's Code cluster holds
+bodies that no `Function` object owns, and calls into them would print as bare
+addresses. Serwalker reports two kinds, because only these have a name in the
+snapshot:
+
+- ObjectStore stubs. A Code object that a field of the isolate ObjectStore
+  references (74 on the fixture) gets the name of that field, as the profile
+  spells it, with `derived` provenance and no owner. The fields are chosen by what
+  they reference, not by their name. If two fields reference the same Code, the
+  record has no name, and `serwalker.function.<id>` lists the fields.
+- Allocation stubs. A Code object whose owner is a `Class` is that class's
+  allocation stub (6,374 on the fixture). It is named `allocate_<class name>` with
+  `derived` provenance, and the class is its owner. A class that the model does not
+  have gives a record with no name and no owner.
+
+A Code object that an ObjectStore field references and a `Class` owns has two
+sources that disagree on what it is. The record has no name, and
+`serwalker.function.<id>` lists the fields and the owner.
+
+The record id is the Code object's reference ID, which cannot be a Function
+object's. Code that a Function record already reports is not reported twice, and
+deferred Code has no instructions in this unit.
+
+The other Code objects have no name in the snapshot and are not reported: 964 owned
+by a `Type`, 5 owned by an object of class 50 (`record_type` in the profile), and
+13 with a null owner that no ObjectStore field references.
+
+A `Field` object pool entry shows the field's name: `<class>.<field>`, or only the
+field name for a top-level field (its class is named `::`) and when the owner does
+not resolve to a named class. A field whose own name does not resolve is
+`undecoded`.
+
 ## Real snapshot regression tests
 
-Two tests parse a real FullAOT snapshot and stay `#[ignore]` in a normal
+Five tests (one in `protocol_adapter` and the four `v4_real_snapshot_*` library
+tests) parse a real FullAOT snapshot and stay `#[ignore]` in a normal
 `cargo test` run because the fixture is an external app binary. Fetch the pinned
-LocalSend 1.17.0 arm64 fixture and run both tests with:
+LocalSend 1.17.0 arm64 fixture and run them with:
 
 ```sh
 libapp="$(./scripts/fetch-real-snapshot.sh)"
@@ -99,8 +164,7 @@ export SERWALKER_TEST_LIBAPP="$libapp"
 export SERWALKER_TEST_PROFILE="$PWD/data/serwalker_profiles/profile_80a49c71_compr_arm64.json"
 
 cargo test -p flutterdec-serwalker --test protocol_adapter -- --ignored
-cargo test -p flutterdec-serwalker --lib \
-  v4_real_snapshot_round_trips_and_passes_host_validation -- --ignored
+cargo test -p flutterdec-serwalker --lib v4_real_snapshot -- --ignored
 ```
 
 The `Real Snapshot` CI job runs the same fixture on Linux. The download script
