@@ -30,6 +30,10 @@ pub fn is_library_top_level_class(class_name: &str) -> bool {
     class_name == LIBRARY_TOP_LEVEL_CLASS
 }
 
+/// What follows the `;` of a tail call that has a name. The emitter writes it
+/// and the terminal-statement test strips it, so the two cannot drift apart.
+pub(crate) const TAIL_CALL_MARKER: &str = " // tail call";
+
 pub(super) fn sanitize_name(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {

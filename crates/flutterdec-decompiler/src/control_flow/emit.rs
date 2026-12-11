@@ -291,6 +291,32 @@ impl<'a> FuncEmitter<'a> {
         is_generic_symbol_placeholder(name)
     }
 
+    /// Render a direct tail call (`b` out of the function).
+    ///
+    /// The name is looked up by exact key only: an address inside a function is
+    /// not that function, so a containing-function search would name a call the
+    /// code never makes. A placeholder name carries no information and keeps the
+    /// `tailCall_0x..` form. The `// tail call` marker stays so the reader still
+    /// sees that control does not come back here, and that the empty argument
+    /// list is not a recovered arity: the emitter recovers no tail-call
+    /// arguments. No call counter moves; this only names the line.
+    pub(super) fn tail_call_line(&self, normalized: &str) -> String {
+        let named = normalized
+            .strip_prefix("0x")
+            .and_then(|hex| u64::from_str_radix(hex, 16).ok())
+            .and_then(|va| self.symbol_names.get(&va))
+            // The raw name too: `sanitize_name` turns an empty one into `function`.
+            .filter(|raw| !Self::is_generic_call_name(raw))
+            .map(|raw| sanitize_name(raw))
+            .filter(|name| {
+                !Self::is_generic_call_name(name) && name.chars().any(|c| c != '_')
+            });
+        match named {
+            Some(name) => format!("return {name}();{TAIL_CALL_MARKER}"),
+            None => format!("return tailCall_{normalized}();"),
+        }
+    }
+
     fn is_numeric_literal_expr(expr: &str) -> bool {
         let t = expr.trim();
         if t.is_empty() {

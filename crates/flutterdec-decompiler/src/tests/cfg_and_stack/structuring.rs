@@ -1180,6 +1180,162 @@ fn both_emitters_render_a_tail_call_identically() {
     );
 }
 
+fn tail_jump(va: u64, target: u64) -> LlirInstr {
+    LlirInstr {
+        va,
+        op: IROp::Jump,
+        src: format!("b #0x{target:x}"),
+        target: format!("#0x{target:x}"),
+    }
+}
+
+/// One tail call through the structured emitter and one through the flat
+/// listing, each with the given symbol table.
+fn tail_call_artifacts(
+    target: u64,
+    symbols: &HashMap<u64, String>,
+) -> [PseudocodeArtifact; 2] {
+    let structured = FunctionIr {
+        function_id: 1020,
+        name: "tailNamedStructured".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![blk(0, 0x1000, vec![tail_jump(0x1000, target)], Vec::new())],
+    };
+    // Two entries into the 1 <-> 2 cycle, so the structurer declines and the
+    // flat listing runs; block 3 holds the tail call.
+    let flat = FunctionIr {
+        function_id: 1021,
+        name: "tailNamedFlat".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(0, 0x1000, vec![stmt(0x1000, "mov x0, x1"), cbz(0x1004, "x1", 0x2000)], vec![1, 2]),
+            blk(1, 0x1008, vec![stmt(0x1008, "mov x0, x2"), cbz(0x100c, "x2", 0x2000)], vec![2, 3]),
+            blk(2, 0x2000, vec![stmt(0x2000, "mov x0, x3"), cbz(0x2004, "x3", 0x1008)], vec![1, 3]),
+            blk(3, 0x3000, vec![tail_jump(0x3000, target)], Vec::new()),
+        ],
+    };
+    [
+        emit_pseudocode(&structured, symbols),
+        emit_pseudocode(&flat, symbols),
+    ]
+}
+
+/// A tail call to the exact start of a named function takes that name. Both
+/// emitters do, and the `// tail call` marker keeps it from reading as a call
+/// that returns.
+#[test]
+fn a_tail_call_to_a_named_function_start_uses_the_name() {
+    let symbols = HashMap::from([(0x99000, "allocate_object_stub".to_string())]);
+    let [structured, flat] = tail_call_artifacts(0x99000, &symbols);
+    assert!(
+        flat.source.contains("// unstructured control flow"),
+        "the second fixture takes the flat listing:\n{}",
+        flat.source
+    );
+    for out in [&structured, &flat] {
+        assert!(
+            out.source.contains("return allocate_object_stub(); // tail call"),
+            "a named start is used:\n{}",
+            out.source
+        );
+        assert!(!out.source.contains("tailCall_"), "{}", out.source);
+    }
+}
+
+/// An address inside a named function is not a function start, so it is not
+/// given that function's name.
+#[test]
+fn a_tail_call_into_a_function_body_keeps_the_address() {
+    let symbols = HashMap::from([(0x99000, "allocate_object_stub".to_string())]);
+    for out in tail_call_artifacts(0x99008, &symbols) {
+        assert!(
+            out.source.contains("return tailCall_0x99008();"),
+            "{}",
+            out.source
+        );
+        assert!(!out.source.contains("allocate_object_stub"), "{}", out.source);
+    }
+}
+
+/// A placeholder symbol says nothing a raw address does not.
+#[test]
+fn a_tail_call_to_a_placeholder_symbol_keeps_the_address() {
+    for placeholder in ["sub_99000", "fn_0x99000", "_", ""] {
+        let symbols = HashMap::from([(0x99000, placeholder.to_string())]);
+        for out in tail_call_artifacts(0x99000, &symbols) {
+            assert!(
+                out.source.contains("return tailCall_0x99000();"),
+                "{placeholder:?}:\n{}",
+                out.source
+            );
+            assert!(!out.source.contains("// tail call"), "{}", out.source);
+        }
+    }
+}
+
+/// Naming a tail call renames one line. It is not a counted call, so the
+/// quality counters match the same function without the symbol.
+#[test]
+fn naming_a_tail_call_does_not_change_the_call_counters() {
+    let symbols = HashMap::from([(0x99000, "allocate_object_stub".to_string())]);
+    let named = tail_call_artifacts(0x99000, &symbols);
+    let bare = tail_call_artifacts(0x99000, &HashMap::new());
+    for (n, b) in named.iter().zip(bare.iter()) {
+        assert_ne!(n.source, b.source);
+        assert_eq!(
+            (
+                n.placeholder_ifs,
+                n.unresolved_cf,
+                n.raw_register_calls,
+                n.total_calls,
+                n.indirect_calls,
+                n.semantic_direct_calls,
+                n.semantic_indirect_calls,
+                n.dispatch_selector_calls,
+                n.dispatch_table_calls,
+                n.repeated_blocks,
+                n.unlifted_instructions,
+                n.target_va_symbol_calls,
+            ),
+            (
+                b.placeholder_ifs,
+                b.unresolved_cf,
+                b.raw_register_calls,
+                b.total_calls,
+                b.indirect_calls,
+                b.semantic_direct_calls,
+                b.semantic_indirect_calls,
+                b.dispatch_selector_calls,
+                b.dispatch_table_calls,
+                b.repeated_blocks,
+                b.unlifted_instructions,
+                b.target_va_symbol_calls,
+            )
+        );
+    }
+}
+
+/// The cleanup passes drop what follows a statement that ends the flow. The
+/// named form ends with the marker, not with `;`, and must still count as one.
+#[test]
+fn a_named_tail_call_is_still_a_terminal_statement() {
+    let symbols = HashMap::from([(0x99000, "allocate_object_stub".to_string())]);
+    for out in tail_call_artifacts(0x99000, &symbols) {
+        let line = out
+            .source
+            .lines()
+            .find(|line| line.contains("allocate_object_stub"))
+            .expect("the named tail call is printed");
+        assert!(FuncEmitter::is_terminal_statement(line.trim()), "{line}");
+    }
+    assert!(FuncEmitter::is_terminal_statement("return tailCall_0x99000();"));
+    // The marker alone ends nothing: the line must still be a `return ...;`.
+    assert!(!FuncEmitter::is_terminal_statement(
+        "allocate_object_stub(); // tail call"
+    ));
+    assert!(!FuncEmitter::is_terminal_statement("return x; // other note"));
+}
+
 /// `ldp` reads two consecutive registers' worth, so the second destination is
 /// one register width past the first: 8 bytes for an `x` pair, 4 for a `w`
 /// pair. Both were unmodelled before, which left stale values in both
