@@ -517,6 +517,216 @@ fn does_not_rewrite_dispatch_target_fallback_from_a_library_uri_argument() {
     }
 }
 
+fn field_pool_ir(name: &str, entry: u64, idx: u64) -> FunctionIr {
+    FunctionIr {
+        function_id: 460,
+        name: name.to_string(),
+        entry_va: entry,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: entry,
+            instrs: vec![
+                LlirInstr {
+                    va: entry,
+                    op: IROp::LoadPool,
+                    src: "x2".to_string(),
+                    target: format!("pool[{idx}]"),
+                },
+                LlirInstr {
+                    va: entry + 4,
+                    op: IROp::Call,
+                    src: "bl #0x6141f8".to_string(),
+                    target: "0x6141f8".to_string(),
+                },
+                LlirInstr {
+                    va: entry + 8,
+                    op: IROp::Return,
+                    src: "ret".to_string(),
+                    target: String::new(),
+                },
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    }
+}
+
+fn pool_symbols() -> HashMap<u64, String> {
+    HashMap::from([(0x6141f8u64, "sub_6141f8".to_string())])
+}
+
+fn field_hint(field: &str) -> HashMap<u64, PoolSemanticHint> {
+    let mut semantic = HashMap::new();
+    semantic.insert(
+        7u64,
+        PoolSemanticHint {
+            field: Some(field.to_string()),
+            ..PoolSemanticHint::default()
+        },
+    );
+    semantic
+}
+
+#[test]
+fn a_pool_field_entry_is_annotated_as_a_field_and_never_printed_as_a_string() {
+    let ir = field_pool_ir("loadsField", 0xc200, 7);
+    for field in [
+        "LocaleSettings.instance",
+        "AnimationController._value@287066280",
+        "httpProvider",
+    ] {
+        let artifact = emit_pseudocode_with_pool_context(
+            &ir,
+            &pool_symbols(),
+            &HashMap::new(),
+            &field_hint(field),
+        );
+        assert!(
+            artifact
+                .source
+                .contains(&format!("pool[7 /* field: {field} */]")),
+            "the field name must reach the pseudocode as a field annotation:\n{}",
+            artifact.source
+        );
+        assert!(
+            !artifact.source.contains(&format!("\"{field}\"")),
+            "a field name is not a string literal:\n{}",
+            artifact.source
+        );
+        // Typed as an object reference, not as a string.
+        assert!(
+            !artifact.source.contains("String slot") && !artifact.source.contains("String x2"),
+            "a field entry must not type its local as a string:\n{}",
+            artifact.source
+        );
+    }
+}
+
+#[test]
+fn a_field_annotation_that_could_close_the_comment_is_dropped() {
+    let ir = field_pool_ir("loadsField", 0xc200, 7);
+    for hostile in ["a*/b", "a/*b", "a\"b", "a\\b", "a\nb"] {
+        let artifact = emit_pseudocode_with_pool_context(
+            &ir,
+            &pool_symbols(),
+            &HashMap::new(),
+            &field_hint(hostile),
+        );
+        assert!(
+            !artifact.source.contains("field:"),
+            "{hostile:?} must not be printed:\n{}",
+            artifact.source
+        );
+    }
+}
+
+/// A register copy annotates the loaded operand, and the return that reads the
+/// copy annotates it again. A field whose name reads like a pool reference must
+/// not be annotated a second time inside its own comment.
+#[test]
+fn a_field_name_that_reads_like_a_pool_reference_is_annotated_once() {
+    let mut ir = field_pool_ir("copiesField", 0xc200, 7);
+    ir.blocks[0].instrs[1] = LlirInstr {
+        va: 0xc204,
+        op: IROp::Other,
+        src: "mov x0, x2".to_string(),
+        target: String::new(),
+    };
+    let artifact = emit_pseudocode_with_pool_context(
+        &ir,
+        &pool_symbols(),
+        &HashMap::new(),
+        &field_hint("pool[7]"),
+    );
+    assert!(
+        artifact.source.contains("pool[7 /* field: pool[7] */]"),
+        "{}",
+        artifact.source
+    );
+    assert_eq!(
+        artifact.source.matches("/* field:").count(),
+        1,
+        "the annotation is not annotated again:\n{}",
+        artifact.source
+    );
+}
+
+#[test]
+fn a_string_pool_entry_still_prints_as_a_quoted_literal_beside_a_field_hint() {
+    let ir = field_pool_ir("loadsString", 0xc300, 7);
+    let mut pool = HashMap::new();
+    pool.insert(7u64, "hello".to_string());
+    let artifact =
+        emit_pseudocode_with_pool_context(&ir, &pool_symbols(), &pool, &field_hint("ignored"));
+    assert!(
+        artifact.source.contains("\"hello\" /* pool[7] */"),
+        "string behaviour is unchanged:\n{}",
+        artifact.source
+    );
+    assert!(!artifact.source.contains("field:"), "{}", artifact.source);
+}
+
+/// A `Field` entry that a call branches through: `pool[7].f8` is a slot of the
+/// field object, so the field's name annotates the operand and names no callee.
+#[test]
+fn a_field_entry_inside_a_larger_operand_is_annotated_once_and_names_no_callee() {
+    let ir = FunctionIr {
+        function_id: 461,
+        name: "callsThroughField".to_string(),
+        entry_va: 0xc400,
+        blocks: vec![BasicBlock {
+            id: 0,
+            start_va: 0xc400,
+            instrs: vec![
+                LlirInstr {
+                    va: 0xc400,
+                    op: IROp::LoadPool,
+                    src: "x9".to_string(),
+                    target: "pool[7]".to_string(),
+                },
+                LlirInstr {
+                    va: 0xc404,
+                    op: IROp::Other,
+                    src: "ldr x9, [x9, #7]".to_string(),
+                    target: String::new(),
+                },
+                LlirInstr {
+                    va: 0xc408,
+                    op: IROp::Call,
+                    src: "blr x9".to_string(),
+                    target: "x9".to_string(),
+                },
+                LlirInstr {
+                    va: 0xc40c,
+                    op: IROp::Return,
+                    src: "ret".to_string(),
+                    target: String::new(),
+                },
+            ],
+            succs: Vec::new(),
+            preds: Vec::new(),
+        }],
+    };
+    let artifact = emit_pseudocode_with_pool_context(
+        &ir,
+        &HashMap::new(),
+        &HashMap::new(),
+        &field_hint("Router.onGenerateRoute"),
+    );
+    assert!(
+        artifact.source.contains(
+            "indirectTarget9(); // target: pool[7 /* field: Router.onGenerateRoute */].f8, indirect via: indirectTarget9"
+        ),
+        "the field annotates the operand it is part of, once:\n{}",
+        artifact.source
+    );
+    assert!(
+        !artifact.source.contains("onGenerateRoute(") && !artifact.source.contains("selector"),
+        "a field name is not a selector and names no callee:\n{}",
+        artifact.source
+    );
+}
+
 #[test]
 fn does_not_rewrite_generic_direct_call_from_owner_and_library_arguments() {
     let ir = FunctionIr {
@@ -944,6 +1154,7 @@ fn does_not_name_a_call_from_argument_selector_metadata() {
                 owner_class: Some(owner.to_string()),
                 library_uri: library_uri.map(str::to_string),
                 target_va: None,
+                field: None,
             },
         );
         let artifact = emit_pseudocode_with_pool_context(&ir, &HashMap::new(), &pool, &metadata);
@@ -1016,6 +1227,7 @@ fn does_not_name_a_call_from_argument_selector_metadata_without_pool_string() {
             owner_class: None,
             library_uri: None,
             target_va: None,
+            field: None,
         },
     );
 
@@ -1084,6 +1296,7 @@ fn names_the_callee_from_pool_selector_metadata_on_the_target_slot() {
             owner_class: Some("WidgetsBindingObserver".to_string()),
             library_uri: Some("package:flutter/src/widgets/binding.dart".to_string()),
             target_va: None,
+            field: None,
         },
     );
 
@@ -1147,6 +1360,7 @@ fn does_not_name_a_call_from_a_bare_selector_name_on_the_target_slot() {
             owner_class: None,
             library_uri: None,
             target_va: Some(0x9000),
+            field: None,
         },
     );
 
@@ -1218,6 +1432,7 @@ fn does_not_name_a_call_from_a_bare_pool_selector_without_a_target_va() {
             owner_class: None,
             library_uri: None,
             target_va: None,
+            field: None,
         },
     );
     let artifact =
@@ -1297,6 +1512,7 @@ fn does_not_name_a_call_from_a_table_selector_under_an_owner_that_sanitizes_away
         owner_class: Some("_".to_string()),
         library_uri: None,
         target_va: None,
+        field: None,
     });
     assert!(
         artifact.source.contains(
@@ -1324,6 +1540,7 @@ fn does_not_name_a_call_from_a_library_uri_without_an_owner_class() {
         owner_class: None,
         library_uri: Some("package:app/main.dart".to_string()),
         target_va: None,
+        field: None,
     });
     assert!(
         artifact.source.contains(
@@ -1349,6 +1566,7 @@ fn does_not_name_a_call_from_a_selector_under_an_owner_that_sanitizes_away() {
         owner_class: Some("\u{65e5}\u{672c}".to_string()),
         library_uri: None,
         target_va: None,
+        field: None,
     });
     assert!(
         artifact.source.contains(
@@ -1414,6 +1632,7 @@ fn rewrites_indirect_call_from_target_va_metadata_using_symbol_name() {
             owner_class: None,
             library_uri: None,
             target_va: Some(0x5000),
+            field: None,
         },
     );
 
@@ -1477,6 +1696,7 @@ fn does_not_rewrite_indirect_call_from_target_va_when_symbol_is_generic() {
             owner_class: None,
             library_uri: None,
             target_va: Some(0x5001),
+            field: None,
         },
     );
 
@@ -1545,6 +1765,7 @@ fn does_not_rewrite_indirect_call_from_target_va_when_symbol_is_tool_placeholder
             owner_class: None,
             library_uri: None,
             target_va: Some(0x5002),
+            field: None,
         },
     );
 

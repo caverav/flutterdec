@@ -202,17 +202,41 @@ impl<'a> FuncEmitter<'a> {
             return expr.to_string();
         };
         let Some(value) = self.pool_value_hints.get(&idx) else {
-            return expr.to_string();
+            // Not a string. A field entry keeps the reference and says what it
+            // names; it is never rendered as a literal.
+            return self
+                .pool_field_annotation(idx)
+                .map(|field| format!("pool[{idx} /* field: {field} */]"))
+                .unwrap_or_else(|| expr.to_string());
         };
         let escaped = Self::escape_hint_text(value);
         format!("\"{}\" /* pool[{}] */", escaped, idx)
+    }
+
+    /// The field a `Field` pool entry names, when it can sit inside a comment.
+    ///
+    /// The text is model data, so it is only printed when it cannot end the
+    /// comment or open a string for the scanners that skip comments
+    /// (`brace_delta`, `string_literal_len`): a value with a quote, a comment
+    /// delimiter, a backslash or a control character prints no annotation and the
+    /// plain `pool[N]` stays. Dropping it is the honest answer; rewriting it
+    /// would be a claim about the name.
+    fn pool_field_annotation(&self, idx: u64) -> Option<&str> {
+        let field = self.pool_semantic_hints.get(&idx)?.field.as_deref()?.trim();
+        let printable = !field.is_empty()
+            && !field.contains("*/")
+            && !field.contains("/*")
+            && !field
+                .chars()
+                .any(|c| c.is_control() || c == '"' || c == '\\');
+        printable.then_some(field)
     }
 
     fn annotate_pool_refs(&self, expr: &str) -> String {
         // Pool slots are resolved once, when the load lands in a register. Callers
         // downstream re-annotate their operands, so bail out on text that already
         // carries a resolved hint instead of nesting a second comment inside the first.
-        if expr.contains("/* pool[") || expr.contains("/* \"") {
+        if expr.contains("/* pool[") || expr.contains("/* \"") || expr.contains("/* field: ") {
             return expr.to_string();
         }
 
@@ -244,6 +268,15 @@ impl<'a> FuncEmitter<'a> {
                         out.extend_from_slice(b" /* \"");
                         out.extend_from_slice(Self::escape_hint_text(value).as_bytes());
                         out.extend_from_slice(b"\" */]");
+                        i = j + 1;
+                        continue;
+                    }
+                    if let Some(field) = self.pool_field_annotation(idx) {
+                        out.extend_from_slice(b"pool[");
+                        out.extend_from_slice(idx.to_string().as_bytes());
+                        out.extend_from_slice(b" /* field: ");
+                        out.extend_from_slice(field.as_bytes());
+                        out.extend_from_slice(b" */]");
                         i = j + 1;
                         continue;
                     }

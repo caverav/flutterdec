@@ -267,16 +267,22 @@ fn pool_is_addressable(model: &ProgramModel) -> bool {
     model.object_pool.index_space == PoolIndexSpace::Hardware
 }
 
+/// Pool values the emitter may print as quoted literals.
+///
+/// Only `String` and `Selector` entries qualify. A `Field` entry's value is the
+/// name of a field (the object pool holds the field itself, used for static and
+/// late-field access), not a string a program loads, so it is kept out of this
+/// map: everything that reads the map (the quoted `"..." /* pool[N] */` render,
+/// string typing of the loaded local, selector inference) would otherwise treat
+/// a field name as program text. Field names travel in
+/// `PoolSemanticHint::field` instead and render as an annotation.
 pub(super) fn build_pool_value_hints(model: &ProgramModel) -> HashMap<u64, String> {
     let mut out = HashMap::new();
     if !pool_is_addressable(model) {
         return out;
     }
     for e in &model.object_pool.entries {
-        if !matches!(
-            e.kind,
-            PoolEntryKind::String | PoolEntryKind::Selector | PoolEntryKind::Field
-        ) {
+        if !matches!(e.kind, PoolEntryKind::String | PoolEntryKind::Selector) {
             continue;
         }
         let Some(value) = e.value.as_deref().map(str::trim) else {
@@ -286,6 +292,38 @@ pub(super) fn build_pool_value_hints(model: &ProgramModel) -> HashMap<u64, Strin
             continue;
         }
         out.insert(e.index, value.to_string());
+    }
+    out
+}
+
+/// The field name of a `Field` pool entry.
+fn pool_field_name(e: &flutterdec_adapter::model::PoolEntry) -> Option<String> {
+    e.value
+        .as_deref()
+        .map(str::trim)
+        .filter(|_| e.kind == PoolEntryKind::Field)
+        .filter(|v| !v.is_empty() && v.len() <= 256)
+        .map(str::to_string)
+}
+
+/// Hints that carry only field names, for a run that enabled value hints but not
+/// semantic hints. A field name is a pool value, so a run that asked to see pool
+/// values sees it even though it is not in the string map.
+pub(super) fn build_pool_field_hints(model: &ProgramModel) -> HashMap<u64, PoolSemanticHint> {
+    let mut out = HashMap::new();
+    if !pool_is_addressable(model) {
+        return out;
+    }
+    for e in &model.object_pool.entries {
+        if let Some(field) = pool_field_name(e) {
+            out.insert(
+                e.index,
+                PoolSemanticHint {
+                    field: Some(field),
+                    ..PoolSemanticHint::default()
+                },
+            );
+        }
     }
     out
 }
@@ -362,11 +400,13 @@ pub(super) fn build_pool_semantic_hints(
             .or_else(|| hint.and_then(|h| h.library_uri.clone()))
             .filter(|v| !v.is_empty() && v.len() <= 256);
         let target_va = e.target_va;
+        let field = pool_field_name(e);
 
         if selector.is_none()
             && owner_class.is_none()
             && library_uri.is_none()
             && target_va.is_none()
+            && field.is_none()
         {
             continue;
         }
@@ -378,6 +418,7 @@ pub(super) fn build_pool_semantic_hints(
                 owner_class,
                 library_uri,
                 target_va,
+                field,
             },
         );
     }

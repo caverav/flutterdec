@@ -35,6 +35,13 @@ pub struct PoolSemanticHint {
     pub owner_class: Option<String>,
     pub library_uri: Option<String>,
     pub target_va: Option<u64>,
+    /// What a `Field` pool entry names: a field, not a string and not a selector.
+    ///
+    /// Kept out of `pool_value_hints` on purpose. That map is rendered as a quoted
+    /// literal, types the local it lands in as `String` and feeds selector
+    /// inference, and none of those is true of a field reference. The emitter
+    /// prints it as an annotation on the pool reference and reads it nowhere else.
+    pub field: Option<String>,
 }
 
 #[derive(Debug, Default, Clone)]
