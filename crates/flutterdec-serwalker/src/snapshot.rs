@@ -46,6 +46,17 @@ impl TryFrom<u64> for SnapshotKind {
     }
 }
 
+/// Which of the two data snapshots a `DataSnapshot` was read from. The Dart VM
+/// serializes them with the same format, except for the String cluster (see
+/// `StringSerializationCluster`), the roots at the end, and the class table, which
+/// only the isolate snapshot carries.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SnapshotScope {
+    #[default]
+    Isolate,
+    Vm,
+}
+
 #[derive(Default)]
 pub struct InstructionsSnapshot {
     pub image_size: u64,
@@ -63,6 +74,12 @@ pub struct DataSnapshot {
     magic_bytes: u32,
     clustered_size: u64,
     kind: SnapshotKind,
+    scope: SnapshotScope,
+
+    /// The VM data snapshot, attached to the isolate snapshot once it parsed and
+    /// passed every cross-check. The isolate snapshot numbers its base objects
+    /// (`1..=num_base_objects`) exactly like the VM snapshot numbers its objects.
+    vm_snapshot: Option<Box<DataSnapshot>>,
 
     data_profile: DataProfile,
     version_hash: String,
@@ -124,10 +141,73 @@ impl DataSnapshot {
         })
     }
 
+    /// The snapshot whose clusters hold `reference_id`: this one for its own
+    /// objects, the attached VM snapshot for an isolate base object that the VM
+    /// snapshot serialized. `None` for a reference no snapshot holds: null, the
+    /// VM's own fixed base objects (`1..=` the VM's `num_base_objects`, created
+    /// by the runtime and never written), or a base reference before a VM snapshot
+    /// is attached (`walk_snapshot` always attaches one).
+    pub(crate) fn snapshot_for_ref_id(&self, reference_id: u32) -> Option<&DataSnapshot> {
+        if u64::from(reference_id) > self.num_base_objects {
+            return Some(self);
+        }
+        self.vm_snapshot
+            .as_deref()
+            .filter(|vm| u64::from(reference_id) > vm.num_base_objects)
+    }
+
+    /// Attaches the VM data snapshot after checking that it is the one this
+    /// isolate snapshot was built on. Each failed check is an error that names the
+    /// invariant with the expected and the found value; the isolate snapshot is
+    /// unchanged.
+    pub(crate) fn attach_vm_snapshot(&mut self, vm: DataSnapshot) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            vm.scope == SnapshotScope::Vm,
+            "attached snapshot was not read as a VM snapshot (expected scope {:?}, found {:?})",
+            SnapshotScope::Vm,
+            vm.scope
+        );
+        anyhow::ensure!(
+            self.scope == SnapshotScope::Isolate,
+            "a VM snapshot can only be attached to an isolate snapshot (expected scope {:?}, found {:?})",
+            SnapshotScope::Isolate,
+            self.scope
+        );
+        // parse_header already validated the format of both version strings;
+        // here they only have to agree.
+        anyhow::ensure!(
+            vm.version_hash == self.version_hash,
+            "VM snapshot version hash {} differs from the isolate snapshot's {}",
+            vm.version_hash,
+            self.version_hash
+        );
+        anyhow::ensure!(
+            vm.features == self.features,
+            "VM snapshot features {:?} differ from the isolate snapshot's {:?}",
+            vm.features,
+            self.features
+        );
+        anyhow::ensure!(
+            self.num_base_objects == vm.num_objects,
+            "isolate snapshot declares {} base objects, but the VM snapshot has {} objects",
+            self.num_base_objects,
+            vm.num_objects
+        );
+        self.vm_snapshot = Some(Box::new(vm));
+        Ok(())
+    }
+
     pub(crate) fn cluster_by_ref_id(
         &self,
         reference_id: u32,
     ) -> anyhow::Result<Option<&dyn Cluster>> {
+        match self.snapshot_for_ref_id(reference_id) {
+            Some(owner) => owner.own_cluster_by_ref_id(reference_id),
+            None => Ok(None),
+        }
+    }
+
+    fn own_cluster_by_ref_id(&self, reference_id: u32) -> anyhow::Result<Option<&dyn Cluster>> {
         let mut left = 0;
         let mut right = self.cluster_order.len();
 
@@ -277,6 +357,7 @@ impl DataSnapshot {
                 decoded_tags.is_immutable(),
                 decoded_tags.is_canonical(),
             );
+            cluster.set_snapshot_scope(self.scope);
             cluster.read_alloc(&mut curr_ref_id, stream, &self.data_profile)?;
 
             // Composite key exactly as suggested to PR reviewer
@@ -306,7 +387,11 @@ impl DataSnapshot {
             (*cluster).read_fill(stream, &self.data_profile)?;
         }
         self.end_of_fill_area = stream.get_current_pos();
-        self.build_class_table()?; // we need this to resolve class names associated with Type objects
+        if self.scope == SnapshotScope::Isolate {
+            // we need this to resolve class names associated with Type objects.
+            // The VM snapshot has no Class cluster: its classes are created by the runtime.
+            self.build_class_table()?;
+        }
         Ok(())
     }
 
@@ -351,6 +436,41 @@ impl DataSnapshot {
         Ok(())
     }
 
+    /// The roots of a VM snapshot, `VMDeserializationRoots::ReadRoots`: only refs,
+    /// back to back, up to the end of the clustered stream. What they are depends
+    /// on the Dart version. Dart 3.5 reads one ref for the symbol table, then one
+    /// per VM stub `Code`. Dart 3.11.1 first reads one ref per predefined symbol,
+    /// then the symbol table, then the stub `Code` refs. The roots are not used
+    /// here, so the check does not depend on that count: every root must be a ref
+    /// in `1..=num_objects`, there must be at least one, and they must end exactly
+    /// at the clustered size. A wrong cluster layout makes at least one of these
+    /// fail, whichever version wrote the snapshot.
+    fn parse_vm_roots(&mut self, stream: &mut Stream) -> anyhow::Result<()> {
+        let clustered_end = self.clustered_end()?;
+        let mut roots = Vec::new();
+        while stream.get_current_pos() < clustered_end {
+            let reference_id = stream.read_ref_id()?;
+            anyhow::ensure!(
+                (1..=self.num_objects).contains(&u64::from(reference_id)),
+                "VM root reference {reference_id} is outside 1..={}",
+                self.num_objects
+            );
+            roots.push(reference_id);
+        }
+        anyhow::ensure!(
+            stream.get_current_pos() == clustered_end,
+            "VM roots ended at offset {}, but the header declares {clustered_end}",
+            stream.get_current_pos()
+        );
+        anyhow::ensure!(!roots.is_empty(), "VM snapshot has no roots");
+        Ok(())
+    }
+
+    fn clustered_end(&self) -> anyhow::Result<usize> {
+        usize::try_from(self.clustered_size)
+            .map_err(|_| anyhow::anyhow!("snapshot length does not fit in usize"))
+    }
+
     fn parse_instruction_table(&mut self, stream: &mut Stream) -> anyhow::Result<()> {
         self.instruction_table = parse_instr_table_from_rodata(stream)?;
         Ok(())
@@ -393,8 +513,7 @@ pub fn parse_data_snapshot(
     snapshot.parse_clusters(stream)?;
     snapshot.parse_roots(stream)?;
 
-    let clustered_end = usize::try_from(snapshot.clustered_size)
-        .map_err(|_| anyhow::anyhow!("snapshot length does not fit in usize"))?;
+    let clustered_end = snapshot.clustered_end()?;
     anyhow::ensure!(
         stream.get_current_pos() == clustered_end,
         "clustered snapshot ended at offset {}, but its header declares {clustered_end}",
@@ -424,6 +543,69 @@ pub fn parse_data_snapshot(
 }
 
 #[cfg(test)]
+impl DataSnapshot {
+    /// A snapshot that holds one String cluster, numbered like a parsed one:
+    /// `strings` get the reference IDs `num_base_objects + 1..`.
+    pub(crate) fn synthetic_with_strings(
+        scope: SnapshotScope,
+        num_base_objects: u64,
+        strings: &[&str],
+    ) -> DataSnapshot {
+        use crate::cluster::_StringCluster;
+        use crate::raw_object::_String;
+
+        let cid = ClassKind::_String as u32;
+        let mut profile = DataProfile::default();
+        profile.class_kind_to_cid.insert(ClassKind::_String, cid);
+        let mut cluster = _StringCluster::default();
+        cluster.set_metadata(0, cid, false, false);
+        cluster.first_ref_id = u32::try_from(num_base_objects + 1).unwrap();
+        cluster.objs = strings
+            .iter()
+            .map(|text| {
+                Box::new(_String {
+                    code_units: text.encode_utf16().collect(),
+                    internal_str: (*text).into(),
+                    ..Default::default()
+                })
+            })
+            .collect();
+        let mut snapshot = DataSnapshot {
+            scope,
+            data_profile: profile,
+            version_hash: crate::constants::DART_3_11_1_SNAPSHOT_HASH.into(),
+            features: "product no-code_comments arm64 compressed-pointers".into(),
+            num_base_objects,
+            num_objects: num_base_objects + strings.len() as u64,
+            ..Default::default()
+        };
+        snapshot.clusters.insert(cid << 2, Box::new(cluster));
+        snapshot.cluster_order.push(cid << 2);
+        snapshot
+    }
+}
+
+/// Parses the VM data snapshot, which resolves the isolate snapshot's base
+/// objects. Only the clustered part is read: the VM instructions are never used,
+/// so its instruction table and entry points are not resolved. The caller attaches
+/// the result with `DataSnapshot::attach_vm_snapshot`, which cross-checks it
+/// against the isolate snapshot.
+pub fn parse_vm_data_snapshot(
+    stream: &mut Stream,
+    profile: Option<DataProfile>,
+) -> anyhow::Result<DataSnapshot> {
+    let mut snapshot = DataSnapshot {
+        scope: SnapshotScope::Vm,
+        ..Default::default()
+    };
+
+    snapshot.parse_header(stream, profile)?;
+    snapshot.parse_clusters(stream)?;
+    snapshot.parse_vm_roots(stream)?;
+    Ok(snapshot)
+}
+
+#[cfg(test)]
 #[path = "info_producer/tests.rs"]
 mod v4_tests;
 
@@ -432,7 +614,7 @@ mod tests {
     use super::*;
     use crate::constants::{DART_3_11_1_SNAPSHOT_HASH, SIGNED_M, UNSIGNED_M};
 
-    fn leb(mut value: u64, marker: u8) -> Vec<u8> {
+    pub(super) fn leb(mut value: u64, marker: u8) -> Vec<u8> {
         let mut out = Vec::new();
         loop {
             let low = (value & 0x7f) as u8;
@@ -449,13 +631,13 @@ mod tests {
     /// Snapshot header, snapshot.h:36. magic(u32) + length(i64) + kind(i64) as
     /// raw little endian, then 32 version chars and a NUL terminated feature
     /// string, then five LEB128 counts.
-    struct Header {
-        kind: u64,
-        version: String,
-        features: String,
-        num_base_objects: u64,
-        num_objects: u64,
-        num_clusters: u64,
+    pub(super) struct Header {
+        pub(super) kind: u64,
+        pub(super) version: String,
+        pub(super) features: String,
+        pub(super) num_base_objects: u64,
+        pub(super) num_objects: u64,
+        pub(super) num_clusters: u64,
     }
 
     impl Default for Header {
@@ -472,7 +654,7 @@ mod tests {
     }
 
     impl Header {
-        fn encode(&self, magic: u32) -> Vec<u8> {
+        pub(super) fn encode(&self, magic: u32) -> Vec<u8> {
             let mut b = Vec::new();
             b.extend_from_slice(&magic.to_le_bytes());
             b.extend_from_slice(&0u64.to_le_bytes());
@@ -730,5 +912,273 @@ mod tests {
                 "truncation at {cut} should error"
             );
         }
+    }
+
+    // Synthetic VM data snapshots
+
+    pub(super) const VM_BASE_OBJECTS: u64 = 3;
+
+    pub(super) fn vm_profile() -> DataProfile {
+        crate::profile_reader::select_data_profile(
+            DART_3_11_1_SNAPSHOT_HASH,
+            &[
+                "product".into(),
+                "arm64".into(),
+                "compressed-pointers".into(),
+            ],
+        )
+        .unwrap()
+    }
+
+    /// The VM data snapshot with one canonical String cluster and no canonical-set
+    /// layout, followed by `roots` as raw encoded bytes. `num_objects` counts the
+    /// base objects too, as the Dart header does. The header length is patched so
+    /// the clustered part ends where `roots` end.
+    pub(super) fn vm_data_bytes(header: &Header, strings: &[&str], roots: &[u8]) -> Vec<u8> {
+        let string_cid = vm_profile().class_kind_to_cid[&ClassKind::_String];
+        let mut bytes = Header {
+            version: header.version.clone(),
+            features: header.features.clone(),
+            num_clusters: 1,
+            ..*header
+        }
+        .encode(MAGIC_BYTES);
+        // ObjectHeader tags: CID at bit 12, canonical bit at bit 1
+        bytes.extend(leb(u64::from(string_cid) << 12 | 2, SIGNED_M));
+        bytes.extend(leb(strings.len() as u64, UNSIGNED_M));
+        for text in strings {
+            bytes.extend(leb((text.len() as u64) << 1, UNSIGNED_M));
+        }
+        for text in strings {
+            bytes.extend(leb((text.len() as u64) << 1, UNSIGNED_M));
+            bytes.extend_from_slice(text.as_bytes());
+        }
+        bytes.extend_from_slice(roots);
+        let length = (bytes.len() - SNAPSHOT_MAGIC_NUMBER_SZ) as u64;
+        bytes[SNAPSHOT_MAGIC_NUMBER_SZ..SNAPSHOT_MAGIC_NUMBER_SZ + 8]
+            .copy_from_slice(&length.to_le_bytes());
+        bytes
+    }
+
+    pub(super) fn vm_header(strings: usize) -> Header {
+        Header {
+            num_base_objects: VM_BASE_OBJECTS,
+            num_objects: VM_BASE_OBJECTS + strings as u64,
+            ..Default::default()
+        }
+    }
+
+    /// Reference IDs as the VM roots write them: one byte each below 128.
+    pub(super) fn encoded_roots(roots: &[u8]) -> Vec<u8> {
+        roots.iter().map(|root| root | 0x80).collect()
+    }
+
+    fn parse_vm(bytes: &[u8]) -> anyhow::Result<DataSnapshot> {
+        parse_vm_data_snapshot(&mut Stream::new(bytes), Some(vm_profile()))
+    }
+
+    #[test]
+    fn a_vm_snapshot_parses_without_a_class_table_or_program_roots() {
+        let bytes = vm_data_bytes(&vm_header(2), &["==", "add"], &encoded_roots(&[4, 5, 3]));
+        let vm = parse_vm(&bytes).unwrap();
+        assert_eq!(vm.scope, SnapshotScope::Vm);
+        assert!(vm.class_table.is_empty());
+        let cluster = vm.cluster_by_ref_id(5).unwrap().unwrap();
+        assert_eq!(
+            cluster.cid(),
+            vm_profile().class_kind_to_cid[&ClassKind::_String]
+        );
+        assert_eq!(cluster.first_ref_id(), 4);
+    }
+
+    #[test]
+    fn a_vm_snapshot_whose_roots_leave_the_object_range_is_rejected() {
+        for root in [0u8, 6] {
+            let bytes = vm_data_bytes(&vm_header(2), &["==", "add"], &encoded_roots(&[4, root]));
+            let error = parse_vm(&bytes).err().unwrap().to_string();
+            assert!(
+                error.contains("outside 1..=5"),
+                "root {root}: unexpected error {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_vm_snapshot_without_roots_is_rejected() {
+        let bytes = vm_data_bytes(&vm_header(2), &["==", "add"], &[]);
+        let error = parse_vm(&bytes).err().unwrap().to_string();
+        assert!(error.contains("no roots"), "unexpected error {error}");
+    }
+
+    #[test]
+    fn a_vm_snapshot_whose_last_root_is_cut_short_is_rejected() {
+        // 0x01 is a continuation byte: the reference ID would run past the clustered end.
+        let bytes = vm_data_bytes(&vm_header(2), &["==", "add"], &[0x84, 0x01]);
+        assert!(parse_vm(&bytes).is_err());
+    }
+
+    #[test]
+    fn a_vm_snapshot_whose_alloc_pass_disagrees_with_the_header_is_rejected() {
+        let header = Header {
+            num_objects: VM_BASE_OBJECTS + 3,
+            ..vm_header(2)
+        };
+        let bytes = vm_data_bytes(&header, &["==", "add"], &encoded_roots(&[4]));
+        let error = parse_vm(&bytes).err().unwrap().to_string();
+        assert!(
+            error.contains("alloc pass allocated"),
+            "unexpected error {error}"
+        );
+    }
+
+    #[test]
+    fn a_vm_snapshot_with_a_corrupt_header_is_rejected() {
+        let mut bytes = vm_data_bytes(&vm_header(2), &["==", "add"], &encoded_roots(&[4]));
+        bytes[0] ^= 0xff;
+        assert!(parse_vm(&bytes).is_err());
+    }
+
+    /// An isolate snapshot numbered on top of a VM snapshot of two strings
+    /// (reference IDs 4 and 5), holding one string of its own (reference ID 6).
+    fn isolate_on_top_of_vm() -> DataSnapshot {
+        let mut isolate = DataSnapshot::synthetic_with_strings(
+            SnapshotScope::Isolate,
+            VM_BASE_OBJECTS + 2,
+            &["own"],
+        );
+        let vm = DataSnapshot::synthetic_with_strings(
+            SnapshotScope::Vm,
+            VM_BASE_OBJECTS,
+            &["==", "add"],
+        );
+        isolate.attach_vm_snapshot(vm).unwrap();
+        isolate
+    }
+
+    fn string_at(snapshot: &DataSnapshot, id: u32) -> Option<String> {
+        let cluster = snapshot.cluster_by_ref_id(id).unwrap()?;
+        let object = cluster.object_by_ref_id(id)?;
+        Some(
+            object
+                .downcast_ref::<crate::raw_object::_String>()?
+                .internal_str
+                .clone(),
+        )
+    }
+
+    #[test]
+    fn a_base_reference_resolves_to_the_vm_snapshot_object() {
+        let isolate = isolate_on_top_of_vm();
+        assert_eq!(string_at(&isolate, 4).as_deref(), Some("=="));
+        assert_eq!(string_at(&isolate, 5).as_deref(), Some("add"));
+        assert_eq!(string_at(&isolate, 6).as_deref(), Some("own"));
+    }
+
+    #[test]
+    fn a_reference_below_the_vm_base_object_count_stays_unresolved() {
+        let isolate = isolate_on_top_of_vm();
+        for id in 0..=VM_BASE_OBJECTS as u32 {
+            assert!(isolate.snapshot_for_ref_id(id).is_none(), "id {id}");
+            assert!(isolate.cluster_by_ref_id(id).unwrap().is_none(), "id {id}");
+        }
+    }
+
+    #[test]
+    fn a_reference_above_the_isolate_base_object_count_never_consults_the_vm_snapshot() {
+        let isolate = isolate_on_top_of_vm();
+        for id in [6, 7, u32::MAX] {
+            assert!(
+                std::ptr::eq(isolate.snapshot_for_ref_id(id).unwrap(), &isolate),
+                "id {id}"
+            );
+        }
+        // Even an ID the VM snapshot would otherwise cover is answered by the
+        // isolate snapshot once it is above the isolate's base object count.
+        let mut shifted = DataSnapshot::synthetic_with_strings(
+            SnapshotScope::Isolate,
+            VM_BASE_OBJECTS + 1,
+            &["own"],
+        );
+        shifted
+            .attach_vm_snapshot(DataSnapshot::synthetic_with_strings(
+                SnapshotScope::Vm,
+                VM_BASE_OBJECTS,
+                &["=="],
+            ))
+            .unwrap();
+        assert_eq!(string_at(&shifted, 5).as_deref(), Some("own"));
+    }
+
+    #[test]
+    fn base_references_stay_unresolved_without_a_vm_snapshot() {
+        let isolate = DataSnapshot::synthetic_with_strings(
+            SnapshotScope::Isolate,
+            VM_BASE_OBJECTS + 2,
+            &["own"],
+        );
+        for id in 0..=(VM_BASE_OBJECTS + 2) as u32 {
+            assert!(isolate.snapshot_for_ref_id(id).is_none(), "id {id}");
+            assert!(isolate.cluster_by_ref_id(id).unwrap().is_none(), "id {id}");
+        }
+        assert_eq!(string_at(&isolate, 6).as_deref(), Some("own"));
+    }
+
+    fn attach_error(isolate: &mut DataSnapshot, vm: DataSnapshot) -> String {
+        let error = isolate.attach_vm_snapshot(vm).err().unwrap().to_string();
+        assert!(
+            isolate.vm_snapshot.is_none(),
+            "a rejected VM snapshot was attached"
+        );
+        assert_eq!(string_at(isolate, 4), None);
+        error
+    }
+
+    fn vm_snapshot() -> DataSnapshot {
+        DataSnapshot::synthetic_with_strings(SnapshotScope::Vm, VM_BASE_OBJECTS, &["==", "add"])
+    }
+
+    fn isolate_snapshot() -> DataSnapshot {
+        DataSnapshot::synthetic_with_strings(SnapshotScope::Isolate, VM_BASE_OBJECTS + 2, &["own"])
+    }
+
+    #[test]
+    fn a_vm_snapshot_with_another_version_hash_is_not_attached() {
+        let mut vm = vm_snapshot();
+        vm.version_hash = "0".repeat(crate::constants::VERSION_HASH_LENGTH);
+        let error = attach_error(&mut isolate_snapshot(), vm);
+        assert!(error.contains("version hash"), "unexpected error {error}");
+    }
+
+    #[test]
+    fn a_vm_snapshot_with_other_features_is_not_attached() {
+        let mut vm = vm_snapshot();
+        vm.features = "product arm64".into();
+        let error = attach_error(&mut isolate_snapshot(), vm);
+        assert!(error.contains("features"), "unexpected error {error}");
+    }
+
+    #[test]
+    fn a_vm_snapshot_whose_size_differs_from_the_isolate_base_count_is_not_attached() {
+        let vm = DataSnapshot::synthetic_with_strings(SnapshotScope::Vm, VM_BASE_OBJECTS, &["=="]);
+        let error = attach_error(&mut isolate_snapshot(), vm);
+        assert!(error.contains("base objects"), "unexpected error {error}");
+    }
+
+    #[test]
+    fn only_a_vm_scoped_snapshot_attaches_to_an_isolate_scoped_one() {
+        let isolate_scoped_vm = DataSnapshot::synthetic_with_strings(
+            SnapshotScope::Isolate,
+            VM_BASE_OBJECTS,
+            &["==", "add"],
+        );
+        let error = attach_error(&mut isolate_snapshot(), isolate_scoped_vm);
+        assert!(
+            error.contains("not read as a VM snapshot"),
+            "unexpected error {error}"
+        );
+
+        let mut vm_target =
+            DataSnapshot::synthetic_with_strings(SnapshotScope::Vm, VM_BASE_OBJECTS + 2, &["own"]);
+        assert!(vm_target.attach_vm_snapshot(vm_snapshot()).is_err());
     }
 }

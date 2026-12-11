@@ -8,6 +8,28 @@
 pub(crate) const RESERVED_EMITTER_IDENTIFIERS: [&str; 6] =
     ["thread", "pool", "sp", "null", "flags", "dynamic"];
 
+/// The name the Dart VM gives the class that owns a library's top-level
+/// functions and fields.
+///
+/// Evidence: on the LocalSend 1.17.0 fixture the model carries 1,447 classes with
+/// exactly this name, and the functions they own are the library's top-level
+/// functions (`main`, `preInit`, extension members). No user class can be named
+/// this, because `::` is not a Dart identifier, so an exact comparison cannot
+/// match a real class.
+pub const LIBRARY_TOP_LEVEL_CLASS: &str = "::";
+
+/// Whether `class_name` is [`LIBRARY_TOP_LEVEL_CLASS`], so a function it owns
+/// belongs to no class a reader could write before its name.
+///
+/// Every place that composes an owner into a display name asks this one question
+/// instead of relying on a sanitiser happening to reduce `::` to nothing: that
+/// reduction is an accident of the sanitiser, and a different sanitiser prints
+/// `__main` for it. Exact match only, on purpose: `<anonymous closure>` and every
+/// other synthetic owner keep their mechanical sanitisation.
+pub fn is_library_top_level_class(class_name: &str) -> bool {
+    class_name == LIBRARY_TOP_LEVEL_CLASS
+}
+
 pub(super) fn sanitize_name(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {

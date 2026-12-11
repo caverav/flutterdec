@@ -1,8 +1,11 @@
+use flutterdec_adapter::model::Function;
 use flutterdec_disasm_arm64::FunctionDisassembly;
 use flutterdec_decompiler::RuntimeStubEffect;
 use flutterdec_ir::{FunctionIr, IROp};
 use flutterdec_loader::identity::{PointerCompression, SnapshotIdentity};
 use std::collections::{HashMap, HashSet};
+
+use super::{merge_symbol_name, SymbolMergeStats, SymbolNameQuality};
 
 /// One vendored `Thread` slot: its displacement, the SDK stub it holds, and
 /// whether control can come back from that stub.
@@ -121,6 +124,51 @@ const THREAD_REGISTER: &str = "x26";
 /// from being named after it.
 const PROLOGUE_WINDOW: usize = 48;
 
+/// The code the byte recognisers read: the run's selection, plus bodies that
+/// are only there to be read.
+///
+/// `analysis_only` holds model functions the selected code calls directly
+/// (`bl`/`b` to a model function's start) that the scope filter, the function
+/// cap or `--function-target` left out of the selection, and the model function
+/// that contains an interior call target shaped like a write-barrier wrapper
+/// entry. They are decoded so a recogniser can identify a callee by its own
+/// bytes. They are never lifted, emitted, written to the layout or counted in a
+/// per-function statistic, and no call site *inside* them is evidence for
+/// anything: callers are always the selection.
+#[derive(Clone, Copy)]
+pub(super) struct DisasmView<'a> {
+    pub(super) selection: &'a [FunctionDisassembly],
+    pub(super) analysis_only: &'a [FunctionDisassembly],
+}
+
+impl<'a> DisasmView<'a> {
+    pub(super) fn with_analysis_only(
+        selection: &'a [FunctionDisassembly],
+        analysis_only: &'a [FunctionDisassembly],
+    ) -> Self {
+        Self {
+            selection,
+            analysis_only,
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &'a FunctionDisassembly> {
+        self.selection.iter().chain(self.analysis_only.iter())
+    }
+}
+
+impl<'a> From<&'a [FunctionDisassembly]> for DisasmView<'a> {
+    fn from(selection: &'a [FunctionDisassembly]) -> Self {
+        Self::with_analysis_only(selection, &[])
+    }
+}
+
+impl<'a> From<&'a Vec<FunctionDisassembly>> for DisasmView<'a> {
+    fn from(selection: &'a Vec<FunctionDisassembly>) -> Self {
+        Self::with_analysis_only(selection.as_slice(), &[])
+    }
+}
+
 /// Names the shared stubs a binary calls, from each stub's own prologue.
 ///
 /// A generic shared stub loads its own `Code` object out of a fixed `Thread`
@@ -137,10 +185,11 @@ const PROLOGUE_WINDOW: usize = 48;
 /// Ordinary functions are not at risk of a false match: their prologue loads
 /// the stack limit (`0x48` on 3.12, 1,537 of the sampled loads), which is a
 /// thread field and not a member of the stub slot set.
-pub(super) fn shared_stub_names(
-    disasm: &[FunctionDisassembly],
+pub(super) fn shared_stub_names<'a>(
+    disasm: impl Into<DisasmView<'a>>,
     identity: &SnapshotIdentity,
 ) -> SharedStubNaming {
+    let view: DisasmView<'a> = disasm.into();
     // The allocation pass runs first and is deliberately outside every gate
     // below. It needs no vendored slot table and no SDK version: `SizeTagBits`
     // occupies bits 8..11 and `ClassIdTag` the 20 above it in both 3.5 and 3.12
@@ -165,24 +214,47 @@ pub(super) fn shared_stub_names(
     // (`ClassTable::At(cid)`), which this pipeline does not read, so the number is
     // reported as a number.
     let mut names = HashMap::new();
-    for f in disasm {
+    for f in view.iter() {
         if let Some(cid) = allocation_stub_class_id(f) {
             names.insert(f.entry_va, format!("allocateClassId{cid}"));
         }
     }
     let allocation_named = names.len();
+    // Write-barrier wrappers are shape-recognised like the allocation stubs, so
+    // they are likewise outside the table gate below: the SDK table says nothing
+    // about them and they need no SDK version.
+    let wrappers = write_barrier_wrappers(view);
+    for (va, name) in &wrappers.names {
+        names.entry(*va).or_insert_with(|| name.clone());
+    }
+    let scanned = view.selection.len();
+    let analysis_only_scanned = view.analysis_only.len();
     let Some(slots) = stub_slots(identity) else {
-        return SharedStubNaming::partial("unknown_key", disasm.len(), names, allocation_named);
+        return SharedStubNaming::partial(
+            "unknown_key",
+            scanned,
+            analysis_only_scanned,
+            names,
+            allocation_named,
+            &wrappers,
+        );
     };
     let mut shared = 0usize;
-    for f in disasm {
+    for f in view.iter() {
         if let Some(name) = prologue_stub_name(f, slots) {
             names.insert(f.entry_va, name.to_string());
             shared += 1;
         }
     }
     if shared == 0 {
-        return SharedStubNaming::partial("no_stub_prologues", disasm.len(), names, allocation_named);
+        return SharedStubNaming::partial(
+            "no_stub_prologues",
+            scanned,
+            analysis_only_scanned,
+            names,
+            allocation_named,
+            &wrappers,
+        );
     }
     // The header is not the only evidence of which table applies. Every
     // vendored table matches a different number of prologues in the same
@@ -192,11 +264,20 @@ pub(super) fn shared_stub_names(
     // selects is not the best-scoring one, the two disagree and naming tens of
     // thousands of call sites off the losing table would be a silent mislabel.
     // Refuse instead.
-    if !is_best_scoring(disasm, slots) {
-        names.retain(|va, _| allocation_stub_class_id_at(disasm, *va));
-        return SharedStubNaming::partial("table_disagreement", disasm.len(), names, allocation_named);
+    if !is_best_scoring(view, slots) {
+        names.retain(|va, _| {
+            wrappers.names.contains_key(va) || allocation_stub_class_id_at(view, *va)
+        });
+        return SharedStubNaming::partial(
+            "table_disagreement",
+            scanned,
+            analysis_only_scanned,
+            names,
+            allocation_named,
+            &wrappers,
+        );
     }
-    let non_returning = disasm
+    let non_returning = view
         .iter()
         .filter(|f| {
             prologue_stub_slot(f, slots).is_some_and(|slot| !slot.returns)
@@ -215,7 +296,7 @@ pub(super) fn shared_stub_names(
     // requires the register save. A trampoline may guard its tail call -- one of
     // the two does, with `cmp w0, w22` -- so its own fall-through is real even
     // when the stub it wraps raises.
-    let effects = disasm
+    let mut effects: HashMap<u64, RuntimeStubEffect> = view
         .iter()
         .filter(|f| names.contains_key(&f.entry_va))
         .filter_map(|f| {
@@ -242,13 +323,17 @@ pub(super) fn shared_stub_names(
             }
         })
         .collect();
+    effects.extend(wrappers.effects());
     SharedStubNaming {
         names,
         non_returning,
         effects,
         status: "named",
-        scanned: disasm.len(),
+        scanned,
+        analysis_only_scanned,
         allocation_named,
+        wrapper_named: wrappers.names.len(),
+        external_quality: wrappers.names.keys().copied().collect(),
     }
 }
 
@@ -271,25 +356,37 @@ pub(super) struct SharedStubNaming {
     /// How many of the names came from the allocation pass, which is independent
     /// of the shared-stub table and its hash gate.
     pub(super) allocation_named: usize,
-    /// How many functions the prologue scan looked at. Without it
+    /// How many of the names are write-barrier wrapper entries.
+    pub(super) wrapper_named: usize,
+    /// Addresses in `names` whose name is a shape identification rather than a
+    /// read of the callee's own table slot, so it merges as `External` and can
+    /// never outrank a name the model gave.
+    pub(super) external_quality: HashSet<u64>,
+    /// How many selection functions the scan looked at. Without it
     /// `no_stub_prologues` reads the same whether the binary has no stubs or the
     /// model's function table never covered the stub range -- the observed case,
     /// where one model listed 39,343 functions and none of them were the stubs
     /// while another listed 5,800 and named 14.
     pub(super) scanned: usize,
+    /// How many analysis-only bodies were read on top of `scanned`. Never part
+    /// of any per-function statistic.
+    pub(super) analysis_only_scanned: usize,
 }
 
 impl SharedStubNaming {
     /// The shared-stub table did not apply, but the allocation pass does not
     /// depend on it, so its names survive. Their effects survive with them: an
-    /// allocation stub returns the new object in `R0`.
+    /// allocation stub returns the new object in `R0`. The wrapper entries keep
+    /// their own effect.
     fn partial(
         status: &'static str,
         scanned: usize,
+        analysis_only_scanned: usize,
         names: HashMap<u64, String>,
         allocation_named: usize,
+        wrappers: &WriteBarrierWrappers,
     ) -> Self {
-        let effects = names
+        let mut effects: HashMap<u64, RuntimeStubEffect> = names
             .keys()
             .map(|va| {
                 (
@@ -301,21 +398,24 @@ impl SharedStubNaming {
                 )
             })
             .collect();
+        effects.extend(wrappers.effects());
         Self {
             names,
             non_returning: HashSet::new(),
             effects,
             status,
             scanned,
+            analysis_only_scanned,
             allocation_named,
+            wrapper_named: wrappers.names.len(),
+            external_quality: wrappers.names.keys().copied().collect(),
         }
     }
 }
 
 /// Whether the function at `va` is a per-class allocation stub.
-fn allocation_stub_class_id_at(disasm: &[FunctionDisassembly], va: u64) -> bool {
-    disasm
-        .iter()
+fn allocation_stub_class_id_at(view: DisasmView<'_>, va: u64) -> bool {
+    view.iter()
         .find(|f| f.entry_va == va)
         .and_then(allocation_stub_class_id)
         .is_some()
@@ -332,10 +432,9 @@ fn allocation_stub_class_id_at(disasm: &[FunctionDisassembly], va: u64) -> bool 
 /// `nullErrorSharedWithFpuRegs` on 3.12, so two tables can match the same
 /// prologues and disagree on every name. On a tie the names themselves are
 /// compared, and only an identical mapping is accepted.
-fn is_best_scoring(disasm: &[FunctionDisassembly], slots: &'static [StubSlot]) -> bool {
+fn is_best_scoring(view: DisasmView<'_>, slots: &'static [StubSlot]) -> bool {
     let names = |table: &'static [StubSlot]| {
-        disasm
-            .iter()
+        view.iter()
             .filter_map(|f| prologue_stub_name(f, table).map(|n| (f.entry_va, n)))
             .collect::<Vec<_>>()
     };
@@ -529,6 +628,273 @@ fn immediate(op_str: &str) -> Option<u64> {
     }
 }
 
+/// Instructions in one write-barrier wrapper entry, and so its size in words.
+const WRITE_BARRIER_UNIT_LEN: usize = 8;
+
+/// Write-barrier wrapper entries found by shape, keyed by entry address.
+#[derive(Default)]
+struct WriteBarrierWrappers {
+    names: HashMap<u64, String>,
+}
+
+impl WriteBarrierWrappers {
+    /// What a call to an entry does to the caller's registers.
+    ///
+    /// The wrapper pushes `x30` and `x1`, moves the object into `x1`, calls the
+    /// barrier through the thread slot, then pops `x1` and `x30` and returns, so
+    /// it defines no result and the caller's registers survive it (the VM
+    /// generates one wrapper per register precisely so call sites need not spill
+    /// around the barrier). The register claim rests on the callee in the slot
+    /// preserving everything else; the bytes show the slot offset but this
+    /// pipeline has no table that names it for every SDK, which is why the name
+    /// merges as `External`.
+    fn effects(&self) -> impl Iterator<Item = (u64, RuntimeStubEffect)> + '_ {
+        self.names.keys().map(|va| {
+            (
+                *va,
+                RuntimeStubEffect {
+                    writes_result: false,
+                    preserves_registers: true,
+                },
+            )
+        })
+    }
+}
+
+/// Finds the per-register write-barrier wrappers (`WriteBarrierWrappers` in the
+/// VM's stub table), one name per entry.
+///
+/// The stub is one code object of equal entries, one per allocatable register
+/// (`GenerateWriteBarrierWrappersStub`). Each entry is exactly these eight
+/// instructions, 0x20 bytes, measured on the LocalSend fixture (20 entries
+/// from 0xd50244, `mov x1, xN` for N = 0..14, 19, 20, 23, 24, 25):
+///
+/// ```text
+/// str x30, [x15, #-8]!      push LR on the Dart stack
+/// str x1,  [x15, #-8]!      push the barrier's object register
+/// mov x1,  xN               the object being stored into
+/// ldr x30, [x26, #<off>]    the barrier's entry point, from the Thread
+/// blr x30
+/// ldr x1,  [x15], #8        pop
+/// ldr x30, [x15], #8        pop
+/// ret
+/// ```
+///
+/// A body is accepted only if it is whole repetitions of that unit and nothing
+/// else, with the same `<off>` in every unit. N is read from each unit's own
+/// `mov`, so `N = 1` is `mov x1, x1` exactly as the bytes show it, and a name
+/// never comes from the unit's position. Entry addresses are the first
+/// instruction of each unit, so a caller's direct call to an interior entry
+/// resolves even though that address starts no model function. On a model that
+/// reports the whole object as one function the interior entries are found in
+/// that function's body; on a backend that records each entry as its own
+/// function each record is one unit and is named the same way.
+///
+/// What could falsely match, and why it cannot in practice: any other code that
+/// is *only* push-LR, push-x1, move into x1, call a Thread slot, pop, pop, ret.
+/// Dart-compiled code never has that shape: its functions set up a frame
+/// (`stp x29, x30`), check the stack limit, and keep `x1` for arguments, and a
+/// stub with one of those would differ in its first eight instructions. The
+/// other VM stubs that call a Thread slot save the full register set or use
+/// `x16`/`x24` and a `br`. If a same-shaped stub existed it would behave as the
+/// effect says (defines nothing, restores everything it touched), only the name
+/// would overclaim, hence `External`, never `Exact`.
+///
+/// The name is `writeBarrierWrapperX<N>`, in the style of the other stub names
+/// (`allocateMintWithFpuRegs`): the register is the only thing that distinguishes
+/// the entries and it is read from the bytes. It is not derived from the thread
+/// slot, because the slot offset is not checked against an SDK table here.
+fn write_barrier_wrappers(view: DisasmView<'_>) -> WriteBarrierWrappers {
+    let mut out = WriteBarrierWrappers::default();
+    for f in view.iter() {
+        if let Some(entries) = write_barrier_wrapper_entries(f) {
+            for (va, register) in entries {
+                out.names
+                    .insert(va, format!("writeBarrierWrapperX{register}"));
+            }
+        }
+    }
+    out
+}
+
+/// `(entry address, register)` per unit when the whole body is wrapper units.
+fn write_barrier_wrapper_entries(f: &FunctionDisassembly) -> Option<Vec<(u64, u32)>> {
+    let instrs = &f.instructions;
+    // Whole units only. Spelled with a remainder-free split rather than `%` so
+    // it reads the same on toolchains with and without `is_multiple_of`.
+    let units = instrs.len() / WRITE_BARRIER_UNIT_LEN;
+    if units == 0 || units * WRITE_BARRIER_UNIT_LEN != instrs.len() {
+        return None;
+    }
+    // The decoded words are the whole body, in order and without a gap. A
+    // decoder that stops at a word it cannot read keeps the record's size, so a
+    // matching prefix followed by anything else is not a wrapper table.
+    if f.size != 4 * instrs.len() as u64
+        || instrs
+            .iter()
+            .enumerate()
+            .any(|(i, ins)| ins.va != f.entry_va + 4 * i as u64)
+    {
+        return None;
+    }
+    let mut offset: Option<u64> = None;
+    let mut entries = Vec::with_capacity(units);
+    for index in 0..units {
+        let unit = &instrs[index * WRITE_BARRIER_UNIT_LEN..(index + 1) * WRITE_BARRIER_UNIT_LEN];
+        let (register, unit_offset) = write_barrier_unit(unit)?;
+        if *offset.get_or_insert(unit_offset) != unit_offset {
+            return None;
+        }
+        entries.push((unit[0].va, register));
+    }
+    Some(entries)
+}
+
+/// Merges the names core derived into the symbol table, as the fallback for
+/// bodies the model left unnamed. Returns how many identifications the model had
+/// already named.
+///
+/// A name the model gave comes from the snapshot; a name derived here comes from
+/// bytes. The model's wins whatever its quality, so a `Derived` model name such
+/// as `allocate_SizedBox` is never replaced by `allocateClassId7030`, which would
+/// otherwise merge as `Exact` and outrank it. Only names are skipped: the
+/// register effect and the non-returning set stay keyed by address and apply to
+/// the model's function all the same. Shape identifications
+/// (`external_quality`) merge as `External`, the rest as `Exact`.
+pub(super) fn merge_stub_names(
+    naming: &SharedStubNaming,
+    model_named: &HashSet<u64>,
+    symbol_names: &mut HashMap<u64, String>,
+    symbol_quality: &mut HashMap<u64, SymbolNameQuality>,
+    stats: &mut SymbolMergeStats,
+) -> usize {
+    let mut already_named = 0;
+    for (va, name) in &naming.names {
+        if model_named.contains(va) {
+            already_named += 1;
+            continue;
+        }
+        let quality = if naming.external_quality.contains(va) {
+            SymbolNameQuality::External
+        } else {
+            SymbolNameQuality::Exact
+        };
+        merge_symbol_name(
+            symbol_names,
+            symbol_quality,
+            *va,
+            name.clone(),
+            Some(quality),
+            stats,
+        );
+    }
+    already_named
+}
+
+/// Raw words of the fixed instructions of a wrapper unit (little-endian
+/// A64 encodings, read from the bytes, not from the disassembler's text).
+const WB_PUSH_LR: u32 = 0xf81f_8dfe; // str x30, [x15, #-8]!
+const WB_PUSH_X1: u32 = 0xf81f_8de1; // str x1, [x15, #-8]!
+const WB_BLR_X30: u32 = 0xd63f_03c0; // blr x30
+const WB_POP_X1: u32 = 0xf840_85e1; // ldr x1, [x15], #8
+const WB_POP_LR: u32 = 0xf840_85fe; // ldr x30, [x15], #8
+const WB_RET: u32 = 0xd65f_03c0; // ret
+/// `mov x1, xN` is `orr x1, xzr, xN`: `0xaa0003e1 | N << 16`. Matching the word
+/// keeps `N = 1` (`mov x1, x1`, the most called entry) independent of how the
+/// disassembler prints an `orr` with the zero register.
+const WB_MOV_X1_BASE: u32 = 0xaa00_03e1;
+/// `ldr x30, [x26, #imm]` with an unsigned 12-bit scaled offset: base word, with
+/// `imm12` in bits 10..22.
+const WB_LDR_LR_THREAD_BASE: u32 = 0xf940_0000 | (26 << 5) | 30;
+
+/// The register and thread-slot offset of one exact wrapper unit, from raw
+/// words only.
+fn write_barrier_unit(unit: &[flutterdec_disasm_arm64::AsmInstruction]) -> Option<(u32, u64)> {
+    let w: Vec<u32> = unit.iter().map(|i| i.word).collect();
+    if w[0] != WB_PUSH_LR
+        || w[1] != WB_PUSH_X1
+        || w[4] != WB_BLR_X30
+        || w[5] != WB_POP_X1
+        || w[6] != WB_POP_LR
+        || w[7] != WB_RET
+    {
+        return None;
+    }
+    // Register field is bits 16..21; xzr (31) is not a register to name.
+    if w[2] & !(0x1f << 16) != WB_MOV_X1_BASE {
+        return None;
+    }
+    let register = (w[2] >> 16) & 0x1f;
+    if register > 30 {
+        return None;
+    }
+    if w[3] & !(0xfff << 10) != WB_LDR_LR_THREAD_BASE {
+        return None;
+    }
+    let offset = u64::from((w[3] >> 10) & 0xfff) * 8;
+    Some((register, offset))
+}
+
+/// Model functions that selected code calls directly and the selection does not
+/// hold, to be decoded for the recognisers only.
+///
+/// A branch is a `bl` or an unconditional `b` with an immediate target in a
+/// selected body. A target is taken when it lies inside the code range of a model
+/// function outside the selection (`start <= target < start + size`), not only
+/// at its start: the write-barrier wrappers are one model record that callers
+/// enter at interior entries, so a start-address match would never scan it.
+/// The result is deduplicated by start address. Only the record with the nearest
+/// start at or below the target is tried, so where two records overlap a target
+/// past the inner one's end is not attributed to the outer one.
+///
+/// The selection is the post-split disassembly, so this follows `--max-functions`
+/// (a function the cap dropped is a callee like any other), `--split-records`
+/// (a recovered tail is selected, not a callee) and `--function-target` (the
+/// whole `model_functions` is searched, not the target's scoped subset).
+pub(super) fn out_of_selection_callees(
+    selection: &[FunctionDisassembly],
+    model_functions: &[Function],
+) -> Vec<Function> {
+    let selected: HashSet<u64> = selection.iter().map(|f| f.entry_va).collect();
+    let mut targets: HashSet<u64> = HashSet::new();
+    for f in selection {
+        for ins in &f.instructions {
+            let direct = ins.mnemonic == "bl" || ins.mnemonic == "b";
+            if !direct {
+                continue;
+            }
+            if let Some(target) = parse_target_va(&ins.op_str) {
+                targets.insert(target);
+            }
+        }
+    }
+    let mut ranges: Vec<(u64, u64, usize)> = model_functions
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.code.size >= 4)
+        .map(|(i, m)| (m.code.start_va, m.code.size, i))
+        .collect();
+    ranges.sort_unstable();
+    let mut picked: HashSet<u64> = HashSet::new();
+    let mut out = Vec::new();
+    for target in targets {
+        // The last range starting at or before the target.
+        let at = ranges.partition_point(|(start, _, _)| *start <= target);
+        let Some(&(start, size, index)) = at.checked_sub(1).and_then(|i| ranges.get(i)) else {
+            continue;
+        };
+        if target >= start.saturating_add(size) {
+            continue;
+        }
+        if selected.contains(&start) || !picked.insert(start) {
+            continue;
+        }
+        out.push(model_functions[index].clone());
+    }
+    out.sort_by_key(|f| f.code.start_va);
+    out
+}
+
 /// How much unreachable code a prune removed, for the report.
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct NoreturnPrune {
@@ -625,11 +991,15 @@ pub(super) fn prune_calls_that_never_return(
 /// that merged two functions puts a `ret` in the body; one that cut a function
 /// short leaves the branch to the rest pointing past the end. Either way the
 /// callee is dropped rather than a call that returns being cut.
-pub(super) fn non_returning_from_code(disasm: &[FunctionDisassembly]) -> HashSet<u64> {
+pub(super) fn non_returning_from_code<'a>(disasm: impl Into<DisasmView<'a>>) -> HashSet<u64> {
+    let view: DisasmView<'a> = disasm.into();
+    // Callee bodies come from the whole view, so a callee the scope left out can
+    // be judged; the call sites that make it a candidate come from the selection
+    // alone.
     let by_entry: HashMap<u64, &FunctionDisassembly> =
-        disasm.iter().map(|f| (f.entry_va, f)).collect();
+        view.iter().map(|f| (f.entry_va, f)).collect();
     let mut candidates = HashSet::new();
-    for f in disasm {
+    for f in view.selection {
         for (i, ins) in f.instructions.iter().enumerate() {
             if ins.mnemonic != "bl" {
                 continue;
@@ -1486,5 +1856,419 @@ mod derived_noreturn_tests {
             vec![ins(0x1000, "bl", "#0x9000"), ins(0x1004, "brk", "#0")],
         )];
         assert!(non_returning_from_code(&disasm).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod wrapper_tests {
+    use super::tests::{header, ins, stub, HASH_3_12, RELEASE};
+    use super::*;
+    use flutterdec_adapter::model::{
+        ClassId, CodeRange, FunctionId, Name, Provenance as ModelProvenance,
+    };
+    use flutterdec_disasm_arm64::AsmInstruction;
+
+    /// The thread slot the fixture's wrappers call through.
+    const SLOT: u32 = 0x1f8;
+    /// The register numbers of the fixture's 20 entries, in order.
+    const FIXTURE_REGISTERS: [u32; 20] = [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 19, 20, 23, 24, 25,
+    ];
+
+    fn word(va: u64, word: u32, mnemonic: &str, op_str: &str) -> AsmInstruction {
+        AsmInstruction {
+            va,
+            word,
+            mnemonic: mnemonic.to_string(),
+            op_str: op_str.to_string(),
+            annotation: String::new(),
+        }
+    }
+
+    /// One unit with the fixture's real words. The text is whatever a
+    /// disassembler might print; the recogniser must not read it.
+    fn unit(va: u64, register: u32, slot: u32) -> Vec<AsmInstruction> {
+        let ldr = 0xf940_0000 | ((slot / 8) << 10) | (26 << 5) | 30;
+        vec![
+            word(va, 0xf81f_8dfe, "str", "x30, [x15, #-8]!"),
+            word(va + 4, 0xf81f_8de1, "str", "x1, [x15, #-8]!"),
+            word(
+                va + 8,
+                0xaa00_03e1 | (register << 16),
+                // Not `mov`: an `orr` with the zero register, spelled however.
+                "orr",
+                &format!("x1, xzr, x{register}"),
+            ),
+            word(va + 12, ldr, "ldr", &format!("x30, [x26, #{slot:#x}]")),
+            word(va + 16, 0xd63f_03c0, "blr", "x30"),
+            word(va + 20, 0xf840_85e1, "ldr", "x1, [x15], #8"),
+            word(va + 24, 0xf840_85fe, "ldr", "x30, [x15], #8"),
+            word(va + 28, 0xd65f_03c0, "ret", ""),
+        ]
+    }
+
+    fn record(entry_va: u64, instructions: Vec<AsmInstruction>) -> FunctionDisassembly {
+        FunctionDisassembly {
+            function_id: entry_va,
+            function_name: None,
+            owner_class: None,
+            entry_va,
+            size: (instructions.len() * 4) as u64,
+            instructions,
+        }
+    }
+
+    /// The fixture's table: one record of 20 units from 0xd50244, 0x280 bytes.
+    fn fixture_table() -> FunctionDisassembly {
+        let mut instructions = Vec::new();
+        for (i, r) in FIXTURE_REGISTERS.iter().enumerate() {
+            instructions.extend(unit(0xd5_0244 + 0x20 * i as u64, *r, SLOT));
+        }
+        record(0xd5_0244, instructions)
+    }
+
+    fn names_of(naming: &SharedStubNaming) -> Vec<(u64, String)> {
+        let mut v: Vec<_> = naming.names.iter().map(|(a, n)| (*a, n.clone())).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn every_entry_of_a_wrapper_table_is_named_from_its_own_register() {
+        let naming = shared_stub_names(&vec![fixture_table()], &header(HASH_3_12, RELEASE));
+        let got = names_of(&naming);
+        assert_eq!(got.len(), 20);
+        for (i, r) in FIXTURE_REGISTERS.iter().enumerate() {
+            assert_eq!(
+                got[i],
+                (
+                    0xd5_0244 + 0x20 * i as u64,
+                    format!("writeBarrierWrapperX{r}")
+                )
+            );
+        }
+        // Names that the byte recognisers found, not read from a table slot.
+        assert_eq!(naming.wrapper_named, 20);
+        assert_eq!(naming.external_quality.len(), 20);
+    }
+
+    #[test]
+    fn the_unit_for_register_one_is_named_from_its_words_not_its_text() {
+        // `mov x1, x1` is `orr x1, xzr, x1`, word 0xaa0103e1.
+        let naming = shared_stub_names(
+            &vec![record(0xd5_0264, unit(0xd5_0264, 1, SLOT))],
+            &header(HASH_3_12, RELEASE),
+        );
+        assert_eq!(
+            names_of(&naming),
+            vec![(0xd5_0264, "writeBarrierWrapperX1".to_string())]
+        );
+        assert_eq!(unit(0, 1, SLOT)[2].word, 0xaa01_03e1);
+    }
+
+    #[test]
+    fn a_wrapper_entry_defines_no_result_and_preserves_registers() {
+        let naming = shared_stub_names(&vec![fixture_table()], &header(HASH_3_12, RELEASE));
+        let effect = naming.effects.get(&0xd5_0264).expect("interior entry");
+        assert!(!effect.writes_result);
+        assert!(effect.preserves_registers);
+        assert!(naming.non_returning.is_empty());
+    }
+
+    #[test]
+    fn wrappers_are_named_even_when_the_shared_stub_table_refuses() {
+        // Unknown hash, so the table gate refuses; the wrappers need no table.
+        let naming = shared_stub_names(
+            &vec![fixture_table()],
+            &header("0".repeat(32).as_str(), RELEASE),
+        );
+        assert_eq!(naming.status, "unknown_key");
+        assert_eq!(naming.names.len(), 20);
+        let effect = naming.effects.get(&0xd5_0284).unwrap();
+        assert!(!effect.writes_result && effect.preserves_registers);
+    }
+
+    #[test]
+    fn wrappers_survive_a_table_disagreement_and_an_allocation_name_keeps_its_effect() {
+        let alloc = {
+            let mut f = record(
+                0x9000,
+                vec![
+                    word(0x9000, 0, "mov", "x1, #0x1c4c"),
+                    word(0x9004, 0, "movk", "x1, #0x7, lsl #16"),
+                ],
+            );
+            f.size = 8;
+            f
+        };
+        let naming = shared_stub_names(
+            &vec![fixture_table(), alloc, stub(0x2000, 0x118)],
+            &header(HASH_3_12, RELEASE),
+        );
+        assert_eq!(naming.status, "table_disagreement");
+        assert!(naming.names.contains_key(&0xd5_0264));
+        let alloc_effect = naming.effects.get(&0x9000).expect("allocation stub");
+        assert!(alloc_effect.writes_result);
+        let wrapper_effect = naming.effects.get(&0xd5_0264).unwrap();
+        assert!(!wrapper_effect.writes_result);
+    }
+
+    #[test]
+    fn a_record_per_entry_is_named_the_same_way() {
+        // The internal backend records each entry as its own function.
+        let records: Vec<_> = (0..3u64)
+            .map(|i| {
+                record(
+                    0xd5_0264 + 0x20 * i,
+                    unit(0xd5_0264 + 0x20 * i, 2 + i as u32, SLOT),
+                )
+            })
+            .collect();
+        let naming = shared_stub_names(&records, &header(HASH_3_12, RELEASE));
+        assert_eq!(
+            names_of(&naming)
+                .into_iter()
+                .map(|(_, n)| n)
+                .collect::<Vec<_>>(),
+            vec![
+                "writeBarrierWrapperX2",
+                "writeBarrierWrapperX3",
+                "writeBarrierWrapperX4"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_body_that_is_not_only_whole_units_names_nothing() {
+        let named = |f: FunctionDisassembly| {
+            shared_stub_names(&vec![f], &header(HASH_3_12, RELEASE))
+                .names
+                .len()
+        };
+        // Trailing junk after a good unit.
+        let mut with_tail = unit(0x1000, 3, SLOT);
+        with_tail.push(word(0x1020, 0xd503_201f, "nop", ""));
+        assert_eq!(named(record(0x1000, with_tail)), 0);
+        // A unit cut short.
+        let mut short = unit(0x1000, 3, SLOT);
+        short.pop();
+        assert_eq!(named(record(0x1000, short)), 0);
+        // A junk instruction between two good units.
+        let mut interleaved = unit(0x1000, 3, SLOT);
+        interleaved.extend(unit(0x1020, 4, SLOT));
+        interleaved[8] = word(0x1020, 0xd503_201f, "nop", "");
+        assert_eq!(named(record(0x1000, interleaved)), 0);
+        // A good unit that is only the decoded part of a longer body.
+        let mut undecoded_tail = record(0x1000, unit(0x1000, 3, SLOT));
+        undecoded_tail.size = 0x28;
+        assert_eq!(named(undecoded_tail), 0);
+        // Two good units with a word missing between them.
+        let mut gapped = unit(0x1000, 3, SLOT);
+        gapped.extend(unit(0x1024, 4, SLOT));
+        assert_eq!(named(record(0x1000, gapped)), 0);
+        // A different thread offset in the second unit.
+        let mut two_slots = unit(0x1000, 3, SLOT);
+        two_slots.extend(unit(0x1020, 4, 0x200));
+        assert_eq!(named(record(0x1000, two_slots)), 0);
+        // A call through another register: not this stub.
+        let mut other_call = unit(0x1000, 3, SLOT);
+        other_call[4].word = 0xd63f_0200; // blr x16
+        assert_eq!(named(record(0x1000, other_call)), 0);
+        // A frame-setting prologue is an ordinary Dart function.
+        let mut framed = unit(0x1000, 3, SLOT);
+        framed[0].word = 0xa9bf_7bfd; // stp x29, x30, [sp, #-16]!
+        assert_eq!(named(record(0x1000, framed)), 0);
+        // `xzr` as the source is not a register to name.
+        let mut zero = unit(0x1000, 3, SLOT);
+        zero[2].word = 0xaa1f_03e1; // mov x1, xzr
+        assert_eq!(named(record(0x1000, zero)), 0);
+        // A load from a base other than the thread register.
+        let mut other_base = unit(0x1000, 3, SLOT);
+        other_base[3].word = 0xf940_0000 | ((0x1f8 / 8) << 10) | (27 << 5) | 30;
+        assert_eq!(named(record(0x1000, other_base)), 0);
+    }
+
+    #[test]
+    fn splitting_a_selected_table_still_names_every_piece_and_nothing_else() {
+        use super::super::split_inflated_records;
+        let (pieces, stats) = split_inflated_records(vec![fixture_table()]);
+        assert!(
+            stats.functions_recovered > 0,
+            "the split should cut the table"
+        );
+        let naming = shared_stub_names(&pieces, &header(HASH_3_12, RELEASE));
+        let whole = shared_stub_names(&vec![fixture_table()], &header(HASH_3_12, RELEASE));
+        assert_eq!(names_of(&naming), names_of(&whole));
+    }
+
+    fn model_fn(id: u32, start_va: u64, size: u64, name: Option<&str>) -> Function {
+        Function {
+            id: FunctionId(id),
+            name: name.map(Name::exact),
+            owner: None::<u32>.map(ClassId),
+            code: CodeRange { start_va, size },
+            code_section_va: start_va,
+            provenance: ModelProvenance::Exact,
+        }
+    }
+
+    fn caller(entry_va: u64, mnemonic: &str, target: u64) -> FunctionDisassembly {
+        record(
+            entry_va,
+            vec![
+                word(entry_va, 0, mnemonic, &format!("#{target:#x}")),
+                word(entry_va + 4, 0, "ret", ""),
+            ],
+        )
+    }
+
+    #[test]
+    fn an_interior_call_into_an_unselected_record_scans_that_record() {
+        // The serwalker shape: the wrappers are one record, callers enter it at
+        // interior addresses, and the record is outside the selection.
+        let model = vec![
+            model_fn(1, 0x1000, 0x20, Some("caller")),
+            model_fn(2, 0xd5_0244, 0x280, None),
+        ];
+        let selection = vec![caller(0x1000, "bl", 0xd5_0264)];
+        let callees = out_of_selection_callees(&selection, &model);
+        assert_eq!(
+            callees.iter().map(|f| f.code.start_va).collect::<Vec<_>>(),
+            vec![0xd5_0244]
+        );
+        // With that record decoded as analysis-only, the interior entry the
+        // caller targets has its name and effect, and the record is not selected.
+        let analysis_only = vec![fixture_table()];
+        let view = DisasmView::with_analysis_only(&selection, &analysis_only);
+        let naming = shared_stub_names(view, &header(HASH_3_12, RELEASE));
+        assert_eq!(
+            naming.names.get(&0xd5_0264).map(String::as_str),
+            Some("writeBarrierWrapperX1")
+        );
+        let effect = naming.effects.get(&0xd5_0264).unwrap();
+        assert!(!effect.writes_result && effect.preserves_registers);
+        assert_eq!(naming.scanned, 1);
+        assert_eq!(naming.analysis_only_scanned, 1);
+    }
+
+    #[test]
+    fn callee_selection_takes_starts_and_interiors_but_never_selected_or_foreign_targets() {
+        let model = vec![
+            model_fn(1, 0x1000, 0x40, Some("selected_caller")),
+            model_fn(2, 0x2000, 0x40, None),
+            model_fn(3, 0x3000, 0x40, None),
+            model_fn(4, 0x4000, 0x40, None),
+            model_fn(5, 0x5000, 0x40, None),
+        ];
+        let mut c = caller(0x1000, "bl", 0x2000); // start of an unselected record
+        c.instructions.push(word(0x1008, 0, "b", "#0x3010")); // tail call, interior
+        c.instructions.push(word(0x100c, 0, "b.eq", "#0x4000")); // conditional: not a call
+        c.instructions.push(word(0x1010, 0, "bl", "#0x1000")); // into the selection
+        c.instructions.push(word(0x1014, 0, "bl", "#0x3020")); // same record twice
+        c.instructions.push(word(0x1018, 0, "bl", "#0x5040")); // one past the end
+        c.instructions.push(word(0x101c, 0, "bl", "#0x9000")); // in no record
+        let got = out_of_selection_callees(&[c], &model);
+        assert_eq!(
+            got.iter().map(|f| f.code.start_va).collect::<Vec<_>>(),
+            vec![0x2000, 0x3000]
+        );
+    }
+
+    #[test]
+    fn the_analysis_only_slice_is_never_a_source_of_noreturn_evidence() {
+        // A callee that ends in `brk` is judged from its own body even when only
+        // the analysis-only slice holds it; call sites inside that slice are not
+        // candidates.
+        let callee = record(0x2000, vec![word(0x2000, 0, "brk", "#0x1")]);
+        let selected = record(
+            0x1000,
+            vec![
+                word(0x1000, 0, "bl", "#0x2000"),
+                word(0x1004, 0, "brk", "#0x1"),
+            ],
+        );
+        let slice = vec![callee.clone()];
+        let sel = vec![selected];
+        assert_eq!(
+            non_returning_from_code(DisasmView::with_analysis_only(&sel, &slice)),
+            HashSet::from([0x2000])
+        );
+        assert!(non_returning_from_code(&sel).is_empty());
+        // The same call site placed in the slice contributes nothing.
+        let hidden = vec![record(
+            0x3000,
+            vec![
+                word(0x3000, 0, "bl", "#0x2000"),
+                word(0x3004, 0, "brk", "#0x1"),
+            ],
+        )];
+        let empty: Vec<FunctionDisassembly> = Vec::new();
+        assert!(
+            non_returning_from_code(DisasmView::with_analysis_only(&empty, &hidden)).is_empty()
+        );
+    }
+
+    #[test]
+    fn a_model_name_is_kept_and_core_names_only_fill_unnamed_bodies() {
+        let naming = shared_stub_names(
+            &vec![fixture_table(), {
+                let mut f = record(
+                    0x9000,
+                    vec![
+                        word(0x9000, 0, "mov", "x1, #0x1c4c"),
+                        word(0x9004, 0, "movk", "x1, #0x7, lsl #16"),
+                    ],
+                );
+                f.size = 8;
+                f
+            }],
+            &header(HASH_3_12, RELEASE),
+        );
+        assert!(naming.names.contains_key(&0x9000));
+        let mut names = HashMap::new();
+        let mut quality = HashMap::new();
+        // The model named the allocation stub with a Derived name (External).
+        names.insert(0x9000, "allocate_SizedBox".to_string());
+        quality.insert(0x9000, SymbolNameQuality::External);
+        let model_named: HashSet<u64> = HashSet::from([0x9000]);
+        let mut stats = SymbolMergeStats::default();
+        let already = merge_stub_names(&naming, &model_named, &mut names, &mut quality, &mut stats);
+        assert_eq!(already, 1);
+        assert_eq!(names[&0x9000], "allocate_SizedBox");
+        // Its effect is still there, applied by address.
+        assert!(naming.effects.get(&0x9000).unwrap().writes_result);
+        // Unnamed bodies get the core name, wrappers as External.
+        assert_eq!(names[&0xd5_0264], "writeBarrierWrapperX1");
+        assert_eq!(quality[&0xd5_0264], SymbolNameQuality::External);
+        // The same run with the model silent names the stub as before.
+        let mut names = HashMap::new();
+        let mut quality = HashMap::new();
+        let mut stats = SymbolMergeStats::default();
+        merge_stub_names(
+            &naming,
+            &HashSet::new(),
+            &mut names,
+            &mut quality,
+            &mut stats,
+        );
+        assert_eq!(names[&0x9000], "allocateClassId113");
+        assert_eq!(quality[&0x9000], SymbolNameQuality::Exact);
+    }
+
+    #[test]
+    fn an_ordinary_function_is_not_a_wrapper() {
+        // Real Dart prologue shape with a call: never matches.
+        let f = record(
+            0x5000,
+            vec![
+                ins(0x5000, "stp", "x29, x30, [sp, #-0x10]!"),
+                ins(0x5004, "ldr", "x30, [x26, #0x1f8]"),
+                ins(0x5008, "blr", "x30"),
+                ins(0x500c, "ret", ""),
+            ],
+        );
+        assert!(shared_stub_names(&vec![f], &header(HASH_3_12, RELEASE))
+            .names
+            .is_empty());
     }
 }

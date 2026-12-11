@@ -1587,3 +1587,24 @@ fn a_t_prefixed_value_that_is_not_a_call_result_is_not_named_result_tmp() {
         );
     }
 }
+
+#[test]
+fn a_library_top_level_owner_yields_no_semantic_intent_but_a_class_owner_does() {
+    let hint = |owner: &str| PoolSemanticHint {
+        owner_class: Some(owner.to_string()),
+        library_uri: Some("package:flutter/src/widgets/framework.dart".to_string()),
+        ..PoolSemanticHint::default()
+    };
+    assert_eq!(
+        crate::helpers::semantic_intent_from_pool_hint(&hint("::"), "runApp"),
+        None
+    );
+    assert_eq!(
+        crate::helpers::semantic_intent_from_pool_hint(&hint("State"), "setState").as_deref(),
+        Some("framework:flutter.widgets.State.setState")
+    );
+    assert!(is_library_top_level_class("::"));
+    for other in ["", ":", ":::", "<anonymous closure>", "_::", "Foo"] {
+        assert!(!is_library_top_level_class(other), "{other:?}");
+    }
+}

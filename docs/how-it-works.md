@@ -912,6 +912,7 @@ Interpretation guidance:
 File naming convention:
 
 - library source (default): `<library path>.dart`, one file per library; declarations are owner-qualified functions such as `<Class>_<function>`
+- a function whose class is exactly `::` (the library top level) has no owner part in its declaration or file stem (`main`, not `___main`); the header comment and `index.json` keep `class: ::`, and name collisions are disambiguated as for any other function
 - `--layout project` source: `<directory>/<Class>.<function>.dart`; constructors use `new`; an unnamed function uses `fn_0x<entry_va>.dart`
 - a case-insensitive path collision appends `__<function_id>` to the stem, and a numeric suffix if that is also taken
 - asm: `<per-function source path>.s` under `artifacts/asm/`, using the function's own projected path, not the composed library path
@@ -928,6 +929,8 @@ File naming convention:
 - embedded `quality` object
 - `name_resolution` aggregate (final name-quality mix and merge replacement diagnostics)
 - `pool_value_hints`, `pool_semantic_hints`, and `pool_target_symbols` counts
+- `shared_stub_naming`: stub and write-barrier-wrapper names derived from bytes; a name the model already gave is never replaced (`model_named` counts them); `analysis_only_scanned` counts out-of-selection callees disassembled for the recognisers only (never lifted, emitted or counted in `function_count`)
+- a `Field` pool entry is rendered as `pool[N /* field: X */]` (and ` (field: X)` in Ghidra comments), never as a string literal
 - `semantic_rewrite` aggregate
 - `semantic_intent` aggregate
 - `selector_fallback` aggregate

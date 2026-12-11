@@ -1,3 +1,4 @@
+use flutterdec_decompiler::PoolSemanticHint;
 use std::fmt::Write as _;
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -30,6 +31,7 @@ fn pool_comment_literal(value: &str) -> String {
 fn collect_ghidra_pool_comments(
     disasm: &[FunctionDisassembly],
     pool_value_hints: &HashMap<u64, String>,
+    pool_semantic_hints: &HashMap<u64, PoolSemanticHint>,
 ) -> Vec<(u64, String)> {
     let mut comments: HashMap<u64, String> = HashMap::new();
     for func in disasm {
@@ -43,6 +45,18 @@ fn collect_ghidra_pool_comments(
                 if !literal.is_empty() {
                     text.push_str(" = ");
                     text.push_str(&literal);
+                }
+            } else if let Some(field) = pool_semantic_hints
+                .get(&pool_idx)
+                .and_then(|hint| hint.field.as_deref())
+            {
+                // A field entry is a field, not a string: the comment says so
+                // instead of reading `pool[N] = name` like a string value.
+                let name = pool_comment_literal(field);
+                if !name.is_empty() {
+                    text.push_str(" (field: ");
+                    text.push_str(&name);
+                    text.push(')');
                 }
             }
             comments.entry(ins.va).or_insert(text);

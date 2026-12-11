@@ -455,7 +455,7 @@
         let mut pool_hints = HashMap::new();
         pool_hints.insert(4584, "surface".to_string());
 
-        let comments = collect_ghidra_pool_comments(&disasm, &pool_hints);
+        let comments = collect_ghidra_pool_comments(&disasm, &pool_hints, &HashMap::new());
         assert_eq!(
             comments,
             vec![
@@ -2370,4 +2370,195 @@
         let err = apply_target_function_filter(&full_model, &scoped_model, FunctionTarget::Any(42))
             .expect_err("ambiguous");
         assert!(err.to_string().contains("ambiguous"));
+    }
+
+    fn pool_field(index: u64, value: &str) -> PoolEntry {
+        PoolEntry {
+            index,
+            kind: PoolEntryKind::Field,
+            value: Some(value.to_string()),
+            target_va: None,
+            provenance: Provenance::Exact,
+            confidence: None,
+        }
+    }
+
+    #[test]
+    fn a_field_pool_entry_is_not_a_string_value_hint_but_keeps_its_field_name() {
+        let model = test_model(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            hardware_pool(vec![
+                pool_string(1, "hello"),
+                pool_selector(2, "build", 0x1000),
+                pool_field(3, "LocaleSettings.instance"),
+                pool_field(4, "AnimationController._value@287066280"),
+                pool_field(5, "httpProvider"),
+            ]),
+        );
+        let values = build_pool_value_hints(&model);
+        let mut keys: Vec<_> = values.keys().copied().collect();
+        keys.sort();
+        assert_eq!(keys, vec![1, 2], "only String and Selector are string-like");
+        let semantic = build_pool_semantic_hints(&model, &program_hints(vec![]));
+        assert_eq!(
+            semantic.get(&3).and_then(|h| h.field.as_deref()),
+            Some("LocaleSettings.instance")
+        );
+        assert_eq!(
+            semantic.get(&5).and_then(|h| h.field.as_deref()),
+            Some("httpProvider")
+        );
+        // A field never becomes a selector, an owner or a target.
+        let hint = semantic.get(&4).expect("field hint");
+        assert!(hint.selector.is_none() && hint.owner_class.is_none() && hint.target_va.is_none());
+        assert!(semantic.get(&1).is_none_or(|h| h.field.is_none()));
+        // With semantic hints off, the field names still travel alone.
+        let alone = build_pool_field_hints(&model);
+        assert_eq!(alone.len(), 3);
+        assert!(alone
+            .values()
+            .all(|h| h.field.is_some() && h.selector.is_none()));
+    }
+
+    #[test]
+    fn script_pool_comments_label_a_field_as_a_field() {
+        let disasm = vec![FunctionDisassembly {
+            function_id: 1,
+            function_name: None,
+            owner_class: None,
+            entry_va: 0x1000,
+            size: 8,
+            instructions: vec![
+                AsmInstruction {
+                    va: 0x1000,
+                    word: 0,
+                    mnemonic: "ldr".to_string(),
+                    op_str: "x1, [x27, #24]".to_string(),
+                    annotation: "pool[3]".to_string(),
+                },
+                AsmInstruction {
+                    va: 0x1004,
+                    word: 0,
+                    mnemonic: "ldr".to_string(),
+                    op_str: "x1, [x27, #32]".to_string(),
+                    annotation: "pool[1]".to_string(),
+                },
+            ],
+        }];
+        let model = test_model(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            hardware_pool(vec![pool_string(1, "hello"), pool_field(3, "httpProvider")]),
+        );
+        let comments = collect_ghidra_pool_comments(
+            &disasm,
+            &build_pool_value_hints(&model),
+            &build_pool_semantic_hints(&model, &program_hints(vec![])),
+        );
+        assert_eq!(
+            comments,
+            vec![
+                (0x1000, "pool[3] (field: httpProvider)".to_string()),
+                (0x1004, "pool[1] = hello".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_library_top_level_class_gets_no_canonical_or_pool_target_name() {
+        let model = test_model(
+            vec![lib(0, "package:flutter/src/widgets/framework.dart")],
+            vec![cls(0, "::", Some(0))],
+            vec![fun(1, named("runApp"), Some(0), 0x1000, 4)],
+            hardware_pool(vec![pool_selector(7, "runApp", 0x1000)]),
+        );
+        let f = &model.functions[0];
+        // Not `flutter_widgets___runApp` and not an owner-less guess.
+        assert_eq!(canonical_standard_model_name(&model, f), None);
+        let semantic = build_pool_semantic_hints(&model, &program_hints(vec![]));
+        assert_eq!(
+            semantic.get(&7).and_then(|h| h.owner_class.as_deref()),
+            Some("::")
+        );
+        let values = build_pool_value_hints(&model);
+        assert!(build_pool_target_symbols(&semantic, &values).is_empty());
+    }
+
+    /// A function whose name its producer composed, as the serwalker reports the
+    /// allocation stub of a class.
+    fn composed(id: u32, text: &str, owner: Option<u32>, start_va: u64) -> Function {
+        Function {
+            name: Some(Name {
+                text: text.to_string(),
+                provenance: Provenance::Derived,
+                confidence: None,
+            }),
+            ..fun(id, None, owner, start_va, 4)
+        }
+    }
+
+    #[test]
+    fn a_name_the_producer_composed_is_never_read_as_a_dart_member() {
+        let model = test_model(
+            vec![
+                lib(0, "package:flutter/src/widgets/text.dart"),
+                lib(1, "dart:core"),
+                lib(2, "package:app/main.dart"),
+            ],
+            vec![
+                cls(0, "Text", Some(0)),
+                cls(1, "StateError", Some(1)),
+                cls(2, "Main", Some(2)),
+            ],
+            vec![
+                composed(1, "allocate_Text", Some(0), 0x1000),
+                composed(2, "allocate_StateError", Some(1), 0x2000),
+                composed(3, "allocate_Main", Some(2), 0x3000),
+                // The same shapes read from the snapshot are Dart members.
+                fun(4, named("build"), Some(0), 0x4000, 4),
+                fun(5, named("_main"), Some(2), 0x5000, 4),
+            ],
+            hardware_pool(vec![PoolEntry {
+                index: 9,
+                kind: PoolEntryKind::Code,
+                value: None,
+                target_va: Some(0x1000),
+                provenance: Provenance::Exact,
+                confidence: None,
+            }]),
+        );
+
+        // Not `flutter_widgets_Text_allocate_Text` and not `dart_core_allocate_StateError`.
+        for stub in &model.functions[..3] {
+            assert_eq!(canonical_standard_model_name(&model, stub), None);
+        }
+        assert_eq!(
+            canonical_standard_model_name(&model, &model.functions[3]).as_deref(),
+            Some("flutter_widgets_Text_build")
+        );
+        let table = build_model_symbol_table(&model, &model, true);
+        assert_eq!(table.names.get(&0x1000).map(String::as_str), Some("allocate_Text"));
+        assert_eq!(
+            table.names.get(&0x2000).map(String::as_str),
+            Some("allocate_StateError")
+        );
+
+        // `allocate_Main` ends in `_main`, which is the shape of an entry point.
+        let mut hints = ProgramHints::new();
+        collect_model_name_hints(&model, &mut hints);
+        collect_manifest_bootflow_hints(&model, &manifest_signals(), &mut hints);
+        collect_apk_startup_bootflow_hints(&model, &startup_evidence(), &mut hints);
+        assert!(hints.iter().all(|h| h.target_va != Some(0x3000)));
+        assert!(hints.iter().any(|h| h.target_va == Some(0x5000)));
+
+        // A pool entry that points at the stub says nothing about `Text`.
+        let semantic = build_pool_semantic_hints(&model, &hints);
+        let stub_hint = semantic.get(&9).expect("the code entry keeps its target");
+        assert_eq!(stub_hint.target_va, Some(0x1000));
+        assert_eq!(stub_hint.selector, None);
+        assert_eq!(stub_hint.owner_class, None);
+        assert_eq!(stub_hint.library_uri, None);
     }

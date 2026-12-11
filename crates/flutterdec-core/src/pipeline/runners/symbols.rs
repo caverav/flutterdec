@@ -1,5 +1,5 @@
 use flutterdec_adapter::model::{Function, PoolEntryKind, PoolIndexSpace, ProgramModel, Provenance};
-use flutterdec_decompiler::PoolSemanticHint;
+use flutterdec_decompiler::{is_library_top_level_class, PoolSemanticHint};
 use flutterdec_disasm_arm64::ProgramHints;
 use std::collections::{HashMap, HashSet};
 
@@ -267,16 +267,22 @@ fn pool_is_addressable(model: &ProgramModel) -> bool {
     model.object_pool.index_space == PoolIndexSpace::Hardware
 }
 
+/// Pool values the emitter may print as quoted literals.
+///
+/// Only `String` and `Selector` entries qualify. A `Field` entry's value is the
+/// name of a field (the object pool holds the field itself, used for static and
+/// late-field access), not a string a program loads, so it is kept out of this
+/// map: everything that reads the map (the quoted `"..." /* pool[N] */` render,
+/// string typing of the loaded local, selector inference) would otherwise treat
+/// a field name as program text. Field names travel in
+/// `PoolSemanticHint::field` instead and render as an annotation.
 pub(super) fn build_pool_value_hints(model: &ProgramModel) -> HashMap<u64, String> {
     let mut out = HashMap::new();
     if !pool_is_addressable(model) {
         return out;
     }
     for e in &model.object_pool.entries {
-        if !matches!(
-            e.kind,
-            PoolEntryKind::String | PoolEntryKind::Selector | PoolEntryKind::Field
-        ) {
+        if !matches!(e.kind, PoolEntryKind::String | PoolEntryKind::Selector) {
             continue;
         }
         let Some(value) = e.value.as_deref().map(str::trim) else {
@@ -286,6 +292,38 @@ pub(super) fn build_pool_value_hints(model: &ProgramModel) -> HashMap<u64, Strin
             continue;
         }
         out.insert(e.index, value.to_string());
+    }
+    out
+}
+
+/// The field name of a `Field` pool entry.
+fn pool_field_name(e: &flutterdec_adapter::model::PoolEntry) -> Option<String> {
+    e.value
+        .as_deref()
+        .map(str::trim)
+        .filter(|_| e.kind == PoolEntryKind::Field)
+        .filter(|v| !v.is_empty() && v.len() <= 256)
+        .map(str::to_string)
+}
+
+/// Hints that carry only field names, for a run that enabled value hints but not
+/// semantic hints. A field name is a pool value, so a run that asked to see pool
+/// values sees it even though it is not in the string map.
+pub(super) fn build_pool_field_hints(model: &ProgramModel) -> HashMap<u64, PoolSemanticHint> {
+    let mut out = HashMap::new();
+    if !pool_is_addressable(model) {
+        return out;
+    }
+    for e in &model.object_pool.entries {
+        if let Some(field) = pool_field_name(e) {
+            out.insert(
+                e.index,
+                PoolSemanticHint {
+                    field: Some(field),
+                    ..PoolSemanticHint::default()
+                },
+            );
+        }
     }
     out
 }
@@ -362,11 +400,13 @@ pub(super) fn build_pool_semantic_hints(
             .or_else(|| hint.and_then(|h| h.library_uri.clone()))
             .filter(|v| !v.is_empty() && v.len() <= 256);
         let target_va = e.target_va;
+        let field = pool_field_name(e);
 
         if selector.is_none()
             && owner_class.is_none()
             && library_uri.is_none()
             && target_va.is_none()
+            && field.is_none()
         {
             continue;
         }
@@ -378,6 +418,7 @@ pub(super) fn build_pool_semantic_hints(
                 owner_class,
                 library_uri,
                 target_va,
+                field,
             },
         );
     }
@@ -420,6 +461,15 @@ pub(super) fn build_pool_target_symbols(
             continue;
         }
 
+        // A library's top-level class (`::`) has no name to put between the
+        // library segment and the method: `<lib>_::_main` would parse as owner
+        // `main`, and an owner-less form is not the `<lib>_<Owner>_<method>`
+        // shape the machine-name readers accept. No name is better than that.
+        // (`sanitize_symbol_token_stream("::")` is empty, so this was already
+        // skipped; the explicit test keeps it so if the sanitiser changes.)
+        if is_library_top_level_class(owner_raw) {
+            continue;
+        }
         let owner = sanitize_symbol_token_stream(owner_raw);
         if owner.is_empty() {
             continue;
@@ -458,6 +508,12 @@ type FunctionMetadata = (Option<String>, Option<String>, Option<String>);
 fn build_function_metadata_lookup(model: &ProgramModel) -> HashMap<u64, FunctionMetadata> {
     let mut out = HashMap::new();
     for f in &model.functions {
+        // A pool entry that points at code whose name the producer composed (a
+        // runtime stub) gets no selector, owner or library from it: those would
+        // describe a call to a member of the stub's class.
+        if f.name.is_some() && crate::dart_selector_of(f).is_none() {
+            continue;
+        }
         let meta = (
             f.name_text().map(str::to_string),
             model.owner_name(f).map(str::to_string),
@@ -482,7 +538,10 @@ fn semantic_token_eq(lhs: &str, rhs: &str) -> bool {
 }
 
 pub(super) fn canonical_standard_model_name(model: &ProgramModel, f: &Function) -> Option<String> {
-    let name = f.name_text()?;
+    // `dart_<lib>_<method>` and `flutter_<seg>_<Class>_<method>` name a member of
+    // a Dart library. A name its producer composed is not one: the allocation
+    // stub of `Text` stays `allocate_Text`, not `flutter_widgets_Text_allocate_Text`.
+    let name = crate::dart_selector_of(f)?;
     if is_generic_symbol_name(name) {
         return None;
     }
@@ -496,7 +555,12 @@ pub(super) fn canonical_standard_model_name(model: &ProgramModel, f: &Function) 
         return Some(format!("dart_{}_{}", dart_lib, method));
     }
     if let Some(flutter_seg) = flutter_library_segment(lib_uri) {
-        let class_name = sanitize_symbol_token_stream(model.owner_name(f)?);
+        let owner_raw = model.owner_name(f)?;
+        // Top-level functions have no class to name; see `build_pool_target_symbols`.
+        if is_library_top_level_class(owner_raw.trim()) {
+            return None;
+        }
+        let class_name = sanitize_symbol_token_stream(owner_raw);
         if class_name.is_empty() {
             return None;
         }

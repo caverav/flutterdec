@@ -35,6 +35,13 @@ pub struct PoolSemanticHint {
     pub owner_class: Option<String>,
     pub library_uri: Option<String>,
     pub target_va: Option<u64>,
+    /// What a `Field` pool entry names: a field, not a string and not a selector.
+    ///
+    /// Kept out of `pool_value_hints` on purpose. That map is rendered as a quoted
+    /// literal, types the local it lands in as `String` and feeds selector
+    /// inference, and none of those is true of a field reference. The emitter
+    /// prints it as an annotation on the pool reference and reads it nowhere else.
+    pub field: Option<String>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -226,8 +233,9 @@ use control_flow::{JOIN_LOSS_SITE, LOOP_LOSS_SITE};
 use helpers::*;
 
 pub use helpers::{
-    AnnotationLiteral, ANNOTATION_LITERALS, EXHAUSTIVE_JOIN_ANNOTATION, LOOP_ENTRY_ANNOTATION,
-    NON_EXHAUSTIVE_JOIN_ANNOTATION, PRE_CALL_ANNOTATION,
+    is_library_top_level_class, AnnotationLiteral, ANNOTATION_LITERALS, EXHAUSTIVE_JOIN_ANNOTATION,
+    LIBRARY_TOP_LEVEL_CLASS, LOOP_ENTRY_ANNOTATION, NON_EXHAUSTIVE_JOIN_ANNOTATION,
+    PRE_CALL_ANNOTATION,
 };
 
 /// Remove every value annotation from a source line, whichever loss site

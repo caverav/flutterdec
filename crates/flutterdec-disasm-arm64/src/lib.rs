@@ -1,7 +1,7 @@
 use capstone::arch::arm64::ArchMode;
 use capstone::prelude::*;
 use flutterdec_adapter::model::{
-    Function, PoolEntryKind, PoolGeometry, PoolIndexSpace, ProgramModel,
+    Function, PoolEntryKind, PoolGeometry, PoolIndexSpace, ProgramModel, Provenance,
 };
 use regex::Regex;
 use serde::Serialize;
@@ -346,6 +346,20 @@ fn has_no_isolate_marker(text_lower: &str) -> bool {
     text_lower.contains("no isolate")
         || text_lower.contains("no_isolate")
         || text_lower.contains("no-isolate")
+}
+
+/// The name the ranking rules pattern-match, lowercased: the function's name
+/// when the snapshot stores it as that function's name, empty otherwise.
+///
+/// A name the producer composed is not a Dart member name. `allocate_Main`, the
+/// allocation stub of a class `Main`, ends in `_main`, and ranking it as an
+/// entry point would put a stub and its callees ahead of the program's code.
+fn member_name_lower(func: &Function) -> String {
+    func.name
+        .as_ref()
+        .filter(|name| name.provenance == Provenance::Exact)
+        .map(|name| name.text.to_ascii_lowercase())
+        .unwrap_or_default()
 }
 
 fn is_main_like_name(name_lower: &str) -> bool {
@@ -833,7 +847,7 @@ fn build_entrypoint_frontier_scores(
     for f in candidates {
         // An unnamed function seeds only on an address hint. There is no name to
         // pattern-match, and inventing one is what put `main` on arbitrary code.
-        let name_lower = f.name_text().unwrap_or("").to_ascii_lowercase();
+        let name_lower = member_name_lower(f);
         if is_main_like_name(&name_lower)
             || name_lower.contains("runapp")
             || name_lower.contains("ensureinitialized")
@@ -925,7 +939,7 @@ fn function_priority(
     // An unrecovered name scores as an empty string rather than as a
     // stand-in: `sub_1000` used to earn a generic-name penalty *and* look like
     // a name, and neither was true.
-    let name_lower = func.name_text().unwrap_or("").to_ascii_lowercase();
+    let name_lower = member_name_lower(func);
     let owner_lower = model.owner_name(func).unwrap_or("").to_ascii_lowercase();
     let mut library_kind = PriorityLibraryKind::Unknown;
 
@@ -1190,12 +1204,11 @@ fn rank_candidates<'a>(
         .collect::<Vec<_>>();
     let mut name_occurrences: HashMap<String, usize> = HashMap::new();
     for (_, func) in &candidates {
-        let Some(name) = func.name_text() else {
+        let name = member_name_lower(func);
+        if name.is_empty() {
             continue;
-        };
-        *name_occurrences
-            .entry(name.to_ascii_lowercase())
-            .or_insert(0) += 1;
+        }
+        *name_occurrences.entry(name).or_insert(0) += 1;
     }
     let (frontier_scores, call_out_degree) = if max_functions.is_some() {
         let funcs = candidates.iter().map(|(_, f)| *f).collect::<Vec<_>>();
@@ -1735,6 +1748,48 @@ mod tests {
             diagnostics: Vec::new(),
             extensions: Default::default(),
         }
+    }
+
+    #[test]
+    fn a_name_the_producer_composed_is_not_ranked_as_a_dart_member() {
+        let composed = |id: u32, text: &str, start_va: u64| Function {
+            name: Some(Name {
+                text: text.to_string(),
+                provenance: Provenance::Derived,
+                confidence: None,
+            }),
+            ..fun(id, None, Some(0), start_va, 64)
+        };
+        let model = test_model(
+            vec![lib(0, "package:app/pages.dart")],
+            vec![cls(0, "Main", Some(0))],
+            vec![
+                fun(0, Some("_main"), Some(0), 0x1000, 64),
+                composed(1, "allocate_Main", 0x2000),
+                composed(2, "allocate_RunAppIntent", 0x3000),
+            ],
+            ordinal_pool(Vec::new()),
+        );
+        let functions: Vec<&Function> = model.functions.iter().collect();
+        let frontier =
+            build_entrypoint_frontier_scores(&functions, &HashMap::new(), &HashMap::new());
+        // Only the function whose own name is `_main` seeds the frontier.
+        assert!(frontier.contains_key(&0x1000));
+        assert!(!frontier.contains_key(&0x2000));
+        assert!(!frontier.contains_key(&0x3000));
+
+        let none = HashSet::new();
+        let has = |id: u32, component: &str| {
+            score(&model, id, &HashMap::new(), &none)
+                .1
+                .iter()
+                .any(|(name, _)| name == component)
+        };
+        assert!(has(0, "main_name_bonus"));
+        assert!(!has(1, "main_name_bonus"));
+        assert!(!has(2, "runapp_name_bonus"));
+        // The stub still scores through its owner, like any member of the class.
+        assert!(has(1, "owner_main_bonus"));
     }
 
     /// Word encodings lifted from a real Dart 3.9.2 `libapp.so`; ground-truth pool
