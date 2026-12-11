@@ -17,7 +17,7 @@ use crate::raw_object::{
 use flutterdec_adapter::model::{
     Capabilities, CapabilityLevel, ClassId, FunctionId, InputRegionName, LibraryId,
     ObjectPool as ModelObjectPool, ObservedInput, PoolEntryKind, PoolIndexSpace, Producer,
-    ProducerTrust, ProgramModel, MODEL_VERSION,
+    ProducerTrust, ProgramModel, Provenance, MODEL_VERSION,
 };
 use flutterdec_adapter::primitives::Sha256Digest;
 use flutterdec_adapter::validate::{validate, HostSelectedContext};
@@ -26,6 +26,11 @@ use flutterdec_loader::identity::{
     SnapshotIdentity, SnapshotKind as LoaderSnapshotKind, TargetArch,
 };
 use serde_json::json;
+
+use crate::snapshot::tests::{
+    encoded_roots, vm_data_bytes, vm_header, vm_profile, Header, VM_BASE_OBJECTS,
+};
+use flutterdec_adapter::model::{DiagnosticCode, DiagnosticSeverity};
 
 fn empty_model() -> ProgramModel {
     let regions = [AdapterRegionInput {
@@ -839,5 +844,252 @@ fn v4_real_snapshot_round_trips_and_passes_host_validation() {
         model.classes.len(),
         model.functions.len(),
         model.object_pool.entries.len()
+    );
+}
+
+// VM data snapshot as the source of the isolate's base objects
+
+fn isolate_on_vm_of_two_strings() -> DataSnapshot {
+    DataSnapshot::synthetic_with_strings(SnapshotScope::Isolate, VM_BASE_OBJECTS + 2, &["own"])
+}
+
+fn vm_region(bytes: &[u8]) -> [AdapterRegionInput<'_>; 1] {
+    [AdapterRegionInput {
+        region: InputRegionName::VmData,
+        bytes,
+        virtual_address: None,
+    }]
+}
+
+/// Runs the base-object resolution the way `walk_snapshot` does and returns the
+/// whole error chain, which must name the failed invariant. The isolate snapshot
+/// must stay as it was.
+fn rejection(regions: &[AdapterRegionInput<'_>], mut isolate: DataSnapshot) -> String {
+    let own_ref_id = u32::try_from(isolate.num_base_objects + 1).unwrap();
+    let error = crate::resolve_base_objects(regions, vm_profile(), &mut isolate)
+        .expect_err("the VM data snapshot must be rejected");
+    assert!(isolate.snapshot_for_ref_id(4).is_none());
+    assert_eq!(
+        isolate
+            .cluster_by_ref_id(own_ref_id)
+            .unwrap()
+            .map(|cluster| cluster.first_ref_id()),
+        Some(own_ref_id),
+        "the isolate's own objects must keep resolving"
+    );
+    format!("{error:#}")
+}
+
+#[test]
+fn a_valid_vm_region_resolves_base_objects() {
+    let bytes = vm_data_bytes(&vm_header(2), &["==", "add"], &encoded_roots(&[4, 5, 3]));
+    let mut isolate = isolate_on_vm_of_two_strings();
+    crate::resolve_base_objects(&vm_region(&bytes), vm_profile(), &mut isolate).unwrap();
+    let owner = isolate.snapshot_for_ref_id(5).unwrap();
+    assert!(
+        !std::ptr::eq(owner, &isolate),
+        "base reference 5 is the VM's"
+    );
+}
+
+#[test]
+fn an_absent_vm_region_is_rejected() {
+    let error = rejection(&[], isolate_on_vm_of_two_strings());
+    assert!(
+        error.contains("the VM data region is required")
+            && error.contains("The vm_data stream was not found!"),
+        "unexpected error {error}"
+    );
+}
+
+#[test]
+fn an_undecodable_vm_region_is_rejected() {
+    let mut bytes = vm_data_bytes(&vm_header(2), &["==", "add"], &encoded_roots(&[4]));
+    bytes.truncate(bytes.len() - 6);
+    let error = rejection(&vm_region(&bytes), isolate_on_vm_of_two_strings());
+    assert!(
+        error.contains("parse the VM data snapshot"),
+        "unexpected error {error}"
+    );
+}
+
+#[test]
+fn a_vm_region_with_roots_outside_the_object_range_is_rejected() {
+    let bytes = vm_data_bytes(&vm_header(2), &["==", "add"], &encoded_roots(&[4, 6]));
+    let error = rejection(&vm_region(&bytes), isolate_on_vm_of_two_strings());
+    assert!(
+        error.contains("VM root reference 6 is outside 1..=5"),
+        "unexpected error {error}"
+    );
+}
+
+#[test]
+fn a_vm_region_that_does_not_match_the_isolate_base_count_is_rejected() {
+    let bytes = vm_data_bytes(&vm_header(2), &["==", "add"], &encoded_roots(&[4]));
+    let isolate =
+        DataSnapshot::synthetic_with_strings(SnapshotScope::Isolate, VM_BASE_OBJECTS + 3, &["own"]);
+    let error = rejection(&vm_region(&bytes), isolate);
+    assert!(
+        error.contains("isolate snapshot declares 6 base objects, but the VM snapshot has 5"),
+        "unexpected error {error}"
+    );
+}
+
+#[test]
+fn a_vm_region_from_another_build_is_rejected() {
+    let header = Header {
+        version: "0".repeat(constants::VERSION_HASH_LENGTH),
+        ..vm_header(2)
+    };
+    let bytes = vm_data_bytes(&header, &["==", "add"], &encoded_roots(&[4]));
+    let error = rejection(&vm_region(&bytes), isolate_on_vm_of_two_strings());
+    assert!(error.contains("version hash"), "unexpected error {error}");
+}
+
+#[test]
+fn the_partial_domain_note_says_that_vm_snapshot_objects_are_resolved() {
+    let mut model = empty_model();
+    model.libraries.push(flutterdec_adapter::model::Library {
+        id: LibraryId(1),
+        uri: "package:one/a.dart".into(),
+        display_name: None,
+        provenance: flutterdec_adapter::model::Provenance::Exact,
+    });
+    finish_model(&mut model);
+    let notes: Vec<_> = model
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == DiagnosticCode::DomainPartiallyRecovered)
+        .collect();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].severity, DiagnosticSeverity::Info);
+    assert!(notes[0]
+        .message
+        .contains("VM snapshot objects are resolved, deferred units are not"));
+    validate_model(&model);
+}
+
+/// Walks the pinned LocalSend 1.17.0 fixture (Dart 3.5), with or without its VM
+/// data region, and checks that a model that is returned passes host validation.
+fn walk_real_snapshot(with_vm_data: bool) -> anyhow::Result<ProgramModel> {
+    use std::path::PathBuf;
+
+    let libapp_path = PathBuf::from(std::env::var_os("SERWALKER_TEST_LIBAPP").unwrap());
+    let profile_path = PathBuf::from(std::env::var_os("SERWALKER_TEST_PROFILE").unwrap());
+    let bundle = flutterdec_loader::load_snapshot_bundle(&libapp_path).unwrap();
+    let digest = Sha256Digest::of(&std::fs::read(&profile_path).unwrap());
+    let producer = Producer {
+        id: "serwalker-test".into(),
+        version: "test".into(),
+        artifact_sha256: Sha256Digest::of(b"serwalker-test"),
+        trust: ProducerTrust::Untrusted,
+    };
+    let all_regions = [
+        (InputRegionName::VmData, &bundle.vm_data[..], None),
+        (InputRegionName::IsolateData, &bundle.isolate_data[..], None),
+        (
+            InputRegionName::VmInstructions,
+            &bundle.vm_instr[..],
+            Some(bundle.vm_instr_va),
+        ),
+        (
+            InputRegionName::IsolateInstructions,
+            &bundle.isolate_instr[..],
+            Some(bundle.isolate_instr_va),
+        ),
+    ];
+    let regions: Vec<_> = all_regions
+        .iter()
+        .filter(|(region, ..)| with_vm_data || *region != InputRegionName::VmData)
+        .map(|&(region, bytes, virtual_address)| AdapterRegionInput {
+            region,
+            bytes,
+            virtual_address,
+        })
+        .collect();
+    let model = crate::walk_snapshot(&crate::SnapshotInput {
+        identity: &bundle.identity,
+        regions: &regions,
+        producer: &producer,
+        compatibility: None,
+        profile_path: &profile_path,
+        profile_sha256: &digest,
+    })?;
+    validate_model(&model);
+    Ok(model)
+}
+
+/// Counts measured on the pinned LocalSend 1.17.0 fixture (Dart 3.5).
+#[test]
+#[ignore = "requires SERWALKER_TEST_LIBAPP and SERWALKER_TEST_PROFILE"]
+fn v4_real_snapshot_resolves_base_objects_through_the_vm_snapshot() {
+    let model = walk_real_snapshot(true).unwrap();
+    let classes_named = |name: &str| {
+        model
+            .classes
+            .iter()
+            .filter(|class| class.name == name)
+            .count()
+    };
+
+    assert_eq!(model.libraries.len(), 1447);
+    assert_eq!(model.classes.len(), 10048);
+    assert_eq!(classes_named("Object"), 1);
+    // ref 551 names 1447 top-level classes, one per library
+    assert_eq!(classes_named("::"), 1447);
+    assert_eq!(
+        model
+            .classes
+            .iter()
+            .filter(|class| class.super_class.is_some())
+            .count(),
+        8599
+    );
+    // The Dart functions are the records with an exact name: the names of the
+    // stubs are derived, or absent.
+    let dart_functions: Vec<_> = model
+        .functions
+        .iter()
+        .filter(|function| {
+            function.name.as_ref().map(|name| name.provenance) != Some(Provenance::Derived)
+                && function.owner.is_some()
+        })
+        .collect();
+    assert_eq!(dart_functions.len(), 44991);
+    assert!(
+        dart_functions
+            .iter()
+            .all(|function| function.name.is_some()),
+        "no function may stay unnamed because of a base reference"
+    );
+    let function_named = |name: &str| {
+        dart_functions
+            .iter()
+            .filter(|function| function.name_text() == Some(name))
+            .count()
+    };
+    assert_eq!(function_named("<anonymous closure>"), 3081);
+    assert_eq!(function_named("=="), 356);
+    assert_eq!(
+        model
+            .object_pool
+            .entries
+            .iter()
+            .filter(|entry| entry.kind == PoolEntryKind::String)
+            .count(),
+        25067
+    );
+}
+
+/// A run without the VM data region is an error, not a model with unresolved names.
+#[test]
+#[ignore = "requires SERWALKER_TEST_LIBAPP and SERWALKER_TEST_PROFILE"]
+fn v4_real_snapshot_without_the_vm_region_is_rejected() {
+    let error = walk_real_snapshot(false).expect_err("a model was returned");
+    let error = format!("{error:#}");
+    assert!(
+        error.contains("the VM data region is required")
+            && error.contains("The vm_data stream was not found!"),
+        "unexpected error {error}"
     );
 }
