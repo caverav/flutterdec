@@ -2155,7 +2155,7 @@ fn collect_apk_startup_bootflow_hints(
     let mut anchored: HashSet<HintKind> = HashSet::new();
 
     for function in &model.functions {
-        let Some(name) = function.name_text() else {
+        let Some(name) = crate::dart_selector_of(function) else {
             continue;
         };
         let owner = model.owner_name(function);
