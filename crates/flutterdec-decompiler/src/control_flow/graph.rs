@@ -244,18 +244,7 @@ impl<'a> FuncEmitter<'a> {
                                     self.push_line(1, &format!("goto L{t};"));
                                 }
                             }
-                            None => {
-                                let normalized = normalize_target(&ins.target);
-                                if normalized.starts_with("0x") {
-                                    self.push_line(
-                                        1,
-                                        &format!("return tailCall_{}();", normalized),
-                                    );
-                                } else {
-                                    self.unresolved_cf += 1;
-                                    self.push_line(1, "// unresolved jump");
-                                }
-                            }
+                            None => self.emit_jump_out(&ins.target, 1),
                         }
                         terminated = true;
                         break;

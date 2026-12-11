@@ -989,13 +989,7 @@ impl<'a> FuncEmitter<'a> {
                     return match target {
                         Some(t) => Flow::Goto(t),
                         None => {
-                            let normalized = normalize_target(&ins.target);
-                            if normalized.starts_with("0x") {
-                                self.push_line(indent, &format!("return tailCall_{}();", normalized));
-                            } else {
-                                self.unresolved_cf += 1;
-                                self.push_line(indent, "// unresolved jump");
-                            }
+                            self.emit_jump_out(&ins.target, indent);
                             Flow::Ends
                         }
                     };

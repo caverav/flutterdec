@@ -329,6 +329,53 @@ impl<'a> FuncEmitter<'a> {
     /// and the referent is not, which is the failure this site exists to avoid,
     /// so those reads are left bare. The flag covers `emit_runtime_stub_call`
     /// too, which renders from inside here.
+    /// A jump whose target is no block of this function.
+    ///
+    /// `b 0x...` to an address outside the function leaves it for good, so it
+    /// is a tail call to that address. `br xN` is one of two things, and the
+    /// value the register holds says which:
+    ///
+    /// - a value loaded from memory is an entry point, and the jump is a tail
+    ///   call to it. Where the function ends is known and only the callee is
+    ///   not, so this is not unresolved control flow. No callee name and no
+    ///   argument list is claimed.
+    /// - an address computed by arithmetic is a jump table: the target is one
+    ///   of this function's own blocks and nothing here says which. That is
+    ///   unresolved control flow, and so is a register no value was recovered
+    ///   for.
+    pub(super) fn emit_jump_out(&mut self, ins_target: &str, indent: usize) {
+        let target = normalize_target(ins_target);
+        if target.starts_with("0x") {
+            self.push_line(indent, &format!("return tailCall_{target}();"));
+            return;
+        }
+        let value = canonical_reg(&target).and_then(|reg| self.state.reg_values.get(&reg).cloned());
+        let Some(value) = value else {
+            self.unresolved_cf += 1;
+            self.push_line(indent, "// unresolved jump");
+            return;
+        };
+        let named_target = named_indirect_target(&target);
+        // The value as it is printed, or the register's name when the
+        // expression is too long to print.
+        let shown = match Self::capped_expr(&value) {
+            Some(value) => self.display_indirect_target_value(value),
+            None => named_target.clone(),
+        };
+        if is_address_arithmetic(&value) {
+            self.unresolved_cf += 1;
+            self.push_line(
+                indent,
+                &format!("// unresolved jump: computed target {shown}"),
+            );
+        } else {
+            self.push_line(
+                indent,
+                &format!("return tailCall({shown}); // indirect via: {named_target}"),
+            );
+        }
+    }
+
     pub(super) fn emit_call(&mut self, ins_target: &str, va: u64, indent: usize) {
         self.rendering_call = true;
         self.emit_call_body(ins_target, va, indent);
@@ -1124,4 +1171,38 @@ impl<'a> FuncEmitter<'a> {
         }
         None
     }
+}
+
+
+/// Whether a recovered value is the result of an addition, not a load.
+///
+/// The lifter prints an addition as `(a + b)` and a load as a field of its
+/// base, so a value that is one parenthesized sum from end to end was computed
+/// from two others. `(a + b).f8` loads from the sum and is not one.
+pub(super) fn is_address_arithmetic(value: &str) -> bool {
+    let Some(inner) = value
+        .trim()
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let mut depth = 0i32;
+    let mut top_level_sum = false;
+    for (index, byte) in inner.bytes().enumerate() {
+        match byte {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => {
+                depth -= 1;
+                // The outer pair closed before the end: `(a) + (b)` and
+                // `(a + b).f8 ...` are not one parenthesized expression.
+                if depth < 0 {
+                    return false;
+                }
+            }
+            b'+' if depth == 0 && inner[..index].ends_with(' ') => top_level_sum = true,
+            _ => {}
+        }
+    }
+    top_level_sum
 }
