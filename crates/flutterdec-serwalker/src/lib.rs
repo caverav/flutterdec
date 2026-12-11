@@ -20,13 +20,14 @@ use flutterdec_adapter::{AdapterInput, AdapterRegionInput};
 use flutterdec_loader::identity::SnapshotIdentity;
 use std::path::Path;
 
+use crate::profile_reader::profile::DataProfile;
 use crate::utils::get_snapshot_region;
 use crate::{
     constants::DART_3_11_1_SNAPSHOT_HASH,
     info_producer::{
         finish_model, produce_model_headers, produce_model_object_info, produce_model_object_pool,
     },
-    snapshot::{parse_data_snapshot, parse_instr_snapshot},
+    snapshot::{parse_data_snapshot, parse_instr_snapshot, parse_vm_data_snapshot, DataSnapshot},
     stream::Stream,
 };
 
@@ -58,6 +59,24 @@ pub fn walk_snapshot_and_produce_model(
     })
 }
 
+/// Parses the VM data region with the isolate's profile and attaches it to the
+/// isolate snapshot, so base references resolve. Every failure is an error: the
+/// region must be present, parse, and pass each cross-check of
+/// `DataSnapshot::attach_vm_snapshot`.
+fn resolve_base_objects(
+    regions: &[AdapterRegionInput<'_>],
+    profile: DataProfile,
+    isolate: &mut DataSnapshot,
+) -> anyhow::Result<()> {
+    let region = get_snapshot_region(regions, InputRegionName::VmData)
+        .context("the VM data region is required to resolve the isolate base objects")?;
+    let vm = parse_vm_data_snapshot(&mut Stream::new(region.bytes), Some(profile))
+        .context("parse the VM data snapshot")?;
+    isolate
+        .attach_vm_snapshot(vm)
+        .context("attach the VM data snapshot to the isolate snapshot")
+}
+
 pub fn walk_snapshot(adapter_input: &SnapshotInput<'_>) -> anyhow::Result<ProgramModel> {
     adapter_input.identity.exact_selection_key()?;
     anyhow::ensure!(
@@ -81,6 +100,8 @@ pub fn walk_snapshot(adapter_input: &SnapshotInput<'_>) -> anyhow::Result<Progra
         &profile_bytes,
         &adapter_input.identity.features.normalized,
     )?;
+    // The VM snapshot is read with the same profile.
+    let vm_profile = profile.clone();
     let mut program_model = produce_model_headers(adapter_input)?;
     let input_regions = adapter_input.regions;
 
@@ -100,10 +121,11 @@ pub fn walk_snapshot(adapter_input: &SnapshotInput<'_>) -> anyhow::Result<Progra
     // manually set it before passing the instructions produce_model_object_info
     // the core already determined it for us
 
-    //TO-DO: add vm snapshot deserialization
     isolate_instr_snapshot.image_va = isolate_instr_region.virtual_address.ok_or_else(|| {
         anyhow::anyhow!("Core didn't provide a virtual address for the instruction image!")
     })?;
+
+    resolve_base_objects(input_regions, vm_profile, &mut isolate_data_snapshot)?;
 
     produce_model_object_info(
         &mut program_model,

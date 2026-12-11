@@ -96,6 +96,7 @@ macro_rules! DECLARE_VARIABLE_LENGTH_CLUSTER {
             cid: Cid,
             is_immutable: bool,
             is_canonical: bool,
+            scope: $crate::snapshot::SnapshotScope,
             pub obj_count: u64,
 
             start_of_fill: usize,

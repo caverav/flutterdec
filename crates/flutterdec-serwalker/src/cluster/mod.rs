@@ -9,6 +9,7 @@ use crate::profile_reader::profile::{DataProfile, ProfileOperation, TargetType};
 use crate::profile_reader::profile_json_dictionary::*;
 use crate::raw_object::object_vocabulary::CoreObject;
 use crate::raw_object::*;
+use crate::snapshot::SnapshotScope;
 use crate::stream::Stream;
 use crate::DECLARE_FIXED_LENGTH_CLUSTER;
 use crate::DECLARE_VARIABLE_LENGTH_CLUSTER;
@@ -20,6 +21,7 @@ pub trait Cluster {
     fn cid(&self) -> Cid;
     fn first_ref_id(&self) -> u32;
     fn set_metadata(&mut self, tags: u32, cid: Cid, is_immutable: bool, is_canonical: bool);
+    fn set_snapshot_scope(&mut self, _scope: SnapshotScope) {}
     #[allow(dead_code)]
     fn is_fixed_len(&self) -> bool;
     fn read_alloc(
@@ -540,6 +542,9 @@ macro_rules! IMPLEMENT_PROFILED_CLUSTER {
                 self.is_immutable = is_immutable;
                 self.is_canonical = is_canonical;
             }
+            fn set_snapshot_scope(&mut self, scope: SnapshotScope) {
+                self.scope = scope;
+            }
             fn is_fixed_len(&self) -> bool {
                 $fixed
             }
@@ -676,6 +681,9 @@ macro_rules! IMPLEMENT_CUSTOM_PROFILED_CLUSTER {
                 self.cid = cid;
                 self.is_immutable = is_immutable;
                 self.is_canonical = is_canonical;
+            }
+            fn set_snapshot_scope(&mut self, scope: SnapshotScope) {
+                self.scope = scope;
             }
 
             fn is_fixed_len(&self) -> bool {
@@ -814,6 +822,7 @@ pub struct CodeCluster {
     cid: Cid,
     is_immutable: bool,
     is_canonical: bool,
+    scope: SnapshotScope,
     obj_count: u64,
     non_deferred_obj_count: u64,
     deferred_obj_count: u64,
@@ -1465,7 +1474,10 @@ IMPLEMENT_CUSTOM_PROFILED_CLUSTER!(
                 .._String::default()
             }));
         }
-        if cluster.is_canonical && _recipe.canonical_set_layout {
+        if cluster.is_canonical
+            && _recipe.canonical_set_layout
+            && cluster.scope == SnapshotScope::Isolate
+        {
             read_canonical_set_layout(cluster.obj_count, stream)?;
         }
     },
@@ -1565,6 +1577,55 @@ mod tests {
             ],
         )
         .unwrap()
+    }
+
+    fn canonical_string_alloc_bytes(with_canonical_set_layout: bool) -> Vec<u8> {
+        let mut bytes = leb_unsigned(2);
+        bytes.extend(leb_unsigned(2 << 1));
+        bytes.extend(leb_unsigned(1 << 1));
+        if with_canonical_set_layout {
+            bytes.extend(leb_unsigned(4)); // table length
+            bytes.extend(leb_unsigned(1)); // first element
+            bytes.extend(leb_unsigned(2)); // one gap, for the second element
+        }
+        bytes
+    }
+
+    fn read_canonical_string_alloc(
+        scope: SnapshotScope,
+        bytes: &[u8],
+    ) -> (anyhow::Result<usize>, Stream<'_>) {
+        let mut cluster = _StringCluster::default();
+        cluster.set_metadata(0, 92, false, true);
+        cluster.set_snapshot_scope(scope);
+        let mut stream = Stream::new(bytes);
+        let result = cluster.read_alloc(&mut 1, &mut stream, &dart_3_5_profile());
+        (result, stream)
+    }
+
+    #[test]
+    fn an_isolate_canonical_string_cluster_reads_its_canonical_set_layout() {
+        let mut bytes = canonical_string_alloc_bytes(true);
+        bytes.push(0x5a);
+        let (result, mut stream) = read_canonical_string_alloc(SnapshotScope::Isolate, &bytes);
+        result.unwrap();
+        assert_eq!(stream.read_byte().unwrap(), 0x5a);
+    }
+
+    #[test]
+    fn a_vm_canonical_string_cluster_has_no_canonical_set_layout() {
+        let mut bytes = canonical_string_alloc_bytes(false);
+        bytes.push(0x5a);
+        let (result, mut stream) = read_canonical_string_alloc(SnapshotScope::Vm, &bytes);
+        result.unwrap();
+        assert_eq!(stream.read_byte().unwrap(), 0x5a);
+    }
+
+    #[test]
+    fn an_isolate_canonical_string_cluster_without_the_layout_is_rejected() {
+        let bytes = canonical_string_alloc_bytes(false);
+        let (result, _) = read_canonical_string_alloc(SnapshotScope::Isolate, &bytes);
+        assert!(result.is_err());
     }
 
     #[test]
