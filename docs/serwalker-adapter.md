@@ -117,6 +117,35 @@ VM snapshot's `num_objects`. There is no model without it: with the base
 references unresolved, thousands of classes and functions on the fixture would
 have no name.
 
+## Code bodies without a Function
+
+A `Function` record in the model is a code body. The root unit's Code cluster holds
+bodies that no `Function` object owns, and calls into them would print as bare
+addresses. Serwalker reports two kinds, because only these have a name in the
+snapshot:
+
+- ObjectStore stubs. A Code object that a field of the isolate ObjectStore
+  references (74 on the fixture) gets the name of that field, as the profile
+  spells it, with `derived` provenance and no owner. The fields are chosen by what
+  they reference, not by their name. If two fields reference the same Code, the
+  record has no name, and `serwalker.function.<id>` lists the fields.
+- Allocation stubs. A Code object whose owner is a `Class` is that class's
+  allocation stub (6,374 on the fixture). It is named `allocate_<class name>` with
+  `derived` provenance, and the class is its owner. A class that the model does not
+  have gives a record with no name and no owner.
+
+A Code object that an ObjectStore field references and a `Class` owns has two
+sources that disagree on what it is. The record has no name, and
+`serwalker.function.<id>` lists the fields and the owner.
+
+The record id is the Code object's reference ID, which cannot be a Function
+object's. Code that a Function record already reports is not reported twice, and
+deferred Code has no instructions in this unit.
+
+The other Code objects have no name in the snapshot and are not reported: 964 owned
+by a `Type`, 5 owned by an object of class 50 (`record_type` in the profile), and
+13 with a null owner that no ObjectStore field references.
+
 ## Real snapshot regression tests
 
 Two tests parse a real FullAOT snapshot and stay `#[ignore]` in a normal

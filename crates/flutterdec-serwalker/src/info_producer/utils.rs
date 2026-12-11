@@ -1,4 +1,5 @@
 use crate::raw_object::_String;
+use crate::raw_object::{Class, PatchClass};
 use crate::snapshot::DataSnapshot;
 use crate::utils::SnapshotObject;
 
@@ -46,6 +47,17 @@ pub(super) fn find_string_by_id(snapshot: &DataSnapshot, id: u32) -> anyhow::Res
     let string = find_object_by_id::<_String>(snapshot, id)?;
     String::from_utf16(&string.code_units)
         .map_err(|error| anyhow::anyhow!("String reference ID {id} contains {error}"))
+}
+
+/// The class a member (a Function or a Field) belongs to. Its `owner` is a Class,
+/// or a PatchClass that wraps one.
+pub(super) fn find_owner_class(snapshot: &DataSnapshot, owner: u32) -> Option<&Class> {
+    find_object_by_id::<Class>(snapshot, owner)
+        .ok()
+        .or_else(|| {
+            let patch_class = find_object_by_id::<PatchClass>(snapshot, owner).ok()?;
+            find_object_by_id::<Class>(snapshot, patch_class.wrapped_class).ok()
+        })
 }
 
 #[cfg(test)]

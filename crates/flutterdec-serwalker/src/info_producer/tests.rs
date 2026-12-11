@@ -15,7 +15,7 @@ use crate::raw_object::{
     _String,
 };
 use flutterdec_adapter::model::{
-    Capabilities, CapabilityLevel, ClassId, FunctionId, InputRegionName, LibraryId,
+    Capabilities, CapabilityLevel, ClassId, FunctionId, InputRegionName, LibraryId, Name,
     ObjectPool as ModelObjectPool, ObservedInput, PoolEntryKind, PoolIndexSpace, Producer,
     ProducerTrust, ProgramModel, Provenance, MODEL_VERSION,
 };
@@ -33,9 +33,15 @@ use crate::snapshot::tests::{
 use flutterdec_adapter::model::{DiagnosticCode, DiagnosticSeverity};
 
 fn empty_model() -> ProgramModel {
+    empty_model_with_image(32)
+}
+
+/// A model whose instruction region is `image_size` bytes at 0x1000.
+fn empty_model_with_image(image_size: u64) -> ProgramModel {
+    let image = vec![0; usize::try_from(image_size).unwrap()];
     let regions = [AdapterRegionInput {
         region: InputRegionName::IsolateInstructions,
-        bytes: &[0; 32],
+        bytes: &image,
         virtual_address: Some(0x1000),
     }];
     ProgramModel {
@@ -82,6 +88,20 @@ fn validate_model(model: &ProgramModel) {
 }
 
 fn fixture() -> (DataSnapshot, InstructionsSnapshot) {
+    fixture_with(&[0], &[0], &[])
+}
+
+/// The fixture with its own Code objects: `owners` are the owner reference IDs of
+/// the non-deferred Code objects (reference IDs 70, 71, ...), `deferred_owners`
+/// those of the deferred ones after them, each below 128. Non-deferred Code `i`
+/// starts at offset `16 + 16 * i` of the instruction image and is 16 bytes long.
+/// `slots` are ObjectStore fields after the global pool, with the reference they
+/// hold. The Functions take the Code of instruction-table entries 1, 1 and 2.
+fn fixture_with(
+    owners: &[u8],
+    deferred_owners: &[u8],
+    slots: &[(&str, u8)],
+) -> (DataSnapshot, InstructionsSnapshot) {
     let mut profile = DataProfile::default();
     for kind in [
         ClassKind::_String,
@@ -99,18 +119,24 @@ fn fixture() -> (DataSnapshot, InstructionsSnapshot) {
         CODE.into(),
         json!({
             (READ_ALLOC): { (HANDLER): CODE, (FOR_EACH): [] },
-            (READ_FILL): { (HANDLER): CODE, (FOR_EACH): [] }
+            (READ_FILL): { (HANDLER): CODE, (FOR_EACH): [
+                {"operation": "core", "target": "owner", "codec": "ref_id"}
+            ] }
         }),
     );
+    let object_store_fields: Vec<&str> = [GLOBAL_OBJECT_POOL]
+        .into_iter()
+        .chain(slots.iter().map(|(name, _)| *name))
+        .collect();
     profile.parsing_operations.insert(
         OBJECT_STORE.into(),
         json!({
-            (READ_FILL): { (FOR_EACH): [GLOBAL_OBJECT_POOL] }
+            (READ_FILL): { (FOR_EACH): object_store_fields }
         }),
     );
     let mut snapshot = DataSnapshot {
         data_profile: profile,
-        instr_table_len: 1,
+        instr_table_len: owners.len(),
         ..Default::default()
     };
     let mut insert = |kind: ClassKind, mut cluster: Box<dyn Cluster>| {
@@ -185,7 +211,17 @@ fn fixture() -> (DataSnapshot, InstructionsSnapshot) {
     }));
     insert(ClassKind::Type, Box::new(types));
     let mut code = CodeCluster::default();
-    let mut code_bytes = Stream::new(&[0x81, 0x81, 0x80]);
+    // counts, then the payload info and owner of each non-deferred Code, then the
+    // owner of each deferred one
+    let mut bytes = vec![
+        0x80 | owners.len() as u8,
+        0x80 | deferred_owners.len() as u8,
+    ];
+    for owner in owners {
+        bytes.extend([0x80, 0x80 | owner]);
+    }
+    bytes.extend(deferred_owners.iter().map(|owner| 0x80 | owner));
+    let mut code_bytes = Stream::new(&bytes);
     code.read_alloc(&mut 70, &mut code_bytes, &snapshot.data_profile)
         .unwrap();
     code.read_fill(&mut code_bytes, &snapshot.data_profile)
@@ -247,8 +283,13 @@ fn fixture() -> (DataSnapshot, InstructionsSnapshot) {
         .cluster_order
         .sort_by_key(|key| snapshot.clusters[key].first_ref_id());
     snapshot.build_class_table().unwrap();
-    let object_store =
-        ObjectStore::read(&mut Stream::new(&[0xda]), &snapshot.data_profile).unwrap();
+    let mut object_store_bytes = vec![0xda];
+    object_store_bytes.extend(slots.iter().map(|(_, reference)| 0x80 | reference));
+    let object_store = ObjectStore::read(
+        &mut Stream::new(&object_store_bytes),
+        &snapshot.data_profile,
+    )
+    .unwrap();
     snapshot.roots = ProgramRoots::new(
         object_store,
         FieldTable::default(),
@@ -257,14 +298,19 @@ fn fixture() -> (DataSnapshot, InstructionsSnapshot) {
     );
     let mut table = Vec::new();
     table.extend_from_slice(&0u64.to_le_bytes()); // OneByteString tags
-    table.extend_from_slice(&24u64.to_le_bytes()); // header + one entry
-    for word in [0u32, 1, 0, 0, 16, 0] {
+    table.extend_from_slice(&(16 + 8 * owners.len() as u64).to_le_bytes()); // header + entries
+    let mut words = vec![0u32, owners.len() as u32, 0, 0];
+    for index in 0..owners.len() as u32 {
+        words.extend([16 + 16 * index, 0]);
+    }
+    for word in words {
         table.extend_from_slice(&word.to_le_bytes());
     }
     snapshot.instruction_table = parse_instr_table_from_rodata(&mut Stream::new(&table)).unwrap();
     snapshot.resolve_entrypoints().unwrap();
+    let image_size = 16 + 16 * owners.len() as u64;
     let mut instructions =
-        parse_instr_snapshot(&mut Stream::new(&32u64.to_le_bytes()), &mut snapshot).unwrap();
+        parse_instr_snapshot(&mut Stream::new(&image_size.to_le_bytes()), &mut snapshot).unwrap();
     instructions.image_va = 0x1000;
     (snapshot, instructions)
 }
@@ -844,6 +890,208 @@ fn v4_real_snapshot_round_trips_and_passes_host_validation() {
         model.classes.len(),
         model.functions.len(),
         model.object_pool.entries.len()
+    );
+}
+
+// Code bodies that no Function owns
+
+/// Code reference IDs 70..=78 are non-deferred, 79 is deferred. Strings, classes
+/// and functions are the default fixture's: class 40 is `Child` (CID 301), 41 is
+/// `Parent` (CID 300) and 42 has a name that does not resolve (CID 302).
+fn stub_fixture() -> (DataSnapshot, InstructionsSnapshot) {
+    stub_fixture_with_slots(&[
+        ("claimed_stub", 70),
+        ("alpha_stub", 72),
+        ("beta_stub", 73),
+        ("gamma_stub", 73),
+        ("null_stub", 1),
+        ("class_slot", 40),
+        ("dispatch_thunk", 77),
+        ("shared_slot", 78),
+        ("deferred_stub", 79),
+    ])
+}
+
+/// The Code objects of [`stub_fixture`] under other ObjectStore slots.
+fn stub_fixture_with_slots(slots: &[(&str, u8)]) -> (DataSnapshot, InstructionsSnapshot) {
+    fixture_with(
+        &[
+            80, // 70: the code of Functions 80 and 81
+            80, // 71: the code of Function 82
+            1,  // 72: null owner, named by one slot
+            1,  // 73: null owner, named by two slots
+            40, // 74: allocation stub of Child
+            42, // 75: allocation stub of a class the model does not have
+            60, // 76: owned by a Type
+            1,  // 77: null owner, named by a slot that is not called *_stub
+            41, // 78: allocation stub of Parent that a slot names too
+        ],
+        &[40], // 79: deferred, owned by Child
+        slots,
+    )
+}
+
+fn stub_model() -> ProgramModel {
+    let (snapshot, instructions) = stub_fixture();
+    let mut model = empty_model_with_image(instructions.image_size);
+    produce_model_object_info(&mut model, &snapshot, &instructions).unwrap();
+    finish_model(&mut model);
+    validate_model(&model);
+    model
+}
+
+#[test]
+fn code_that_no_function_owns_is_reported_only_when_the_snapshot_names_it() {
+    let model = stub_model();
+    let ids: Vec<u32> = model
+        .functions
+        .iter()
+        .map(|function| function.id.0)
+        .collect();
+    // 70 and 71 are the code of Functions, 76 is a Type's, 79 is deferred
+    assert_eq!(ids, [72, 73, 74, 75, 77, 78, 80, 81, 82]);
+}
+
+#[test]
+fn an_object_store_slot_names_the_code_it_references_whatever_the_slot_is_called() {
+    let model = stub_model();
+    for (id, slot) in [(72, "alpha_stub"), (77, "dispatch_thunk")] {
+        let stub = model.function(FunctionId(id)).unwrap();
+        // the label is the profile's, not a string of the snapshot
+        assert_eq!(
+            stub.name,
+            Some(Name {
+                text: slot.into(),
+                provenance: Provenance::Derived,
+                confidence: None
+            })
+        );
+        assert_eq!(stub.owner, None);
+        assert_eq!(stub.provenance, Provenance::Derived);
+        assert!(!model
+            .extensions
+            .contains_key(&format!("serwalker.function.{id}")));
+    }
+    let stub = model.function(FunctionId(72)).unwrap();
+    assert_eq!(stub.code.start_va, 0x1000 + 16 + 16 * 2);
+    assert_eq!(stub.code.size, 16);
+    assert_eq!(stub.code_section_va, 0x1000);
+}
+
+#[test]
+fn a_code_that_two_object_store_slots_reference_has_no_name_and_lists_both() {
+    let model = stub_model();
+    let stub = model.function(FunctionId(73)).unwrap();
+    assert!(stub.name.is_none());
+    assert!(stub.owner.is_none());
+    assert_eq!(
+        model.extensions["serwalker.function.73"]["object_store_slots"],
+        json!(["beta_stub", "gamma_stub"])
+    );
+}
+
+#[test]
+fn a_code_owned_by_a_class_is_that_classs_allocation_stub() {
+    let model = stub_model();
+    let stub = model.function(FunctionId(74)).unwrap();
+    assert_eq!(stub.name_text(), Some("allocate_Child"));
+    assert_eq!(stub.name.as_ref().unwrap().provenance, Provenance::Derived);
+    assert_eq!(stub.name.as_ref().unwrap().confidence, None);
+    assert_eq!(stub.owner, Some(ClassId(301)));
+    assert_eq!(stub.provenance, Provenance::Derived);
+    assert_eq!(stub.code.start_va, 0x1000 + 16 + 16 * 4);
+    assert_eq!(stub.code.size, 16);
+}
+
+#[test]
+fn an_allocation_stub_of_a_class_the_model_does_not_have_has_no_name_and_no_owner() {
+    let model = stub_model();
+    assert!(model.class(ClassId(302)).is_none());
+    let stub = model.function(FunctionId(75)).unwrap();
+    assert!(stub.name.is_none());
+    assert!(stub.owner.is_none());
+    let extension = &model.extensions["serwalker.function.75"];
+    assert_eq!(extension["owner_ref_id"], 42);
+    assert_eq!(extension["owner_class_cid"], 302);
+}
+
+#[test]
+fn a_code_that_a_slot_and_a_class_both_name_has_no_name() {
+    let model = stub_model();
+    let stub = model.function(FunctionId(78)).unwrap();
+    assert!(stub.name.is_none());
+    // the class is evidence for the owner, not for the name
+    assert_eq!(stub.owner, Some(ClassId(300)));
+    assert_eq!(
+        model.extensions["serwalker.function.78"]["object_store_slots"],
+        json!(["shared_slot"])
+    );
+}
+
+#[test]
+fn a_class_owned_code_that_any_slot_references_has_no_name() {
+    let (snapshot, instructions) =
+        stub_fixture_with_slots(&[("first_slot", 74), ("second_slot", 74), ("lone_slot", 75)]);
+    let mut model = empty_model_with_image(instructions.image_size);
+    produce_model_object_info(&mut model, &snapshot, &instructions).unwrap();
+    finish_model(&mut model);
+    validate_model(&model);
+
+    // two slots do not cancel out and leave the class to name it
+    let stub = model.function(FunctionId(74)).unwrap();
+    assert!(stub.name.is_none());
+    assert_eq!(stub.owner, Some(ClassId(301)));
+    assert_eq!(
+        model.extensions["serwalker.function.74"]["object_store_slots"],
+        json!(["first_slot", "second_slot"])
+    );
+
+    // a class the model does not have still disputes the slot's name
+    let stub = model.function(FunctionId(75)).unwrap();
+    assert!(stub.name.is_none());
+    assert!(stub.owner.is_none());
+    let extension = &model.extensions["serwalker.function.75"];
+    assert_eq!(extension["owner_class_cid"], 302);
+    assert_eq!(extension["object_store_slots"], json!(["lone_slot"]));
+}
+
+#[test]
+fn a_code_that_a_function_claims_is_not_reported_a_second_time() {
+    let model = stub_model();
+    // Code 70 is also referenced by the slot `claimed_stub`; Function 80 owns it
+    assert!(model.function(FunctionId(70)).is_none());
+    assert!(model.function(FunctionId(71)).is_none());
+    assert_eq!(
+        model.function(FunctionId(80)).unwrap().name_text(),
+        Some("run")
+    );
+    let claimed: Vec<_> = model
+        .functions
+        .iter()
+        .filter(|function| function.code.start_va == 0x1000 + 16)
+        .collect();
+    assert_eq!(claimed.len(), 2, "only Functions 80 and 81 report Code 70");
+    assert!(model
+        .functions
+        .iter()
+        .all(|function| function.name_text() != Some("claimed_stub")));
+}
+
+#[test]
+fn a_code_that_collides_with_a_function_reference_id_is_rejected() {
+    let (mut snapshot, instructions) = stub_fixture();
+    // Function 80 now sits where the Code object 72 is numbered
+    snapshot
+        .get_cluster_mut::<FunctionCluster>(ClassKind::Function)
+        .unwrap()
+        .first_ref_id = 72;
+    let mut model = empty_model_with_image(instructions.image_size);
+    let error = produce_model_object_info(&mut model, &snapshot, &instructions)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("is also a Function object reference ID"),
+        "unexpected error {error}"
     );
 }
 
