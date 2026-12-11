@@ -44,7 +44,7 @@
         }
     }
 
-    fn fun(
+    pub(super) fn fun(
         id: u32,
         name: Option<Name>,
         owner: Option<u32>,
@@ -93,7 +93,7 @@
         }
     }
 
-    fn ordinal_pool(entries: Vec<PoolEntry>) -> ObjectPool {
+    pub(super) fn ordinal_pool(entries: Vec<PoolEntry>) -> ObjectPool {
         ObjectPool {
             index_space: PoolIndexSpace::Ordinal,
             geometry: None,
@@ -137,7 +137,7 @@
         hints
     }
 
-    fn test_model(
+    pub(super) fn test_model(
         libraries: Vec<Library>,
         classes: Vec<Class>,
         functions_with_codes: Vec<(Function, Code)>,
