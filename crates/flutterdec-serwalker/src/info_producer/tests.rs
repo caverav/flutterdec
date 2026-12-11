@@ -1,4 +1,5 @@
 use super::*;
+use crate::cluster::FieldCluster;
 use crate::cluster::{
     FunctionCluster, LibraryCluster, ObjectPoolCluster, PatchClassCluster, TypeCluster,
     _StringCluster,
@@ -10,6 +11,7 @@ use crate::profile_reader::profile_json_dictionary::{
     CODE, FOR_EACH, GLOBAL_OBJECT_POOL, HANDLER, OBJECT_STORE, READ_ALLOC, READ_FILL,
 };
 use crate::program_roots::structs::{DispatchTable, FieldTable, ObjectStore};
+use crate::raw_object::Field;
 use crate::raw_object::{
     Class, Function, Library, ObjectPool, ObjectPoolEntry, ObjectPoolEntryValue, PatchClass, Type,
     _String,
@@ -110,6 +112,7 @@ fn fixture_with(
         ClassKind::Type,
         ClassKind::Code,
         ClassKind::Function,
+        ClassKind::Field,
         ClassKind::ObjectPool,
     ] {
         profile.class_kind_to_cid.insert(kind, kind as u32);
@@ -1095,6 +1098,147 @@ fn a_code_that_collides_with_a_function_reference_id_is_rejected() {
     );
 }
 
+// Field pool entries
+
+/// Adds `cluster` for `kind` to the snapshot and keeps the clusters in numbering order.
+fn add_cluster(snapshot: &mut DataSnapshot, kind: ClassKind, mut cluster: Box<dyn Cluster>) {
+    cluster.set_metadata(0, kind as u32, false, false);
+    snapshot.clusters.insert((kind as u32) << 2, cluster);
+    snapshot.cluster_order = snapshot.clusters.keys().copied().collect();
+    snapshot
+        .cluster_order
+        .sort_by_key(|key| snapshot.clusters[key].first_ref_id());
+}
+
+/// The default fixture plus the top-level class `::` (CID 303, reference ID 43),
+/// a PatchClass (reference ID 100) that wraps Child, and six Fields (110..=115),
+/// as the six entries of its object pool.
+fn field_pool_model() -> ProgramModel {
+    let (mut snapshot, instructions) = fixture();
+    snapshot
+        .get_cluster_mut::<_StringCluster>(ClassKind::_String)
+        .unwrap()
+        .objs
+        .push(Box::new(_String {
+            code_units: "::".encode_utf16().collect(),
+            internal_str: "::".into(),
+            ..Default::default()
+        }));
+    snapshot
+        .get_cluster_mut::<ClassCluster>(ClassKind::Class)
+        .unwrap()
+        .objs
+        .push(Box::new(Class {
+            id: 303,
+            name: 17,
+            library: 30,
+            super_type: 1,
+            ..Default::default()
+        }));
+    let patch_cid: u32 = 600;
+    snapshot
+        .data_profile
+        .class_kind_to_cid
+        .insert(ClassKind::PatchClass, patch_cid);
+    snapshot
+        .data_profile
+        .cid_map
+        .insert(patch_cid, ClassKind::PatchClass);
+    let mut patch_classes = PatchClassCluster::default();
+    patch_classes.first_ref_id = 100;
+    patch_classes.objs = vec![Box::new(PatchClass {
+        wrapped_class: 40,
+        ..Default::default()
+    })];
+    patch_classes.set_metadata(0, patch_cid, false, false);
+    snapshot
+        .clusters
+        .insert(patch_cid << 2, Box::new(patch_classes));
+    let mut fields = FieldCluster::default();
+    fields.first_ref_id = 110;
+    // (name, owner): `run` in Child, in `::`, in a PatchClass of Child, with a null
+    // owner and with an owner whose name does not resolve; then a name that
+    // does not resolve
+    fields.objs = [(14, 40), (14, 43), (14, 100), (14, 1), (14, 42), (1, 40)]
+        .into_iter()
+        .map(|(name, owner)| {
+            Box::new(Field {
+                name,
+                owner,
+                ..Default::default()
+            })
+        })
+        .collect();
+    add_cluster(&mut snapshot, ClassKind::Field, Box::new(fields));
+    snapshot.cluster_order.push(patch_cid << 2);
+    snapshot
+        .cluster_order
+        .sort_by_key(|key| snapshot.clusters[key].first_ref_id());
+    snapshot.build_class_table().unwrap();
+    let pool = snapshot
+        .get_cluster_mut::<ObjectPoolCluster>(ClassKind::ObjectPool)
+        .unwrap();
+    let references: Vec<u32> = (110..=115).collect();
+    pool.objs[0].length = references.len();
+    pool.objs[0].entries = references
+        .into_iter()
+        .map(|reference_id| ObjectPoolEntry {
+            entry_bits: 0,
+            value: ObjectPoolEntryValue::TaggedObjectRef(reference_id),
+            extra_properties: Default::default(),
+        })
+        .collect();
+
+    let mut model = empty_model();
+    produce_model_object_pool(&mut model, &snapshot, &instructions).unwrap();
+    finish_model(&mut model);
+    validate_model(&model);
+    model
+}
+
+#[test]
+fn a_field_pool_entry_shows_its_class_and_name_not_its_reference_id() {
+    let model = field_pool_model();
+    let entries = &model.object_pool.entries;
+    for (index, value) in [(0, "Child.run"), (2, "Child.run")] {
+        assert_eq!(entries[index].kind, PoolEntryKind::Field, "entry {index}");
+        assert_eq!(
+            entries[index].value.as_deref(),
+            Some(value),
+            "entry {index}"
+        );
+        assert_eq!(entries[index].provenance, Provenance::Exact);
+        assert_eq!(entries[index].target_va, None);
+    }
+}
+
+#[test]
+fn a_top_level_field_or_one_with_an_unresolved_owner_shows_its_bare_name() {
+    let model = field_pool_model();
+    let entries = &model.object_pool.entries;
+    // the owner is `::`, a null, and a class whose name does not resolve
+    for index in [1, 3, 4] {
+        assert_eq!(entries[index].kind, PoolEntryKind::Field, "entry {index}");
+        assert_eq!(
+            entries[index].value.as_deref(),
+            Some("run"),
+            "entry {index}"
+        );
+    }
+}
+
+#[test]
+fn a_field_whose_name_does_not_resolve_is_undecoded() {
+    let model = field_pool_model();
+    let entry = &model.object_pool.entries[5];
+    assert_eq!(entry.kind, PoolEntryKind::Undecoded);
+    assert!(entry.value.is_none());
+    assert_eq!(
+        model.extensions["serwalker.pool.5"]["cid"],
+        ClassKind::Field as u32
+    );
+}
+
 // VM data snapshot as the source of the isolate's base objects
 
 fn isolate_on_vm_of_two_strings() -> DataSnapshot {
@@ -1340,4 +1484,100 @@ fn v4_real_snapshot_without_the_vm_region_is_rejected() {
             && error.contains("The vm_data stream was not found!"),
         "unexpected error {error}"
     );
+}
+
+/// Counts measured on the pinned LocalSend 1.17.0 fixture (Dart 3.5).
+#[test]
+#[ignore = "requires SERWALKER_TEST_LIBAPP and SERWALKER_TEST_PROFILE"]
+fn v4_real_snapshot_reports_code_stubs_and_names_field_pool_entries() {
+    let model = walk_real_snapshot(true).unwrap();
+    let at = |va: u64| {
+        let mut found = model.functions.iter().filter(|f| f.code.start_va == va);
+        let function = found
+            .next()
+            .unwrap_or_else(|| panic!("no record at {va:#x}"));
+        assert!(found.next().is_none(), "two records at {va:#x}");
+        function
+    };
+
+    // Dart functions have an exact name and an owner. The other records are the
+    // code that no Function owns: 74 ObjectStore stubs (no owner) and 6,374
+    // allocation stubs (an owner). 964 Type-owned, 5 cid-50-owned and 13 more
+    // null-owner Code objects that no slot references have no name in the
+    // snapshot and are not reported.
+    let is_derived = |function: &&flutterdec_adapter::model::Function| {
+        function.name.as_ref().map(|name| name.provenance) == Some(Provenance::Derived)
+    };
+    let derived: Vec<_> = model.functions.iter().filter(is_derived).collect();
+    let object_store_stubs: Vec<_> = derived.iter().filter(|f| f.owner.is_none()).collect();
+    let allocation_stubs: Vec<_> = derived.iter().filter(|f| f.owner.is_some()).collect();
+    assert_eq!(object_store_stubs.len(), 74);
+    assert_eq!(allocation_stubs.len(), 6374);
+    assert_eq!(model.functions.len(), 44991 + 74 + 6374);
+    assert!(model
+        .functions
+        .iter()
+        .all(|function| function.name.is_some()));
+    assert!(allocation_stubs
+        .iter()
+        .all(|stub| stub.name_text().unwrap().starts_with("allocate_")));
+    assert!(
+        !model
+            .extensions
+            .keys()
+            .any(|key| key.starts_with("serwalker.function.")),
+        "every record resolved its name and owner"
+    );
+
+    let array_stub = at(0xd51b44);
+    assert_eq!(array_stub.name_text(), Some("allocate_array_stub"));
+    assert_eq!(array_stub.owner, None);
+
+    let sized_box = at(0x65d2c4);
+    assert_eq!(sized_box.name_text(), Some("allocate_SizedBox"));
+    assert_eq!(
+        sized_box.name.as_ref().unwrap().provenance,
+        Provenance::Derived
+    );
+    assert_eq!(
+        model.class(sized_box.owner.unwrap()).unwrap().name,
+        "SizedBox"
+    );
+
+    let barrier = at(0xd50244);
+    assert_eq!(barrier.name_text(), Some("write_barrier_wrappers_stub"));
+    assert_eq!(barrier.code.size, 0x280);
+    assert_eq!(barrier.owner, None);
+
+    // Field pool entries name the field, not its reference ID.
+    let fields: Vec<_> = model
+        .object_pool
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == PoolEntryKind::Field)
+        .collect();
+    assert_eq!(fields.len(), 4620);
+    assert_eq!(
+        fields
+            .iter()
+            .filter(|entry| entry.value.as_ref().unwrap().contains('.'))
+            .count(),
+        4413,
+        "qualified `<class>.<field>` names; the other 207 are bare"
+    );
+    assert!(fields.iter().all(|entry| {
+        let value = entry.value.as_deref().unwrap();
+        !value.is_empty() && !value.bytes().all(|byte| byte.is_ascii_digit())
+    }));
+    assert!(model
+        .object_pool
+        .entries
+        .iter()
+        .all(|entry| entry.kind != PoolEntryKind::Undecoded
+            || model.extensions[&format!("serwalker.pool.{}", entry.index)]["cid"]
+                != ClassKind::Field as u32));
+    let entry = &model.object_pool.entries[1101];
+    assert_eq!(entry.kind, PoolEntryKind::Field);
+    assert_eq!(entry.value.as_deref(), Some("LocaleSettings.instance"));
+    assert_eq!(entry.provenance, Provenance::Exact);
 }

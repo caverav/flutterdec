@@ -146,11 +146,17 @@ The other Code objects have no name in the snapshot and are not reported: 964 ow
 by a `Type`, 5 owned by an object of class 50 (`record_type` in the profile), and
 13 with a null owner that no ObjectStore field references.
 
+A `Field` object pool entry shows the field's name: `<class>.<field>`, or only the
+field name for a top-level field (its class is named `::`) and when the owner does
+not resolve to a named class. A field whose own name does not resolve is
+`undecoded`.
+
 ## Real snapshot regression tests
 
-Two tests parse a real FullAOT snapshot and stay `#[ignore]` in a normal
+Five tests (one in `protocol_adapter` and the four `v4_real_snapshot_*` library
+tests) parse a real FullAOT snapshot and stay `#[ignore]` in a normal
 `cargo test` run because the fixture is an external app binary. Fetch the pinned
-LocalSend 1.17.0 arm64 fixture and run both tests with:
+LocalSend 1.17.0 arm64 fixture and run them with:
 
 ```sh
 libapp="$(./scripts/fetch-real-snapshot.sh)"
@@ -158,8 +164,7 @@ export SERWALKER_TEST_LIBAPP="$libapp"
 export SERWALKER_TEST_PROFILE="$PWD/data/serwalker_profiles/profile_80a49c71_compr_arm64.json"
 
 cargo test -p flutterdec-serwalker --test protocol_adapter -- --ignored
-cargo test -p flutterdec-serwalker --lib \
-  v4_real_snapshot_round_trips_and_passes_host_validation -- --ignored
+cargo test -p flutterdec-serwalker --lib v4_real_snapshot -- --ignored
 ```
 
 The `Real Snapshot` CI job runs the same fixture on Linux. The download script

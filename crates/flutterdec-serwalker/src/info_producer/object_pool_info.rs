@@ -4,8 +4,29 @@ use flutterdec_adapter::model::{
 };
 use serde_json::json;
 
+use crate::info_producer::utils::{find_owner_class, find_string_by_id};
 use crate::raw_object::{Class, Code, Field, Mint, ObjectPool, ObjectPoolEntryValue, _String};
 use crate::snapshot::{DataSnapshot, InstructionsSnapshot};
+
+/// The name of the class that holds the top-level members of a library.
+const TOP_LEVEL_CLASS_NAME: &str = "::";
+
+/// What a Field pool entry shows: `<class>.<field>` for a member of a named class
+/// and the bare field name for a top-level field, or when the owner does not
+/// resolve to a named class. `None` when the field's own name does not resolve:
+/// no name is better than the field's reference ID, which is not one.
+fn field_pool_value(snapshot: &DataSnapshot, field: &Field) -> Option<String> {
+    let name = find_string_by_id(snapshot, field.name)
+        .ok()
+        .filter(|name| !name.trim().is_empty())?;
+    let owner_name = find_owner_class(snapshot, field.owner)
+        .and_then(|class| find_string_by_id(snapshot, class.name).ok())
+        .filter(|owner| !owner.trim().is_empty() && owner != TOP_LEVEL_CLASS_NAME);
+    Some(match owner_name {
+        Some(owner) => format!("{owner}.{name}"),
+        None => name,
+    })
+}
 
 fn append_escaped_text(output: &mut String, text: &str) -> serde_json::Result<()> {
     let quoted = serde_json::to_string(text)?;
@@ -71,8 +92,11 @@ fn tagged_object_value(
     if let Some(class) = object.downcast_ref::<Class>() {
         return Ok((PoolEntryKind::Class, Some(class.id.to_string()), None));
     }
-    if object.is::<Field>() {
-        return Ok((PoolEntryKind::Field, Some(reference_id.to_string()), None));
+    if let Some(field) = object.downcast_ref::<Field>() {
+        return Ok(match field_pool_value(snapshot, field) {
+            Some(name) => (PoolEntryKind::Field, Some(name), None),
+            None => undecoded,
+        });
     }
     if let Some(code) = object.downcast_ref::<Code>() {
         if code.entry_point != u64::MAX {
