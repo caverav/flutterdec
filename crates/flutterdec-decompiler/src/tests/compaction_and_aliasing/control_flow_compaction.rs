@@ -406,3 +406,54 @@ fn rewrites_return_then_continue_range_pattern() {
         "upper tail return branch should remain:\n{out}"
     );
 }
+
+/// A block finder returns the opening line itself when the braces on that line
+/// balance. The nested-`if` merge then walks from the line after the opening
+/// one to the block end, which is a walk backwards: it has to be empty, not a
+/// slice whose start is past its end.
+#[test]
+fn an_if_line_whose_braces_balance_does_not_panic_the_nested_if_merge() {
+    let ir = FunctionIr {
+        function_id: 23,
+        name: "balancedIf".to_string(),
+        entry_va: 0xf800,
+        blocks: Vec::new(),
+    };
+    let symbols = HashMap::new();
+
+    // The outer `if` closes on its own line.
+    let mut outer = FuncEmitter::new(&ir, &symbols);
+    outer.lines = vec![
+        "dynamic balancedIf(dynamic arg0, dynamic arg1) {".to_string(),
+        "  if (arg0 == pool[3 }]) {".to_string(),
+        "    return arg1;".to_string(),
+        "  }".to_string(),
+        "  return null;".to_string(),
+        "}".to_string(),
+    ];
+    assert_eq!(FuncEmitter::find_block_end(&outer.lines, 1), Some(1));
+    outer.compact_lines();
+    let out = outer.lines.join("\n");
+    assert!(
+        out.contains("if (arg0 == pool[3 }]) {"),
+        "the line no rule understands should be left alone:\n{out}"
+    );
+
+    // The inner `if` closes on its own line and has no body.
+    let mut inner = FuncEmitter::new(&ir, &symbols);
+    inner.lines = vec![
+        "dynamic balancedIf(dynamic arg0, dynamic arg1) {".to_string(),
+        "  if (arg0 == null) {".to_string(),
+        "    if (arg1 == pool[3 }]) {".to_string(),
+        "  }".to_string(),
+        "  return null;".to_string(),
+        "}".to_string(),
+    ];
+    assert_eq!(FuncEmitter::find_block_end(&inner.lines, 2), Some(2));
+    inner.compact_lines();
+    let out = inner.lines.join("\n");
+    assert!(
+        out.contains("arg1 == pool[3 }]"),
+        "the unbalanced condition should survive compaction:\n{out}"
+    );
+}

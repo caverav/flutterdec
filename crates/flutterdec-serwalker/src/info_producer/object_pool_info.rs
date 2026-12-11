@@ -4,7 +4,8 @@ use flutterdec_adapter::model::{
 };
 use serde_json::json;
 
-use crate::raw_object::{Class, Code, Field, Mint, ObjectPool, ObjectPoolEntryValue, _String};
+use crate::raw_object::_String;
+use crate::raw_object::{Class, Code, Field, Mint, ObjectPool, ObjectPoolEntryValue};
 use crate::snapshot::{DataSnapshot, InstructionsSnapshot};
 
 fn append_escaped_text(output: &mut String, text: &str) -> serde_json::Result<()> {
