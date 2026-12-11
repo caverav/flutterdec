@@ -23,6 +23,33 @@ pub(super) fn sanitize_name(name: &str) -> String {
         out
     }
 }
+
+/// The text of a pool string between the quotes of a one-line literal.
+///
+/// The string comes from the binary, so whatever could end the literal or the line,
+/// drive a terminal or reorder the text around it is escaped: the quote, the
+/// backslash, control characters, line separators and bidirectional controls.
+pub fn escape_pool_string_text(value: &str) -> String {
+    let mut escaped = String::new();
+    for c in value.chars() {
+        match c {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            '\u{61c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}' => escaped.extend(c.escape_unicode()),
+            c if c.is_control() => escaped.extend(c.escape_unicode()),
+            _ => escaped.push(c),
+        }
+    }
+    escaped
+}
+
 pub(super) fn named_indirect_target(token: &str) -> String {
     if let Some(reg) = canonical_reg(token) {
         if let Some(id) = reg.strip_prefix('x') {
