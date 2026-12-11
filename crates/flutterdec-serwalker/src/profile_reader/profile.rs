@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use crate::constants::ClassKind;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub enum SnapshotFeatures {
     #[default]
     CompressedPointers,
@@ -20,7 +20,7 @@ impl TryFrom<&String> for SnapshotFeatures {
 }
 
 // The architecture is ALSO a snapshot feature, but it's one we'll treat differently for the sake of clarity.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub enum SnapshotArchitecture {
     ArchX86,
     ArchX64,
@@ -46,7 +46,7 @@ impl TryFrom<&String> for SnapshotArchitecture {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct DataProfile {
     #[allow(dead_code)]
     pub(super) architecture: SnapshotArchitecture,

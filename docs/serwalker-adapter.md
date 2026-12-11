@@ -87,6 +87,36 @@ The Nix package installs the same preparation program as
 above. Do not promote an experimental record without real-fixture and SDK-matched
 reference comparisons. Multiple exact records can share an executable and profile.
 
+## VM snapshot and base objects
+
+A `libapp.so` holds two data snapshots, the VM snapshot (`vm_data`) and the isolate
+snapshot (`isolate_data`). Every reference ID in the isolate snapshot up to its
+`num_base_objects` points at the VM snapshot, which is numbered the same way. Names
+shared by many records live there: on the LocalSend fixture the name of 1,447
+top-level classes and the name of 3,081 anonymous closures are VM snapshot strings.
+
+Serwalker parses `vm_data` with the same profile as a VM snapshot. Its String
+cluster has no canonical-set layout (the Dart serializer drops it for a VM
+snapshot, and for no other cluster), it has no class table, and its roots are only
+references: the symbol table and the VM stub `Code` objects, and on newer Dart
+versions one reference per predefined symbol before them. The roots are not used.
+They are checked only for what holds in every version: each one is a reference in
+the object range, there is at least one, and they end exactly at the clustered size.
+The isolate snapshot then resolves every base reference above the VM snapshot's own
+`num_base_objects` through it, in the same lookups it uses for its own objects. The
+first references (null and the other objects the Dart runtime creates itself, 95 on
+the fixture) are in no snapshot and stay unresolved. VM `Code` objects stay
+unresolved too: the VM instructions are not read, so they have no address.
+
+The VM snapshot is required. The run fails, with an error that names the check and
+what was expected and found, when any of these is not true: the region is present,
+it parses, its allocation count matches its header, its roots lie in the object
+range and end exactly at the clustered size, its version hash and features equal
+the isolate snapshot's, and the isolate snapshot's `num_base_objects` equals the
+VM snapshot's `num_objects`. There is no model without it: with the base
+references unresolved, thousands of classes and functions on the fixture would
+have no name.
+
 ## Real snapshot regression tests
 
 Two tests parse a real FullAOT snapshot and stay `#[ignore]` in a normal

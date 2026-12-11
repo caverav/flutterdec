@@ -132,7 +132,7 @@ pub fn finish_model(model: &mut ProgramModel) {
                 code: DiagnosticCode::DomainPartiallyRecovered,
                 severity: DiagnosticSeverity::Info,
                 subject: Some(domain.to_string()),
-                message: "Serwalker reports recovered root-unit records; VM/base objects and deferred units are not resolved. Unresolved references are retained in serwalker.* extensions.".into(),
+                message: "Serwalker reports recovered root-unit records; references to VM snapshot objects are resolved, those to VM code and deferred units are not. Unresolved references are retained in serwalker.* extensions.".into(),
             }),
             Complete => {}
         }
