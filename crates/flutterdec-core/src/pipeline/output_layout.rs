@@ -286,6 +286,17 @@ fn strip_at_id(name: &str) -> &str {
     name
 }
 
+/// The owner part of a path stem or declaration name.
+///
+/// The VM calls the class that holds a library's top-level members `::`. It is
+/// not a Dart name, and calls print such a function bare (`main(...)`), so its
+/// declaration carries no owner either.
+fn owner_for_display(class: Option<&str>) -> Option<String> {
+    class
+        .filter(|raw| *raw != "::")
+        .map(display_class)
+}
+
 fn display_class(raw: &str) -> String {
     let stripped = strip_at_id(raw);
     if stripped.is_empty() {
@@ -344,7 +355,7 @@ fn display_function(raw: &str, class_raw: Option<&str>) -> Option<String> {
 }
 
 fn stem_for(function: &LayoutFunction) -> String {
-    let class = function.class.as_deref().map(display_class);
+    let class = owner_for_display(function.class.as_deref());
     let raw_name = function
         .model_name
         .as_deref()
@@ -742,8 +753,9 @@ fn project_readme(root_package: Option<&str>, layout: OutputLayout) -> String {
         OutputLayout::Library => {
             "Each `.dart` file holds the functions recovered for one library, except \
              `unattributed/`, which keeps one function per file. Declarations are \
-             owner-qualified top-level functions; the class membership is recorded \
-             in `index.json`, not asserted as a class body.\n"
+             owner-qualified top-level functions (a function of a library's own top \
+             level, class `::`, carries no owner prefix); the class membership is \
+             recorded in `index.json`, not asserted as a class body.\n"
         }
         OutputLayout::Project => {
             "Each `.dart` file holds one recovered function, named for its class \
@@ -1005,7 +1017,7 @@ fn append_library_suffix(path: &str, suffix: &str) -> String {
 }
 
 fn composed_declaration_name(entry: &LayoutEntry, used: &mut HashSet<String>) -> String {
-    let class = entry.class.as_deref().map(display_class);
+    let class = owner_for_display(entry.class.as_deref());
     let raw = match class {
         Some(class) => format!("{class}_{}", entry.name),
         None => entry.name.clone(),
@@ -1856,5 +1868,60 @@ mod output_layout_tests {
         assert_eq!(entries[2]["line_start"], 6);
         assert_eq!(entries[3]["path"], "unattributed/fn_0x40.dart");
         assert!(entries[3].get("declared_name").is_none());
+    }
+
+    #[test]
+    fn library_top_level_class_adds_no_owner_part_to_stem_or_declaration() {
+        let top = layout_function(7, 0x70, "main", Some("::"), Some("package:app/main.dart"));
+        assert_eq!(stem_for(&top), "main");
+        let mut used = HashSet::new();
+        let entry = layout_entry_for_test(&top);
+        assert_eq!(composed_declaration_name(&entry, &mut used), "main");
+        // The exact class survives in the index entry the entry is built from.
+        assert_eq!(entry.class.as_deref(), Some("::"));
+    }
+
+    #[test]
+    fn library_top_level_class_collisions_use_the_ordinary_disambiguation() {
+        let a = layout_function(7, 0x70, "main", Some("::"), Some("package:app/main.dart"));
+        let b = layout_function(3, 0x30, "main", Some("::"), Some("package:app/main.dart"));
+        let plan = plan_layout(&[a.clone(), b.clone()], Some("app"), "flag");
+        let paths = plan
+            .entries
+            .iter()
+            .map(|entry| entry.path.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(paths, vec!["lib/main/main.dart", "lib/main/main__7.dart"]);
+        assert!(plan
+            .entries
+            .iter()
+            .all(|e| e.class.as_deref() == Some("::")));
+        let mut used = HashSet::new();
+        let first = composed_declaration_name(&layout_entry_for_test(&b), &mut used);
+        let second = composed_declaration_name(&layout_entry_for_test(&a), &mut used);
+        assert_eq!((first.as_str(), second.as_str()), ("main", "main_7"));
+    }
+
+    #[test]
+    fn only_the_exact_double_colon_class_loses_its_owner_part() {
+        for class in ["<anonymous closure>", ":::", "::x", "Foo"] {
+            let f = layout_function(1, 0x10, "call", Some(class), Some("package:app/a.dart"));
+            let stem = stem_for(&f);
+            assert!(
+                stem.starts_with(&format!("{}.", display_class(class))),
+                "{class} must keep its owner part, got {stem}"
+            );
+            let mut used = HashSet::new();
+            let declared = composed_declaration_name(&layout_entry_for_test(&f), &mut used);
+            assert_eq!(
+                declared,
+                sanitize_identifier(&format!("{}_call", display_class(class)))
+            );
+        }
+    }
+
+    fn layout_entry_for_test(function: &LayoutFunction) -> LayoutEntry {
+        let plan = plan_layout(std::slice::from_ref(function), Some("app"), "flag");
+        plan.entries.into_iter().next().expect("one entry")
     }
 }
