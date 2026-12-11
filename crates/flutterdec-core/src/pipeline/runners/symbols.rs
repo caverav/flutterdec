@@ -321,20 +321,53 @@ fn pool_field_name(e: &flutterdec_adapter::model::PoolEntry) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Hints that carry only field names, for a run that enabled value hints but not
-/// semantic hints. A field name is a pool value, so a run that asked to see pool
-/// values sees it even though it is not in the string map.
-pub(super) fn build_pool_field_hints(model: &ProgramModel) -> HashMap<u64, PoolSemanticHint> {
+/// The annotation text of an `Immediate` pool entry: the integer the model
+/// reports, in decimal and, beyond 16 bits, in 64-bit hex.
+///
+/// The model cannot say whether the slot holds a boxed integer or a raw 64-bit
+/// word (double bit patterns and bit masks are raw words), so the text states
+/// the word and nothing about its type. Hex makes constants such as hash seeds
+/// and masks recognisable; small values stay decimal because hex adds nothing.
+/// A value that is not an integer gives no annotation. This is the only place
+/// the text is formatted.
+fn pool_immediate_annotation(e: &flutterdec_adapter::model::PoolEntry) -> Option<String> {
+    if e.kind != PoolEntryKind::Immediate {
+        return None;
+    }
+    let text = e.value.as_deref()?.trim();
+    // The two's-complement bits of a negative value are what a raw word shows.
+    let bits = match text.parse::<i64>() {
+        Ok(v) => v as u64,
+        Err(_) => text.parse::<u64>().ok()?,
+    };
+    if bits < 0x10000 {
+        return Some(bits.to_string());
+    }
+    // `i64` first: a negative value prints its sign, a large one its unsigned form.
+    match text.parse::<i64>() {
+        Ok(v) => Some(format!("{v} (0x{bits:x})")),
+        Err(_) => Some(format!("{bits} (0x{bits:x})")),
+    }
+}
+
+/// Hints for a run that enabled value hints but not semantic hints: only what
+/// is a pool value but not a string, the field names and the integer words. A
+/// run that asked to see pool values sees them even though they are not in the
+/// string map.
+pub(super) fn build_pool_non_string_hints(model: &ProgramModel) -> HashMap<u64, PoolSemanticHint> {
     let mut out = HashMap::new();
     if !pool_is_addressable(model) {
         return out;
     }
     for e in &model.object_pool.entries {
-        if let Some(field) = pool_field_name(e) {
+        let field = pool_field_name(e);
+        let immediate = pool_immediate_annotation(e);
+        if field.is_some() || immediate.is_some() {
             out.insert(
                 e.index,
                 PoolSemanticHint {
-                    field: Some(field),
+                    field,
+                    immediate,
                     ..PoolSemanticHint::default()
                 },
             );
@@ -416,12 +449,14 @@ pub(super) fn build_pool_semantic_hints(
             .filter(|v| !v.is_empty() && v.len() <= 256);
         let target_va = e.target_va;
         let field = pool_field_name(e);
+        let immediate = pool_immediate_annotation(e);
 
         if selector.is_none()
             && owner_class.is_none()
             && library_uri.is_none()
             && target_va.is_none()
             && field.is_none()
+            && immediate.is_none()
         {
             continue;
         }
@@ -434,6 +469,7 @@ pub(super) fn build_pool_semantic_hints(
                 library_uri,
                 target_va,
                 field,
+                immediate,
             },
         );
     }

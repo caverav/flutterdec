@@ -73,6 +73,17 @@ fn collect_ghidra_pool_comments(
                     text.push_str(&name);
                     text.push(')');
                 }
+            } else if let Some(imm) = pool_semantic_hints
+                .get(&pool_idx)
+                .and_then(|hint| hint.immediate.as_deref())
+            {
+                // An integer word, not a string: say what the model reports.
+                let imm = pool_comment_literal(imm);
+                if !imm.is_empty() {
+                    text.push_str(" (imm: ");
+                    text.push_str(&imm);
+                    text.push(')');
+                }
             }
             comments.entry(ins.va).or_insert(text);
         }

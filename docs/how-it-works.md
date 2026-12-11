@@ -933,6 +933,7 @@ File naming convention:
 - `shared_stub_naming`: stub and write-barrier-wrapper names derived from bytes; a name the model already gave is never replaced (`model_named` counts them); `analysis_only_scanned` counts out-of-selection callees disassembled for the recognisers only (never lifted, emitted or counted in `function_count`)
 - a `String` pool entry is `pool[N] = "<literal>"` in Ghidra and IDA comments: the same escaped literal the pseudocode prints, cut at 160 characters with `...` after the closing quote
 - a `Field` pool entry is rendered as `pool[N /* field: X */]` (and ` (field: X)` in Ghidra comments), never as a string literal
+- an `Immediate` pool entry is rendered as `pool[N /* imm: V */]` (and ` (imm: V)` in Ghidra comments): decimal below `0x10000`, otherwise decimal and the 64-bit pattern, `3238371032 (0xc1059ed8)`. It is an annotation only: the operand stays `pool[N]`, gets no type and feeds no inference, because the model does not say whether the bits are an integer or a double
 - `semantic_rewrite` aggregate
 - `semantic_intent` aggregate
 - `selector_fallback` aggregate

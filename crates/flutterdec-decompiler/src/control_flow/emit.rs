@@ -191,11 +191,11 @@ impl<'a> FuncEmitter<'a> {
             return expr.to_string();
         };
         let Some(value) = self.pool_value_hints.get(&idx) else {
-            // Not a string. A field entry keeps the reference and says what it
-            // names; it is never rendered as a literal.
+            // Not a string. A field or integer entry keeps the reference and says
+            // what it names or holds; it is never rendered as a literal.
             return self
-                .pool_field_annotation(idx)
-                .map(|field| format!("pool[{idx} /* field: {field} */]"))
+                .pool_annotation(idx)
+                .map(|note| format!("pool[{idx} /* {note} */]"))
                 .unwrap_or_else(|| expr.to_string());
         };
         let escaped = Self::escape_hint_text(value);
@@ -221,11 +221,37 @@ impl<'a> FuncEmitter<'a> {
         printable.then_some(field)
     }
 
+    /// The integer an `Immediate` pool entry holds, formatted by the host.
+    ///
+    /// Printed only when it cannot end the comment: the text is model-derived
+    /// data, so anything but digits, a sign, hex and the punctuation of the
+    /// host format prints nothing and the plain `pool[N]` stays.
+    fn pool_immediate_annotation(&self, idx: u64) -> Option<&str> {
+        let imm = self.pool_semantic_hints.get(&idx)?.immediate.as_deref()?.trim();
+        let printable = !imm.is_empty()
+            && imm
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || matches!(c, '-' | 'x' | ' ' | '(' | ')'));
+        printable.then_some(imm)
+    }
+
+    /// The comment text of a non-string pool entry: `field: X` or `imm: N`. A
+    /// field wins; the two kinds exclude each other in a valid model.
+    fn pool_annotation(&self, idx: u64) -> Option<String> {
+        if let Some(field) = self.pool_field_annotation(idx) {
+            return Some(format!("field: {field}"));
+        }
+        self.pool_immediate_annotation(idx)
+            .map(|imm| format!("imm: {imm}"))
+    }
+
     fn annotate_pool_refs(&self, expr: &str) -> String {
         // Pool slots are resolved once, when the load lands in a register. Callers
         // downstream re-annotate their operands, so bail out on text that already
         // carries a resolved hint instead of nesting a second comment inside the first.
-        if expr.contains("/* pool[") || expr.contains("/* \"") || expr.contains("/* field: ") {
+        if expr.contains("/* pool[") || expr.contains("/* \"") || expr.contains("/* field: ")
+            || expr.contains("/* imm: ")
+        {
             return expr.to_string();
         }
 
@@ -266,11 +292,11 @@ impl<'a> FuncEmitter<'a> {
                         i = j + 1;
                         continue;
                     }
-                    if let Some(field) = self.pool_field_annotation(idx) {
+                    if let Some(note) = self.pool_annotation(idx) {
                         out.extend_from_slice(b"pool[");
                         out.extend_from_slice(idx.to_string().as_bytes());
-                        out.extend_from_slice(b" /* field: ");
-                        out.extend_from_slice(field.as_bytes());
+                        out.extend_from_slice(b" /* ");
+                        out.extend_from_slice(note.as_bytes());
                         out.extend_from_slice(b" */]");
                         i = j + 1;
                         continue;

@@ -2473,7 +2473,7 @@
         assert!(hint.selector.is_none() && hint.owner_class.is_none() && hint.target_va.is_none());
         assert!(semantic.get(&1).is_none_or(|h| h.field.is_none()));
         // With semantic hints off, the field names still travel alone.
-        let alone = build_pool_field_hints(&model);
+        let alone = build_pool_non_string_hints(&model);
         assert_eq!(alone.len(), 3);
         assert!(alone
             .values()
@@ -2542,6 +2542,134 @@
                 (0x1000, "pool[3] (field: httpProvider)".to_string()),
                 (0x1004, "pool[1] = \"hello\"".to_string()),
             ]
+        );
+    }
+
+    fn pool_immediate(index: u64, value: &str) -> PoolEntry {
+        PoolEntry {
+            index,
+            kind: PoolEntryKind::Immediate,
+            value: Some(value.to_string()),
+            target_va: None,
+            provenance: Provenance::Exact,
+            confidence: None,
+        }
+    }
+
+    #[test]
+    fn an_immediate_pool_entry_is_annotated_and_never_a_string_value_hint() {
+        let model = test_model(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            hardware_pool(vec![
+                pool_string(1, "hello"),
+                pool_immediate(2, "1779033703"),
+                pool_immediate(3, "not a number"),
+                pool_immediate(4, " 42 "),
+            ]),
+        );
+        let values = build_pool_value_hints(&model);
+        let mut keys: Vec<_> = values.keys().copied().collect();
+        keys.sort();
+        assert_eq!(keys, vec![1], "an integer is not string-like");
+        let semantic = build_pool_semantic_hints(&model, &program_hints(vec![]));
+        let imm = |hints: &HashMap<u64, PoolSemanticHint>, i: u64| {
+            hints.get(&i).and_then(|h| h.immediate.clone())
+        };
+        assert_eq!(imm(&semantic, 2).as_deref(), Some("1779033703 (0x6a09e667)"));
+        assert_eq!(imm(&semantic, 4).as_deref(), Some("42"));
+        assert!(!semantic.contains_key(&3), "a non-numeric value says nothing");
+        assert!(semantic.get(&1).is_none_or(|h| h.immediate.is_none()));
+        // An immediate is never a selector, an owner, a field or a target.
+        let hint = semantic.get(&2).expect("immediate hint");
+        assert!(
+            hint.selector.is_none()
+                && hint.owner_class.is_none()
+                && hint.target_va.is_none()
+                && hint.field.is_none()
+        );
+        // With semantic hints off, the integers still travel alone.
+        let alone = build_pool_non_string_hints(&model);
+        assert_eq!(imm(&alone, 2).as_deref(), Some("1779033703 (0x6a09e667)"));
+        assert_eq!(imm(&alone, 4).as_deref(), Some("42"));
+        assert!(!alone.contains_key(&3) && !alone.contains_key(&1));
+    }
+
+    #[test]
+    fn an_immediate_is_formatted_in_decimal_and_64_bit_hex() {
+        for (value, expected) in [
+            ("0", "0"),
+            ("42", "42"),
+            ("65535", "65535"),
+            ("65536", "65536 (0x10000)"),
+            ("1779033703", "1779033703 (0x6a09e667)"),
+            ("-1", "-1 (0xffffffffffffffff)"),
+            (
+                "4607182418800017408",
+                "4607182418800017408 (0x3ff0000000000000)",
+            ),
+            (
+                "-9223372036854775808",
+                "-9223372036854775808 (0x8000000000000000)",
+            ),
+            (
+                "18446744073709551615",
+                "18446744073709551615 (0xffffffffffffffff)",
+            ),
+        ] {
+            let model = test_model(
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                hardware_pool(vec![pool_immediate(9, value)]),
+            );
+            let hints = build_pool_non_string_hints(&model);
+            assert_eq!(
+                hints.get(&9).and_then(|h| h.immediate.as_deref()),
+                Some(expected),
+                "{value}"
+            );
+        }
+        let beyond = test_model(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            hardware_pool(vec![pool_immediate(9, "18446744073709551616")]),
+        );
+        assert!(build_pool_non_string_hints(&beyond).is_empty());
+    }
+
+    #[test]
+    fn script_pool_comments_label_an_immediate_as_an_integer() {
+        let disasm = vec![FunctionDisassembly {
+            function_id: 1,
+            function_name: None,
+            owner_class: None,
+            entry_va: 0x1000,
+            size: 4,
+            instructions: vec![AsmInstruction {
+                va: 0x1000,
+                word: 0,
+                mnemonic: "ldr".to_string(),
+                op_str: "x1, [x27, #24]".to_string(),
+                annotation: "pool[3]".to_string(),
+            }],
+        }];
+        let model = test_model(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            hardware_pool(vec![pool_immediate(3, "1779033703")]),
+        );
+        let comments = collect_ghidra_pool_comments(
+            &disasm,
+            &build_pool_value_hints(&model),
+            &build_pool_semantic_hints(&model, &program_hints(vec![])),
+        );
+        assert_eq!(
+            comments,
+            vec![(0x1000, "pool[3] (imm: 1779033703 (0x6a09e667))".to_string())]
         );
     }
 

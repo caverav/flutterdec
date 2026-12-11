@@ -42,6 +42,14 @@ pub struct PoolSemanticHint {
     /// inference, and none of those is true of a field reference. The emitter
     /// prints it as an annotation on the pool reference and reads it nowhere else.
     pub field: Option<String>,
+    /// The integer an `Immediate` pool entry holds, already formatted for display
+    /// (decimal, plus 64-bit hex from 0x10000 up).
+    ///
+    /// An annotation and nothing more, for the same reasons as `field`: the slot
+    /// may be a boxed integer or a raw 64-bit word and the code may dereference
+    /// it, so the reference stays `pool[N]` and the value is never substituted,
+    /// typed or treated as a string.
+    pub immediate: Option<String>,
 }
 
 #[derive(Debug, Default, Clone)]

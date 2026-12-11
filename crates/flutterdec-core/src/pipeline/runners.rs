@@ -37,7 +37,7 @@ use runners_manifest::{
 #[path = "runners/symbols.rs"]
 mod runners_symbols;
 use runners_symbols::{
-    build_model_symbol_table, build_pool_field_hints, build_pool_semantic_hints,
+    build_model_symbol_table, build_pool_non_string_hints, build_pool_semantic_hints,
     build_pool_target_symbols, build_pool_value_hints, collect_pool_metadata_stats,
     collect_selected_symbol_quality_counts, merge_symbol_name, SymbolMergeStats, SymbolNameQuality,
     SymbolQualityCounts,
@@ -1464,13 +1464,14 @@ pub fn run_decompile(
         };
     let function_name_provenance_stats =
         collect_function_name_provenance_stats(&model.functions);
-    // The field names ride on the semantic hints. When only value hints are
-    // enabled they still travel, alone, so a field entry keeps its annotation in
-    // the pseudocode and the scripts instead of vanishing with the string map.
+    // The field names and integer words ride on the semantic hints. When only
+    // value hints are enabled they still travel, alone, so those entries keep
+    // their annotation in the pseudocode and the scripts instead of vanishing
+    // with the string map.
     let pool_semantic_hints = if opt.engine_options.pool_semantic_hints {
         build_pool_semantic_hints(&model, &hints)
     } else if opt.engine_options.pool_value_hints {
-        build_pool_field_hints(&model)
+        build_pool_non_string_hints(&model)
     } else {
         HashMap::new()
     };

@@ -321,4 +321,30 @@ mod quality_tests {
             "the cond marker must still count"
         );
     }
+
+    /// An integer annotation is decimal plus `0x` hex, and a hex run starts with
+    /// its `0`, so `0x10010` is one identifier run that is neither `xN` nor
+    /// `regN`. The decimal runs are digits only. Scored through the pipeline's own
+    /// counter, against the same line without the annotation.
+    #[test]
+    fn an_integer_pool_annotation_moves_no_source_counter() {
+        let bare = "  sink(reg0, pool[5]); // x1";
+        let expected = source_text_counters(bare);
+        for note in [
+            "42",
+            "65552 (0x10010)",
+            "1779033703 (0x6a09e667)",
+            "-1 (0xffffffffffffffff)",
+            "4607182418800017408 (0x3ff0000000000000)",
+            "1048592 (0x100010)",
+        ] {
+            let annotated = bare.replacen("pool[5]", &format!("pool[5 /* imm: {note} */]"), 1);
+            assert_eq!(
+                source_text_counters(&annotated),
+                expected,
+                "`{note}` moved a source counter in `{annotated}`"
+            );
+        }
+        assert_eq!(expected, [0, 0, 2, 0, 0, 0]);
+    }
 }
