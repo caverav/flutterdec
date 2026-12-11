@@ -12,7 +12,8 @@ use runners_split::{split_inflated_records, SplitStats};
 #[path = "runners/stubs.rs"]
 mod runners_stubs;
 use runners_stubs::{
-    non_returning_from_code, prune_calls_that_never_return, shared_stub_names,
+    merge_stub_names, non_returning_from_code, out_of_selection_callees,
+    prune_calls_that_never_return, shared_stub_names, DisasmView,
 };
 
 /// Why the shared-stub naming produced the count it did, for the report.
@@ -20,7 +21,12 @@ struct SharedStubNamingSummary {
     status: String,
     named: usize,
     allocation_named: usize,
+    wrapper_named: usize,
+    /// Recogniser identifications the model had already named, whose core name
+    /// was therefore not merged.
+    model_named: usize,
     scanned: usize,
+    analysis_only_scanned: usize,
 }
 #[path = "runners/manifest.rs"]
 mod runners_manifest;
@@ -1355,7 +1361,7 @@ pub fn run_decompile(
     }
     let (scoped_model, function_scope_stats) =
         apply_function_scope_filter(&model, opt.function_scope, &opt.app_packages);
-    let (selected_model, target_selection_stats) = if let Some(target) = opt.function_target {
+    let (mut selected_model, target_selection_stats) = if let Some(target) = opt.function_target {
         apply_target_function_filter(&model, &scoped_model, target)?
     } else {
         (scoped_model.clone(), TargetSelectionStats::default())
@@ -1438,6 +1444,9 @@ pub fn run_decompile(
     );
     let mut symbol_names = model_symbols.names;
     let mut symbol_quality = model_symbols.quality;
+    // Addresses the model named, before anything merges into the table: what
+    // core's own stub names must not replace.
+    let model_named_vas: HashSet<u64> = symbol_names.keys().copied().collect();
     let standard_model_symbol_count = model_symbols.canonical_standard_count;
     let mut symbol_merge_stats = SymbolMergeStats::default();
     // `pool[N]` in the disassembly is a real ObjectPool entry index only when the
@@ -1552,30 +1561,66 @@ pub fn run_decompile(
     // reason. Gated on the exact (snapshot hash, pointer mode, build mode) a
     // table was taken from and cross-checked against the binary's own offset
     // set, so an unknown SDK names nothing instead of naming everything wrong.
-    let stub_naming = shared_stub_names(&disasm, &bundle.identity);
+    // The recognisers also read model functions that selected code calls
+    // directly but the selection does not hold (scope filter, `--max-functions`,
+    // `--function-target`): a call into an unselected stub still needs the stub's
+    // name and register effect. Those bodies are decoded here, after the split
+    // and outside `build_program_ir`, `counted_vas` and every per-function
+    // statistic, and are dropped after the recognisers ran. The model's own
+    // function table is searched, not the scoped subset, and a target anywhere
+    // inside a record's range counts (the write-barrier wrappers are one record
+    // entered at interior addresses).
+    let analysis_only = {
+        let callees = out_of_selection_callees(&disasm, &model.functions);
+        if callees.is_empty() {
+            Vec::new()
+        } else {
+            // Swap the callee list into the selection model for the decode and
+            // put the real list back, instead of cloning a whole model.
+            let saved = std::mem::replace(&mut selected_model.functions, callees);
+            let (decoded, _, _) = disassemble_program_with_priorities_and_package_hints(
+                &selected_model,
+                &hints,
+                &bundle.isolate_instr,
+                bundle.isolate_instr_va,
+                None,
+                None,
+                &[],
+                false,
+            );
+            selected_model.functions = saved;
+            decoded
+        }
+    };
+    let stub_view = DisasmView::with_analysis_only(&disasm, &analysis_only);
+    let stub_naming = shared_stub_names(stub_view, &bundle.identity);
+    // A call that raises has no fall-through, so the edge the disassembler
+    // recorded after it is not real. Cut before the emitters see the CFG. The
+    // vendored tables cover two SDK builds; the code itself shows the rest.
+    let derived_non_returning = non_returning_from_code(stub_view);
+    let mut non_returning = stub_naming.non_returning.clone();
+    non_returning.extend(derived_non_returning.iter().copied());
+    let noreturn_prune = prune_calls_that_never_return(&mut ir, &non_returning);
+    // A name the model gave is never replaced by one core derives: the model
+    // read it from the snapshot, core derived this one from bytes. Core's name is
+    // the fallback for a body the model left unnamed. The effect and the
+    // non-returning set above are keyed by address and apply regardless.
+    let model_named_stubs = merge_stub_names(
+        &stub_naming,
+        &model_named_vas,
+        &mut symbol_names,
+        &mut symbol_quality,
+        &mut symbol_merge_stats,
+    );
     let shared_stub_naming = SharedStubNamingSummary {
         status: stub_naming.status.to_string(),
         named: stub_naming.names.len(),
         allocation_named: stub_naming.allocation_named,
+        wrapper_named: stub_naming.wrapper_named,
+        model_named: model_named_stubs,
         scanned: stub_naming.scanned,
+        analysis_only_scanned: stub_naming.analysis_only_scanned,
     };
-    // A call that raises has no fall-through, so the edge the disassembler
-    // recorded after it is not real. Cut before the emitters see the CFG. The
-    // vendored tables cover two SDK builds; the code itself shows the rest.
-    let derived_non_returning = non_returning_from_code(&disasm);
-    let mut non_returning = stub_naming.non_returning.clone();
-    non_returning.extend(derived_non_returning.iter().copied());
-    let noreturn_prune = prune_calls_that_never_return(&mut ir, &non_returning);
-    for (va, name) in stub_naming.names {
-        merge_symbol_name(
-            &mut symbol_names,
-            &mut symbol_quality,
-            va,
-            name,
-            Some(SymbolNameQuality::Exact),
-            &mut symbol_merge_stats,
-        );
-    }
     // The disassembly contributes entry addresses the selection does not have: a
     // `--split-records` tail is unnamed, and a stub is named later. Counting them
     // keeps the mix describing every function the run decoded.
@@ -2216,7 +2261,10 @@ pub fn run_decompile(
             "status": shared_stub_naming.status,
             "named": shared_stub_naming.named,
             "allocation_named": shared_stub_naming.allocation_named,
+            "write_barrier_wrappers_named": shared_stub_naming.wrapper_named,
+            "model_named": shared_stub_naming.model_named,
             "functions_scanned": shared_stub_naming.scanned,
+            "analysis_only_scanned": shared_stub_naming.analysis_only_scanned,
             "noreturn_pruned_functions": noreturn_prune.functions,
             "noreturn_pruned_blocks": noreturn_prune.blocks_cut,
             "noreturn_pruned_instructions": noreturn_prune.instructions_cut,
