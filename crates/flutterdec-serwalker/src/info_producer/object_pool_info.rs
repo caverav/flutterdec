@@ -28,30 +28,6 @@ fn field_pool_value(snapshot: &DataSnapshot, field: &Field) -> Option<String> {
     })
 }
 
-fn append_escaped_text(output: &mut String, text: &str) -> serde_json::Result<()> {
-    let quoted = serde_json::to_string(text)?;
-    output.push_str(&quoted[1..quoted.len() - 1]);
-    Ok(())
-}
-
-fn string_literal(code_units: &[u16]) -> serde_json::Result<String> {
-    let mut output = String::from("\"");
-    let mut text = String::new();
-    for decoded in char::decode_utf16(code_units.iter().copied()) {
-        match decoded {
-            Ok(character) => text.push(character),
-            Err(error) => {
-                append_escaped_text(&mut output, &text)?;
-                text.clear();
-                output.push_str(&format!("\\u{:04X}", error.unpaired_surrogate()));
-            }
-        }
-    }
-    append_escaped_text(&mut output, &text)?;
-    output.push('"');
-    Ok(output)
-}
-
 fn tagged_object_value(
     snapshot: &DataSnapshot,
     instructions: &InstructionsSnapshot,
@@ -67,18 +43,23 @@ fn tagged_object_value(
         .object_by_ref_id(reference_id)
         .ok_or_else(|| anyhow::anyhow!("cluster no longer contains reference ID {reference_id}"))?;
     if let Some(string) = object.downcast_ref::<_String>() {
-        if char::decode_utf16(string.code_units.iter().copied()).any(|decoded| decoded.is_err()) {
-            model.extensions.insert(
-                format!("serwalker.pool.{pool_index}"),
-                json!({"reference_id": reference_id, "string_value_encoding": "utf16_escaped_literal",
-                       "string_code_units": string.code_units}),
-            );
-        }
-        return Ok((
-            PoolEntryKind::String,
-            Some(string_literal(&string.code_units)?),
-            None,
-        ));
+        // The entry value is the string's own text. A string with an unpaired
+        // surrogate has no `String` spelling, and an escaped one would be
+        // indistinguishable from a real string that contains those characters
+        // (and the host may ignore extensions), so it stays undecoded and only
+        // its code units are kept, the same rule `find_string_by_id` applies to
+        // names.
+        return Ok(match String::from_utf16(&string.code_units) {
+            Ok(text) => (PoolEntryKind::String, Some(text), None),
+            Err(_) => {
+                model.extensions.insert(
+                    format!("serwalker.pool.{pool_index}"),
+                    json!({"reference_id": reference_id,
+                           "string_code_units": string.code_units}),
+                );
+                undecoded
+            }
+        });
     }
     if let Some(integer) = object.downcast_ref::<Mint>() {
         // A Mint is a heap object, but the entry holds an integer value. The
@@ -145,11 +126,15 @@ pub fn produce_model_object_pool_info(
                     .map(|cluster| cluster.cid()),
                 _ => None,
             };
-            model.extensions.insert(
-                format!("serwalker.pool.{index}"),
-                json!({"entry_bits": entry.entry_bits, "cid": cid,
-                       "serialized_value": format!("{:?}", entry.value)}),
-            );
+            // `tagged_object_value` may already have recorded the code units of
+            // an undecodable string in this slot; add to that object.
+            let extension = model
+                .extensions
+                .entry(format!("serwalker.pool.{index}"))
+                .or_insert_with(|| json!({}));
+            extension["entry_bits"] = json!(entry.entry_bits);
+            extension["cid"] = json!(cid);
+            extension["serialized_value"] = json!(format!("{:?}", entry.value));
         }
         object_pool_info.push(PoolEntry {
             index: u64::try_from(index)

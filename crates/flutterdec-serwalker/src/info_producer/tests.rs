@@ -431,7 +431,7 @@ fn v4_pool_keeps_hardware_indexes_and_distinguishes_undecoded_values() {
     assert_eq!(pool.index_space, PoolIndexSpace::Hardware);
     assert_eq!(pool.geometry.unwrap().index_for_displacement(16), Some(0));
     assert_eq!(pool.entries[0].kind, PoolEntryKind::String);
-    assert_eq!(pool.entries[0].value.as_deref(), Some("\"\""));
+    assert_eq!(pool.entries[0].value.as_deref(), Some(""));
     assert_eq!(pool.entries[1].kind, PoolEntryKind::Undecoded);
     assert!(pool.entries[1].value.is_none());
     assert_eq!(pool.entries[2].value.as_deref(), Some("-7"));
@@ -439,7 +439,7 @@ fn v4_pool_keeps_hardware_indexes_and_distinguishes_undecoded_values() {
     assert_eq!(pool.entries[3].target_va, Some(0x1010));
     assert_eq!(pool.entries[4].kind, PoolEntryKind::Undecoded);
     assert_eq!(pool.entries[5].kind, PoolEntryKind::Class);
-    assert_eq!(pool.entries[6].value.as_deref(), Some("\"unknown\""));
+    assert_eq!(pool.entries[6].value.as_deref(), Some("unknown"));
     assert!(pool.entries.iter().all(|entry| entry.confidence.is_none()));
     assert_eq!(
         model.extensions["serwalker.pool.1"]["serialized_value"],
@@ -450,7 +450,7 @@ fn v4_pool_keeps_hardware_indexes_and_distinguishes_undecoded_values() {
 
 #[test]
 fn shipped_profiles_export_lossless_utf16_pool_constants() {
-    let code_units: [Vec<u16>; 9] = [
+    let code_units: [Vec<u16>; 10] = [
         vec![0xd800],
         vec![0xdc00],
         vec![0xfffd],
@@ -462,17 +462,20 @@ fn shipped_profiles_export_lossless_utf16_pool_constants() {
         Vec::new(),
         vec![0xd800, 0xd801, 0x61, 0xdc00, 0xdc01],
         vec![0xdc00, 0xd800],
+        vec![0x20],
     ];
+    // `None`: not representable as a `String`, so the entry stays undecoded.
     let expected = [
-        r#""\uD800""#.to_owned(),
-        r#""\uDC00""#.to_owned(),
-        serde_json::to_string("\u{fffd}").unwrap(),
-        serde_json::to_string("\u{1f600}").unwrap(),
-        serde_json::to_string(r"\uD800").unwrap(),
-        serde_json::to_string("\"\\\0\u{8}\u{c}\n\r\t\u{1f}caf\u{e9}").unwrap(),
-        "\"\"".to_owned(),
-        r#""\uD800\uD801a\uDC00\uDC01""#.to_owned(),
-        r#""\uDC00\uD800""#.to_owned(),
+        None,
+        None,
+        Some("\u{fffd}".to_owned()),
+        Some("\u{1f600}".to_owned()),
+        Some(r"\uD800".to_owned()),
+        Some("\"\\\0\u{8}\u{c}\n\r\t\u{1f}caf\u{e9}".to_owned()),
+        Some(String::new()),
+        None,
+        None,
+        Some(" ".to_owned()),
     ];
     let single_byte_unsigned = |value: usize| {
         u8::try_from(value)
@@ -589,18 +592,33 @@ fn shipped_profiles_export_lossless_utf16_pool_constants() {
             .zip(&expected)
             .enumerate()
         {
-            assert_eq!(entry.kind, PoolEntryKind::String);
             assert_eq!(
                 entry.provenance,
                 flutterdec_adapter::model::Provenance::Exact
             );
-            assert_eq!(entry.value.as_ref(), Some(expected_value), "{hash}");
-            assert!(distinct.insert(entry.value.as_ref().unwrap()), "{hash}");
-            if [0, 1, 7, 8].contains(&index) {
-                let extension = &restored.extensions[&format!("serwalker.pool.{index}")];
-                assert_eq!(extension["reference_id"], 10 + index);
-                assert_eq!(extension["string_value_encoding"], "utf16_escaped_literal");
-                assert_eq!(extension["string_code_units"], json!(code_units[index]));
+            match expected_value {
+                Some(text) => {
+                    assert_eq!(entry.kind, PoolEntryKind::String);
+                    assert_eq!(entry.value.as_ref(), Some(text), "{hash}");
+                    assert!(distinct.insert(text), "{hash}");
+                    assert!(
+                        !restored
+                            .extensions
+                            .contains_key(&format!("serwalker.pool.{index}")),
+                        "{hash}"
+                    );
+                }
+                None => {
+                    assert_eq!(entry.kind, PoolEntryKind::Undecoded);
+                    assert!(entry.value.is_none(), "{hash}");
+                    let extension = &restored.extensions[&format!("serwalker.pool.{index}")];
+                    assert_eq!(extension["reference_id"], 10 + index);
+                    assert_eq!(extension["string_code_units"], json!(code_units[index]));
+                    // The usual undecoded fields survive next to the code units.
+                    assert!(extension.get("serialized_value").is_some(), "{hash}");
+                    assert!(extension.get("entry_bits").is_some(), "{hash}");
+                    assert!(extension.get("string_value_encoding").is_none(), "{hash}");
+                }
             }
         }
     }
