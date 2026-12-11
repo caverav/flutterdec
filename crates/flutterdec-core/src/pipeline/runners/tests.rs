@@ -2372,6 +2372,26 @@
         assert!(err.to_string().contains("ambiguous"));
     }
 
+    #[test]
+    fn a_library_top_level_class_gets_no_canonical_or_pool_target_name() {
+        let model = test_model(
+            vec![lib(0, "package:flutter/src/widgets/framework.dart")],
+            vec![cls(0, "::", Some(0))],
+            vec![fun(1, named("runApp"), Some(0), 0x1000, 4)],
+            hardware_pool(vec![pool_selector(7, "runApp", 0x1000)]),
+        );
+        let f = &model.functions[0];
+        // Not `flutter_widgets___runApp` and not an owner-less guess.
+        assert_eq!(canonical_standard_model_name(&model, f), None);
+        let semantic = build_pool_semantic_hints(&model, &program_hints(vec![]));
+        assert_eq!(
+            semantic.get(&7).and_then(|h| h.owner_class.as_deref()),
+            Some("::")
+        );
+        let values = build_pool_value_hints(&model);
+        assert!(build_pool_target_symbols(&semantic, &values).is_empty());
+    }
+
     /// A function whose name its producer composed, as the serwalker reports the
     /// allocation stub of a class.
     fn composed(id: u32, text: &str, owner: Option<u32>, start_va: u64) -> Function {

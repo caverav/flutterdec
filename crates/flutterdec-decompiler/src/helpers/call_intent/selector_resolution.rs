@@ -125,8 +125,22 @@ fn selector_from_pool_hint(
     fallback_value.map(String::as_str).and_then(extract_selector_name)
 }
 
-fn semantic_intent_from_pool_hint(hint: &crate::PoolSemanticHint, selector: &str) -> Option<String> {
-    let owner = sanitize_semantic_token(hint.owner_class.as_deref()?);
+pub(crate) fn semantic_intent_from_pool_hint(
+    hint: &crate::PoolSemanticHint,
+    selector: &str,
+) -> Option<String> {
+    let owner_raw = hint.owner_class.as_deref()?;
+    // A library's top-level class is no owner a reader can write before a name.
+    // This names nothing rather than `owner:main` or `<lib>.main`: every intent
+    // shape here carries an owner segment, and the machine-name parsers that read
+    // these intents back (`package_<pkg>_<Owner>_<method>`) take the first
+    // upper-case token as that owner, so an owner-less form would be misread.
+    // Stated here instead of left to `sanitize_semantic_token("::")` happening
+    // to return nothing, so the two display-name composers agree on purpose.
+    if is_library_top_level_class(owner_raw) {
+        return None;
+    }
+    let owner = sanitize_semantic_token(owner_raw);
     if owner.is_empty() {
         return None;
     }

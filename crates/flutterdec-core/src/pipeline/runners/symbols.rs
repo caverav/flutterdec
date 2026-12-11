@@ -1,5 +1,5 @@
 use flutterdec_adapter::model::{Function, PoolEntryKind, PoolIndexSpace, ProgramModel, Provenance};
-use flutterdec_decompiler::PoolSemanticHint;
+use flutterdec_decompiler::{is_library_top_level_class, PoolSemanticHint};
 use flutterdec_disasm_arm64::ProgramHints;
 use std::collections::{HashMap, HashSet};
 
@@ -420,6 +420,15 @@ pub(super) fn build_pool_target_symbols(
             continue;
         }
 
+        // A library's top-level class (`::`) has no name to put between the
+        // library segment and the method: `<lib>_::_main` would parse as owner
+        // `main`, and an owner-less form is not the `<lib>_<Owner>_<method>`
+        // shape the machine-name readers accept. No name is better than that.
+        // (`sanitize_symbol_token_stream("::")` is empty, so this was already
+        // skipped; the explicit test keeps it so if the sanitiser changes.)
+        if is_library_top_level_class(owner_raw) {
+            continue;
+        }
         let owner = sanitize_symbol_token_stream(owner_raw);
         if owner.is_empty() {
             continue;
@@ -505,7 +514,12 @@ pub(super) fn canonical_standard_model_name(model: &ProgramModel, f: &Function) 
         return Some(format!("dart_{}_{}", dart_lib, method));
     }
     if let Some(flutter_seg) = flutter_library_segment(lib_uri) {
-        let class_name = sanitize_symbol_token_stream(model.owner_name(f)?);
+        let owner_raw = model.owner_name(f)?;
+        // Top-level functions have no class to name; see `build_pool_target_symbols`.
+        if is_library_top_level_class(owner_raw.trim()) {
+            return None;
+        }
+        let class_name = sanitize_symbol_token_stream(owner_raw);
         if class_name.is_empty() {
             return None;
         }
