@@ -157,7 +157,10 @@ fn llir_from_disasm(d: &FunctionDisassembly) -> Vec<LlirInstr> {
                     op = IROp::Branch;
                     target = ins.op_str.clone();
                 }
-                "b" => {
+                // `br xN` transfers control for good, like `b`: the block ends
+                // here and nothing falls through. Its target is a register, so
+                // it resolves to no block and the jump leaves the function.
+                "b" | "br" => {
                     op = IROp::Jump;
                     target = ins.op_str.clone();
                 }
@@ -513,6 +516,42 @@ mod tests {
                 .iter()
                 .any(|b| b.instrs.iter().any(|i| i.op == IROp::RuntimeCheck)),
             "only a THR field load is the guard"
+        );
+    }
+
+    /// A register jump is a terminator even though its target cannot be read
+    /// from the instruction. Treated as an ordinary instruction it falls
+    /// through, which glues the next block onto code the machine cannot reach
+    /// that way.
+    #[test]
+    fn a_register_jump_ends_its_block_without_a_fallthrough() {
+        let d = FunctionDisassembly {
+            function_id: 11,
+            function_name: Some("tail".to_string()),
+            owner_class: None,
+            entry_va: 0x3000,
+            size: 12,
+            instructions: vec![
+                ins(0x3000, "ldr", "x16, [x26, #0x278]"),
+                ins(0x3004, "br", "x16"),
+                ins(0x3008, "ret", ""),
+            ],
+        };
+
+        let ir = build_function_ir(&d);
+        assert_eq!(ir.blocks.len(), 2, "br x16 did not end its block");
+        let jump = ir.blocks[0].instrs.last().expect("the jump");
+        assert_eq!(jump.op, IROp::Jump);
+        assert_eq!(jump.target, "x16");
+        assert!(
+            ir.blocks[0].succs.is_empty(),
+            "br x16 invented a fall-through edge: {:?}",
+            ir.blocks[0].succs
+        );
+        assert!(
+            ir.blocks[1].preds.is_empty(),
+            "the code after br x16 was entered from it: {:?}",
+            ir.blocks[1].preds
         );
     }
 
