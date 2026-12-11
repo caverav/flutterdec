@@ -2,6 +2,7 @@ mod classes_info;
 mod functions_info;
 mod libraries_info;
 mod object_pool_info;
+mod stub_functions_info;
 mod utils;
 
 use crate::SnapshotInput;

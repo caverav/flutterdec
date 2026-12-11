@@ -295,7 +295,7 @@ The backend that parses the snapshot decides how much is actually recovered:
 | Backend | Function names | Classes | ObjectPool |
 | --- | --- | --- | --- |
 | `internal` / core recovery | none at all; code ranges are unnamed | none | unavailable |
-| `serwalker` | recovered snapshot names, and stub names composed from them; unknowns remain absent | snapshot classes and ID-based relationships | real slots and hardware index space |
+| `serwalker` | recovered snapshot names, and stub names derived from class names and ObjectStore fields; unknowns remain absent | snapshot classes and ID-based relationships | real slots and hardware index space |
 | `blutter` | scraped from Blutter's rendered source, heuristic | yes | Blutter `pp.txt` entries, ordinal index space |
 | `r2flutter` | exact, from the AOT instruction table | yes, library attribution unavailable | real slots, resolvable from `x27` displacements |
 
@@ -553,7 +553,7 @@ Names come from the adapter. Check `report.json.adapter_selection.resolved_backe
 
 - `r2flutter`: exact names from the AOT instruction table
 - `blutter`: heuristic names scraped from Blutter's rendered source
-- `serwalker`: names read from the snapshot, and stub names composed from them; code with neither has no name
+- `serwalker`: names read from the snapshot, and stub names derived from class names and ObjectStore fields; code with neither has no name
 - core recovery or the external producer's instruction-scanning backend: names are unavailable
 
 Check `provider.adapter_executed`, `core_fallback_reason`, `producer_id`, and the model capabilities

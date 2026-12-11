@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use anyhow::Context;
 
 use crate::{
@@ -12,7 +10,9 @@ use crate::{
 
 #[derive(Default)]
 pub(crate) struct ObjectStore {
-    fields: HashMap<String, u32>,
+    /// Each field and the reference ID it holds, in the profile's order, which is
+    /// the order of the stream.
+    fields: Vec<(String, u32)>,
 }
 
 impl ObjectStore {
@@ -28,25 +28,32 @@ impl ObjectStore {
         let field_names: Vec<String> = serde_json::from_value(field_names.clone())
             .context("decode ordered ObjectStore field names")?;
 
-        let mut fields = HashMap::new();
+        let mut fields: Vec<(String, u32)> = Vec::with_capacity(field_names.len());
         for field_name in field_names {
             anyhow::ensure!(
-                !fields.contains_key(&field_name),
+                fields.iter().all(|(name, _)| *name != field_name),
                 "duplicate ObjectStore field {field_name:?} in profile"
             );
             let reference = stream
                 .read_ref_id()
                 .with_context(|| format!("read ObjectStore field {field_name:?}"))?;
-            fields.insert(field_name, reference);
+            fields.push((field_name, reference));
         }
 
         Ok(Self { fields })
     }
 
-    pub fn global_object_pool(&self) -> anyhow::Result<u32> {
+    /// Every field with the reference ID it holds, named exactly as the profile
+    /// spells it, in the profile's order.
+    pub fn references(&self) -> impl Iterator<Item = (&str, u32)> {
         self.fields
-            .get(GLOBAL_OBJECT_POOL)
-            .copied()
+            .iter()
+            .map(|(name, reference)| (name.as_str(), *reference))
+    }
+
+    pub fn global_object_pool(&self) -> anyhow::Result<u32> {
+        self.references()
+            .find_map(|(name, reference)| (name == GLOBAL_OBJECT_POOL).then_some(reference))
             .ok_or_else(|| anyhow::anyhow!("ObjectStore has no {GLOBAL_OBJECT_POOL} field"))
     }
 }
@@ -145,7 +152,7 @@ mod tests {
 
             assert_eq!(store.fields.len(), field_names.len());
             assert_eq!(store.global_object_pool().unwrap(), 128);
-            assert_eq!(store.fields["root_library"], 3);
+            assert_eq!(store.references().last(), Some(("root_library", 3)));
             assert_eq!(stream.get_current_pos(), bytes.len() - 1);
             assert_eq!(stream.read_byte().unwrap(), 0x5a);
         }
