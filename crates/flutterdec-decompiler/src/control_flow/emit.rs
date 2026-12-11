@@ -275,6 +275,25 @@ impl<'a> FuncEmitter<'a> {
         is_generic_symbol_placeholder(name)
     }
 
+    /// A direct tail call: `b` to `target`, an address outside the function.
+    ///
+    /// Named from the table a `bl` uses, so an address that table does not name stays
+    /// an address. The comment says that control does not come back and stands in for
+    /// the arguments, which are not recovered.
+    fn tail_call_line(&self, target: &str) -> String {
+        let name = target
+            .strip_prefix("0x")
+            .and_then(|hex| u64::from_str_radix(hex, 16).ok())
+            .and_then(|va| self.symbol_names.get(&va))
+            .filter(|name| !is_generic_symbol_placeholder(name))
+            .map(|name| sanitize_name(name))
+            .filter(|name| name.chars().any(|c| c != '_'));
+        match name {
+            Some(name) => format!("return {name}(); // tail call"),
+            None => format!("return tailCall_{target}();"),
+        }
+    }
+
     fn is_numeric_literal_expr(expr: &str) -> bool {
         let t = expr.trim();
         if t.is_empty() {
@@ -341,7 +360,8 @@ impl<'a> FuncEmitter<'a> {
     pub(super) fn emit_jump_out(&mut self, ins_target: &str, indent: usize) {
         let target = normalize_target(ins_target);
         if target.starts_with("0x") {
-            self.push_line(indent, &format!("return tailCall_{target}();"));
+            let line = self.tail_call_line(&target);
+            self.push_line(indent, &line);
             return;
         }
         let value = canonical_reg(&target).and_then(|reg| self.state.reg_values.get(&reg).cloned());

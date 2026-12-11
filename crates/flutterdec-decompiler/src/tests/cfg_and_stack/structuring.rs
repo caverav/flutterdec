@@ -1335,6 +1335,99 @@ fn register_jump(va: u64, reg: &str) -> LlirInstr {
     }
 }
 
+fn tail_jump(va: u64, target: u64) -> LlirInstr {
+    LlirInstr {
+        va,
+        op: IROp::Jump,
+        src: format!("b #0x{target:x}"),
+        target: format!("#0x{target:x}"),
+    }
+}
+
+/// One tail call through the structured emitter and one through the flat
+/// listing, each with the given symbol table.
+fn tail_call_artifacts(
+    target: u64,
+    symbols: &HashMap<u64, String>,
+) -> [PseudocodeArtifact; 2] {
+    let structured = FunctionIr {
+        function_id: 1020,
+        name: "tailNamedStructured".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![blk(0, 0x1000, vec![tail_jump(0x1000, target)], Vec::new())],
+    };
+    // Two entries into the 1 <-> 2 cycle, so the structurer declines and the
+    // flat listing runs; block 3 holds the tail call.
+    let flat = FunctionIr {
+        function_id: 1021,
+        name: "tailNamedFlat".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(0, 0x1000, vec![stmt(0x1000, "mov x0, x1"), cbz(0x1004, "x1", 0x2000)], vec![1, 2]),
+            blk(1, 0x1008, vec![stmt(0x1008, "mov x0, x2"), cbz(0x100c, "x2", 0x2000)], vec![2, 3]),
+            blk(2, 0x2000, vec![stmt(0x2000, "mov x0, x3"), cbz(0x2004, "x3", 0x1008)], vec![1, 3]),
+            blk(3, 0x3000, vec![tail_jump(0x3000, target)], Vec::new()),
+        ],
+    };
+    [
+        emit_pseudocode(&structured, symbols),
+        emit_pseudocode(&flat, symbols),
+    ]
+}
+
+/// A tail call to an address the symbol table names takes that name. Both
+/// emitters do, and the `// tail call` marker keeps it from reading as a call
+/// that returns.
+#[test]
+fn a_tail_call_to_a_named_address_uses_the_name() {
+    let symbols = HashMap::from([(0x99000, "allocate_object_stub".to_string())]);
+    let [structured, flat] = tail_call_artifacts(0x99000, &symbols);
+    assert!(
+        flat.source.contains("// unstructured control flow"),
+        "the second fixture takes the flat listing:\n{}",
+        flat.source
+    );
+    for out in [&structured, &flat] {
+        assert!(
+            out.source.contains("return allocate_object_stub(); // tail call"),
+            "the name is used:\n{}",
+            out.source
+        );
+        assert!(!out.source.contains("tailCall_"), "{}", out.source);
+    }
+}
+
+/// A placeholder symbol says nothing a raw address does not.
+#[test]
+fn a_tail_call_to_a_placeholder_symbol_keeps_the_address() {
+    for placeholder in ["sub_99000", "fn_0x99000", "_", ""] {
+        let symbols = HashMap::from([(0x99000, placeholder.to_string())]);
+        for out in tail_call_artifacts(0x99000, &symbols) {
+            assert!(
+                out.source.contains("return tailCall_0x99000();"),
+                "{placeholder:?}:\n{}",
+                out.source
+            );
+            assert!(!out.source.contains("// tail call"), "{}", out.source);
+        }
+    }
+}
+
+/// The cleanup passes drop what follows a statement that ends the flow. Both
+/// tail-call forms print a comment after the `;` and must still count as one.
+#[test]
+fn a_return_with_a_comment_is_a_terminal_statement() {
+    for line in [
+        "return x;",
+        "return tailCall_0x99000();",
+        "return allocate_object_stub(); // tail call",
+        "return tailCall(thread.f632); // indirect via: indirectTarget16",
+    ] {
+        assert!(FuncEmitter::is_terminal_statement(line), "{line}");
+    }
+    assert!(!FuncEmitter::is_terminal_statement("allocate_object_stub(); // tail call"));
+}
+
 /// `ldp` reads two consecutive registers' worth, so the second destination is
 /// one register width past the first: 8 bytes for an `x` pair, 4 for a `w`
 /// pair. Both were unmodelled before, which left stale values in both
