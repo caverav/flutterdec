@@ -459,9 +459,67 @@
         assert_eq!(
             comments,
             vec![
-                (0x1000, "pool[4584] = surface".to_string()),
+                (0x1000, "pool[4584] = \"surface\"".to_string()),
                 (0x1004, "pool[4592]".to_string()),
             ]
+        );
+    }
+
+    /// A String value is the string's own text, so a comment has to show the
+    /// ones bare text cannot: empty, blanks only, a control character. A cut
+    /// string says that it was cut.
+    #[test]
+    fn a_string_pool_comment_is_the_quoted_literal() {
+        let long = "x".repeat(200);
+        let values = ["", " ", " - ", "a\u{0}b\u{1b}[0m\nc", "say \"hi\"", long.as_str()];
+        let disasm = vec![FunctionDisassembly {
+            function_id: 1,
+            function_name: Some("main".to_string()),
+            owner_class: None,
+            entry_va: 0x1000,
+            size: 4 * values.len() as u64,
+            instructions: (0..values.len() as u64)
+                .map(|i| AsmInstruction {
+                    va: 0x1000 + 4 * i,
+                    word: 0,
+                    mnemonic: "ldr".to_string(),
+                    op_str: format!("x1, [x27, #{}]", 8 * i),
+                    annotation: format!("pool[{i}]"),
+                })
+                .collect(),
+        }];
+        let model = test_model(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            hardware_pool(
+                values
+                    .iter()
+                    .enumerate()
+                    .map(|(i, value)| pool_string(i as u64, value))
+                    .collect(),
+            ),
+        );
+        let comments = collect_ghidra_pool_comments(
+            &disasm,
+            &build_pool_value_hints(&model),
+            &build_pool_semantic_hints(&model, &program_hints(vec![])),
+        );
+        let texts: Vec<&str> = comments.iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(
+            texts,
+            vec![
+                r#"pool[0] = """#.to_string(),
+                r#"pool[1] = " ""#.to_string(),
+                r#"pool[2] = " - ""#.to_string(),
+                r#"pool[3] = "a\u{0}b\u{1b}[0m\nc""#.to_string(),
+                r#"pool[4] = "say \"hi\"""#.to_string(),
+                format!("pool[5] = \"{}\"...", "x".repeat(160)),
+            ]
+        );
+        assert!(
+            texts.iter().all(|text| !text.chars().any(char::is_control)),
+            "no control character reaches a disassembler comment: {texts:?}"
         );
     }
 
@@ -2423,6 +2481,26 @@
     }
 
     #[test]
+    fn string_pool_values_are_kept_verbatim_and_selectors_are_trimmed() {
+        let strings = ["SHA-256", "\"quoted\"", "", " ", " - "];
+        let mut entries: Vec<_> = strings
+            .iter()
+            .enumerate()
+            .map(|(i, text)| pool_string(i as u64, text))
+            .collect();
+        entries.push(pool_selector(10, "  build  ", 0x1000));
+        entries.push(pool_selector(11, "", 0x2000));
+        let model = test_model(Vec::new(), Vec::new(), Vec::new(), hardware_pool(entries));
+        let values = build_pool_value_hints(&model);
+        for (i, text) in strings.iter().enumerate() {
+            assert_eq!(values.get(&(i as u64)).map(String::as_str), Some(*text));
+        }
+        assert_eq!(values.get(&10).map(String::as_str), Some("build"));
+        assert!(!values.contains_key(&11), "an empty selector is dropped");
+        assert_eq!(values.len(), 6);
+    }
+
+    #[test]
     fn script_pool_comments_label_a_field_as_a_field() {
         let disasm = vec![FunctionDisassembly {
             function_id: 1,
@@ -2462,7 +2540,7 @@
             comments,
             vec![
                 (0x1000, "pool[3] (field: httpProvider)".to_string()),
-                (0x1004, "pool[1] = hello".to_string()),
+                (0x1004, "pool[1] = \"hello\"".to_string()),
             ]
         );
     }

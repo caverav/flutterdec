@@ -28,6 +28,24 @@ fn pool_comment_literal(value: &str) -> String {
     out
 }
 
+/// A pool string as a comment shows it: the literal the pseudocode prints,
+/// cut at 160 characters.
+///
+/// The value is the string's own text. It may be empty, be blanks only or hold
+/// a control character, and none of those survives as bare text in a comment:
+/// an empty one reads like a slot with no value, and a NUL ends the comment in
+/// the disassembler. The quotes and the escapes keep each of them visible. The
+/// `...` of a cut string is outside the quotes, so it is not read as content.
+fn pool_comment_string(value: &str) -> String {
+    const MAX_CHARS: usize = 160;
+    let head: String = value.chars().take(MAX_CHARS).collect();
+    let cut = if head.len() < value.len() { "..." } else { "" };
+    format!(
+        "\"{}\"{cut}",
+        flutterdec_decompiler::escape_pool_string_text(&head)
+    )
+}
+
 fn collect_ghidra_pool_comments(
     disasm: &[FunctionDisassembly],
     pool_value_hints: &HashMap<u64, String>,
@@ -41,11 +59,8 @@ fn collect_ghidra_pool_comments(
             };
             let mut text = format!("pool[{pool_idx}]");
             if let Some(value) = pool_value_hints.get(&pool_idx) {
-                let literal = pool_comment_literal(value);
-                if !literal.is_empty() {
-                    text.push_str(" = ");
-                    text.push_str(&literal);
-                }
+                text.push_str(" = ");
+                text.push_str(&pool_comment_string(value));
             } else if let Some(field) = pool_semantic_hints
                 .get(&pool_idx)
                 .and_then(|hint| hint.field.as_deref())

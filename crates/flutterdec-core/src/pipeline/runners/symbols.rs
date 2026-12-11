@@ -276,6 +276,12 @@ fn pool_is_addressable(model: &ProgramModel) -> bool {
 /// string typing of the loaded local, selector inference) would otherwise treat
 /// a field name as program text. Field names travel in
 /// `PoolSemanticHint::field` instead and render as an annotation.
+///
+/// A `String` value is the string's own text and is kept verbatim: no trimming
+/// and an empty string is allowed, because `""`, `" "` and `" - "` are distinct
+/// constants and trimming would print a different one. A `Selector` value is a
+/// name, so it is trimmed and must not be empty. Values over 256 bytes are
+/// skipped for both.
 pub(super) fn build_pool_value_hints(model: &ProgramModel) -> HashMap<u64, String> {
     let mut out = HashMap::new();
     if !pool_is_addressable(model) {
@@ -285,10 +291,19 @@ pub(super) fn build_pool_value_hints(model: &ProgramModel) -> HashMap<u64, Strin
         if !matches!(e.kind, PoolEntryKind::String | PoolEntryKind::Selector) {
             continue;
         }
-        let Some(value) = e.value.as_deref().map(str::trim) else {
+        let Some(value) = e.value.as_deref() else {
             continue;
         };
-        if value.is_empty() || value.len() > 256 {
+        let value = if e.kind == PoolEntryKind::Selector {
+            let value = value.trim();
+            if value.is_empty() {
+                continue;
+            }
+            value
+        } else {
+            value
+        };
+        if value.len() > 256 {
             continue;
         }
         out.insert(e.index, value.to_string());
