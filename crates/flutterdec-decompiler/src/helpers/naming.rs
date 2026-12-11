@@ -45,6 +45,32 @@ pub(super) fn sanitize_name(name: &str) -> String {
         out
     }
 }
+
+/// The text of a pool string as it sits between the quotes of a one-line
+/// literal.
+///
+/// The string comes from the binary, so everything that could end the literal
+/// or the line is escaped: the quote, the backslash, every control character
+/// and the two Unicode line separators. `\n`, `\r` and `\t` keep their short
+/// forms, the rest print as `\u{..}`. The pseudocode and the Ghidra and IDA
+/// comments both call this, so the two print the same literal.
+pub fn escape_pool_string_text(value: &str) -> String {
+    let mut escaped = String::new();
+    for c in value.chars() {
+        match c {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') => {
+                escaped.push_str(&format!("\\u{{{:x}}}", c as u32));
+            }
+            _ => escaped.push(c),
+        }
+    }
+    escaped
+}
 pub(super) fn named_indirect_target(token: &str) -> String {
     if let Some(reg) = canonical_reg(token) {
         if let Some(id) = reg.strip_prefix('x') {

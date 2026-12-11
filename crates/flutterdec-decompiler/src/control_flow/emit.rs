@@ -179,18 +179,7 @@ impl<'a> FuncEmitter<'a> {
     }
 
     fn escape_hint_text(value: &str) -> String {
-        let mut escaped = String::new();
-        for c in value.chars() {
-            match c {
-                '\\' => escaped.push_str("\\\\"),
-                '"' => escaped.push_str("\\\""),
-                '\n' => escaped.push_str("\\n"),
-                '\r' => escaped.push_str("\\r"),
-                '\t' => escaped.push_str("\\t"),
-                _ => escaped.push(c),
-            }
-        }
-        escaped
+        escape_pool_string_text(value)
     }
 
     fn render_pool_value_hint(&self, expr: &str) -> String {
@@ -266,7 +255,13 @@ impl<'a> FuncEmitter<'a> {
                         out.extend_from_slice(b"pool[");
                         out.extend_from_slice(idx.to_string().as_bytes());
                         out.extend_from_slice(b" /* \"");
-                        out.extend_from_slice(Self::escape_hint_text(value).as_bytes());
+                        // Here the literal sits inside a comment. A `*/` in the
+                        // string would end it and a `/*` would nest one. `\/` and
+                        // `\*` are still `/` and `*` to a Dart reader.
+                        let literal = Self::escape_hint_text(value)
+                            .replace("*/", "*\\/")
+                            .replace("/*", "/\\*");
+                        out.extend_from_slice(literal.as_bytes());
                         out.extend_from_slice(b"\" */]");
                         i = j + 1;
                         continue;
