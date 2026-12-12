@@ -1,3 +1,4 @@
+use flutterdec_loader::hex_lower;
 use goblin::elf::header::{EM_386, EM_ARM, EM_MIPS, EM_PPC64, EM_RISCV, EM_X86_64};
 
 #[derive(Debug, Clone)]
@@ -145,7 +146,7 @@ fn parse_build_id_note(note_blob: &[u8]) -> Option<String> {
 
         let is_gnu = name.starts_with(b"GNU");
         if is_gnu && ntype == 3 && !desc.is_empty() {
-            return Some(hex_encode(desc));
+            return Some(hex_lower(desc));
         }
     }
 
@@ -154,15 +155,6 @@ fn parse_build_id_note(note_blob: &[u8]) -> Option<String> {
 
 fn align4(v: usize) -> usize {
     (v + 3) & !3
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        use std::fmt::Write as _;
-        let _ = write!(&mut s, "{b:02x}");
-    }
-    s
 }
 
 fn extract_engine_markers(

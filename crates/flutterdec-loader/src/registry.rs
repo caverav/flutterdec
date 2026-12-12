@@ -209,7 +209,7 @@ pub fn canonical_feature_fingerprint(features: &[String]) -> String {
     normalized.dedup();
     let mut hasher = Sha256::new();
     hasher.update(normalized.join("\n").as_bytes());
-    format!("{:x}", hasher.finalize())
+    crate::hex_lower(&hasher.finalize())
 }
 
 fn valid_digest(text: &str) -> bool {
@@ -384,7 +384,7 @@ impl CompatibilityRecord {
             .map_err(|err| RegistryError::Malformed(format!("serialize record: {err}")))?;
         let mut hasher = Sha256::new();
         hasher.update(bytes);
-        Ok(format!("{:x}", hasher.finalize()))
+        Ok(crate::hex_lower(&hasher.finalize()))
     }
 }
 
@@ -698,7 +698,7 @@ fn verify_file(
         .map_err(|err| RegistryError::Artifact(format!("read {label}: {err}")))?;
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
-    let digest = format!("{:x}", hasher.finalize());
+    let digest = crate::hex_lower(&hasher.finalize());
     if digest != expected_digest {
         return Err(RegistryError::Artifact(format!(
             "{label} SHA-256 mismatch: expected {expected_digest}, got {digest}"
@@ -715,7 +715,7 @@ mod tests {
     fn digest(seed: &str) -> String {
         let mut hasher = Sha256::new();
         hasher.update(seed.as_bytes());
-        format!("{:x}", hasher.finalize())
+        crate::hex_lower(&hasher.finalize())
     }
 
     fn record(features: &[&str]) -> CompatibilityRecord {

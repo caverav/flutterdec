@@ -132,6 +132,22 @@ impl ApkSession {
     }
 }
 
+/// Lowercase hex rendering of a byte string, used for every digest this workspace
+/// prints.
+///
+/// `digest` 0.11 returns `hybrid_array::Array`, which no longer implements
+/// `LowerHex`, so `format!("{:x}", hasher.finalize())` is gone. This lives in the
+/// bottom crate so adapter, core, and cli share one digest encoding instead of
+/// each growing a copy.
+pub fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
 fn find_libapp_in_apk_session(apk: &ApkSession) -> Result<(PathBuf, Vec<u8>)> {
     let preferred = ["lib/arm64-v8a/libapp.so", "base/lib/arm64-v8a/libapp.so"];
 
@@ -425,9 +441,10 @@ mod tests {
         TargetArch,
     };
     use super::{
-        compressed_pointers_from_features, list_apk_entries, load_snapshot_bundle_from_apk_session,
-        parse_snapshot_header, read_apk_entry, ApkSession,
+        compressed_pointers_from_features, hex_lower, list_apk_entries,
+        load_snapshot_bundle_from_apk_session, parse_snapshot_header, read_apk_entry, ApkSession,
     };
+    use sha2::{Digest, Sha256};
     use std::fs::File;
     use std::io::Write;
     use tempfile::tempdir;
@@ -453,6 +470,18 @@ mod tests {
         let persisted = temp.path().to_path_buf();
         std::mem::forget(temp);
         persisted.join("sample.apk")
+    }
+
+    #[test]
+    fn hex_lower_renders_digest_bytes() {
+        assert_eq!(hex_lower(&[0x00, 0x0f, 0xab]), "000fab");
+
+        let mut hasher = Sha256::new();
+        hasher.update(b"abc");
+        assert_eq!(
+            hex_lower(&hasher.finalize()),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]

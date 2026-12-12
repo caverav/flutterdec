@@ -38,6 +38,7 @@ use crate::protocol::{
 };
 use crate::sandbox::{ContainmentReport, Limits};
 use crate::validate::{self, HostSelectedContext};
+use flutterdec_loader::hex_lower;
 use flutterdec_loader::identity::{IdentityRejection, SnapshotIdentity};
 use flutterdec_loader::registry::{
     canonical_feature_fingerprint, CompatibilityRecord, HostArtifactVariant,
@@ -587,7 +588,7 @@ pub(crate) fn excerpt(bytes: &[u8]) -> String {
 fn digest_of(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    format!("{:x}", hasher.finalize())
+    hex_lower(&hasher.finalize())
 }
 
 /// Read a file that must not be larger than `limit`.

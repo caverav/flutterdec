@@ -163,7 +163,7 @@ pub fn load_profile_artifact(
     }
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
-    let actual_sha256 = format!("{:x}", hasher.finalize());
+    let actual_sha256 = crate::hex_lower(&hasher.finalize());
     if actual_sha256 != expected_sha256 {
         return Err(format!(
             "profile SHA-256 mismatch: expected {}, got {}",
@@ -213,7 +213,7 @@ mod tests {
         std::fs::write(&path, contents).expect("write profile");
         let mut hasher = Sha256::new();
         hasher.update(contents.as_bytes());
-        (dir, path, format!("{:x}", hasher.finalize()))
+        (dir, path, crate::hex_lower(&hasher.finalize()))
     }
 
     #[test]
@@ -253,7 +253,7 @@ mod tests {
         std::fs::write(&path, &second).expect("replace profile");
         let mut second_hasher = Sha256::new();
         second_hasher.update(second.as_bytes());
-        let second_digest = format!("{:x}", second_hasher.finalize());
+        let second_digest = crate::hex_lower(&second_hasher.finalize());
         let second_profile =
             load_profile_artifact(&path, "profile-a", &second_digest, Vec::new()).expect("second");
         let layout = second_profile.profile.unwrap();

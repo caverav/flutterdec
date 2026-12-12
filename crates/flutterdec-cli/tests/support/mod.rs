@@ -32,7 +32,7 @@ pub const ARTIFACT_RELATIVE: &str = "artifacts/dart_adapter";
 pub fn digest(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    format!("{:x}", hasher.finalize())
+    flutterdec_loader::hex_lower(&hasher.finalize())
 }
 
 /// SHA-256 of every regular file under `root`, keyed by relative path.
@@ -339,7 +339,7 @@ pub fn record_json(
     let features = ["android", "arm64", "compressed-pointers", "product"];
     let mut hasher = Sha256::new();
     hasher.update(features.join("\n").as_bytes());
-    let fingerprint = format!("{:x}", hasher.finalize());
+    let fingerprint = flutterdec_loader::hex_lower(&hasher.finalize());
     serde_json::json!({
         "snapshot_hash": hash,
         "snapshot_kind": "full_aot",

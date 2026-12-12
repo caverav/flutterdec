@@ -18,6 +18,7 @@
 //! idempotent no-op, not two racing rewrites of the state file.
 
 use flutterdec_loader::dart_profile::load_profile_artifact;
+use flutterdec_loader::hex_lower;
 use flutterdec_loader::layout::Layout;
 use flutterdec_loader::registry::{
     CompatibilityRecord, CompatibilityRegistry, HostArtifactVariant, MAX_ARTIFACT_BYTES,
@@ -313,7 +314,7 @@ fn valid_snapshot_hash(hash: &str) -> bool {
 fn digest_of(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    format!("{:x}", hasher.finalize())
+    hex_lower(&hasher.finalize())
 }
 
 /// Reject anything that is not a plain contained relative path.
