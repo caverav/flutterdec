@@ -68,13 +68,32 @@ pub struct FunctionPriorityBreakdown {
     pub components: Vec<FunctionPriorityComponent>,
 }
 
+/// The mnemonic capstone gives a word it could not decode, in skipdata mode.
+const SKIPDATA_MNEMONIC: &str = ".byte";
+
 fn build_capstone() -> Option<Capstone> {
-    Capstone::new()
+    let mut cs = Capstone::new()
         .arm64()
         .mode(ArchMode::Arm)
         .detail(false)
         .build()
-        .ok()
+        .ok()?;
+    // Without skipdata capstone stops at the first word it cannot decode, and
+    // the rest of the function is dropped without a trace. With it that word
+    // comes back as data and decoding goes on at the next one.
+    cs.set_skipdata(true).ok()?;
+    Some(cs)
+}
+
+/// A word that is not an instruction, kept in the listing as what it is.
+fn data_word(va: u64, word: u32) -> AsmInstruction {
+    AsmInstruction {
+        va,
+        word,
+        mnemonic: "word".to_string(),
+        op_str: format!("0x{word:08x}"),
+        annotation: String::new(),
+    }
 }
 
 /// `ldr xN, [x27, #imm]`: a pool load off the object-pool register directly.
@@ -218,7 +237,7 @@ fn annotation_for(mnemonic: &str, op_str: &str, pool: &mut PoolRefResolver) -> S
         pool.reset();
         return "return".to_string();
     }
-    if mnemonic == "b" {
+    if mnemonic == "b" || mnemonic == "br" {
         pool.reset();
         return "jump".to_string();
     }
@@ -266,13 +285,21 @@ fn decode_function(
     if let Some(cs) = cs {
         if let Ok(insns) = cs.disasm_all(code, func.code.start_va) {
             for ins in insns.iter() {
-                let bytes = ins.bytes();
-                let word = if bytes.len() >= 4 {
-                    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
-                } else {
-                    0
+                // Skipdata reports a tail shorter than a word as data too. It
+                // is not a word, and the raw listing below drops it as well.
+                let Some(&[b0, b1, b2, b3]) = ins.bytes().first_chunk::<4>() else {
+                    continue;
                 };
+                let word = u32::from_le_bytes([b0, b1, b2, b3]);
                 let mnemonic = ins.mnemonic().unwrap_or("word").to_string();
+                if mnemonic == SKIPDATA_MNEMONIC {
+                    // Execution cannot run through data, so the code after it
+                    // was entered from elsewhere and no register still holds a
+                    // pool base loaded before it.
+                    pool.reset();
+                    instructions.push(data_word(ins.address(), word));
+                    continue;
+                }
                 let op_str = ins.op_str().unwrap_or("").to_string();
                 let annotation = annotation_for(&mnemonic, &op_str, &mut pool);
                 instructions.push(AsmInstruction {
@@ -296,14 +323,7 @@ fn decode_function(
                 iso_instr[rel + off + 2],
                 iso_instr[rel + off + 3],
             ]);
-            let pc = func.code.start_va + off as u64;
-            instructions.push(AsmInstruction {
-                va: pc,
-                word,
-                mnemonic: "word".to_string(),
-                op_str: format!("0x{word:08x}"),
-                annotation: String::new(),
-            });
+            instructions.push(data_word(func.code.start_va + off as u64, word));
             off += 4;
         }
     }
@@ -1747,6 +1767,8 @@ mod tests {
         /// `ldr x0, [x0, #0xa90]`: completes the page pair, displacement 0x23a90.
         pub const LDR_X0_X0_0XA90: u32 = 0xF945_4800;
         pub const RET: u32 = 0xD65F_03C0;
+        /// `br x16`
+        pub const BR_X16: u32 = 0xD61F_0200;
     }
 
     fn pool_probe_model(pool_geometry: Option<PoolGeometry>) -> ProgramModel {
@@ -1851,6 +1873,59 @@ mod tests {
         assert_eq!(
             out[2].1, "",
             "a base that did not survive control flow must not annotate a slot"
+        );
+    }
+
+    /// Capstone stops at a word it cannot decode unless it is told to skip it.
+    /// Everything after that word used to be missing from the function.
+    #[test]
+    fn an_undecodable_word_is_kept_as_data_and_decoding_goes_on() {
+        let out = annotations_for_words(
+            &[pool_words::RET, 0xFFFF_FFFF, pool_words::RET],
+            Some(ARM64_POOL_GEOMETRY),
+        );
+        assert_eq!(out.len(), 3, "decoding stopped at the data word: {out:?}");
+        assert_eq!(out[0].0.trim_end(), "ret");
+        assert_eq!(out[1], ("word 0xffffffff".to_string(), String::new()));
+        assert_eq!(out[2].0.trim_end(), "ret");
+    }
+
+    #[test]
+    fn a_data_word_invalidates_a_pending_pool_page_base() {
+        let out = annotations_for_words(
+            &[
+                pool_words::ADD_X0_PP_PAGE_0X23,
+                0xFFFF_FFFF,
+                pool_words::LDR_X0_X0_0XA90,
+                pool_words::RET,
+            ],
+            Some(ARM64_POOL_GEOMETRY),
+        );
+        assert_eq!(out[1].0, "word 0xffffffff", "encoding drifted: {out:?}");
+        assert_eq!(
+            out[2].1, "",
+            "a base loaded before a data word must not annotate a slot after it"
+        );
+    }
+
+    #[test]
+    fn a_register_jump_invalidates_a_pending_pool_page_base() {
+        let out = annotations_for_words(
+            &[
+                pool_words::ADD_X0_PP_PAGE_0X23,
+                pool_words::BR_X16,
+                pool_words::LDR_X0_X0_0XA90,
+            ],
+            Some(ARM64_POOL_GEOMETRY),
+        );
+        assert_eq!(
+            out[1],
+            ("br x16".to_string(), "jump".to_string()),
+            "encoding drifted: {out:?}"
+        );
+        assert_eq!(
+            out[2].1, "",
+            "a base that did not survive a register jump must not annotate a slot"
         );
     }
 
