@@ -131,6 +131,7 @@ fn write_ghidra_symbol_script(
 
 fn build_ida_symbol_script(
     symbol_names: &HashMap<u64, String>,
+    body_only_labels: &std::collections::BTreeSet<u64>,
     pool_comments: &[(u64, String)],
 ) -> Result<String> {
     let mut entries = symbol_names
@@ -164,10 +165,26 @@ fn build_ida_symbol_script(
         writeln!(&mut out, "    (0x{va:x}, {literal}),").context("write ida comment entry")?;
     }
     out.push_str("]\n\n");
+    out.push_str("BODY_ONLY_LABELS = set([\n");
+    for va in body_only_labels {
+        writeln!(&mut out, "    0x{va:x},").context("write ida body-only label")?;
+    }
+    out.push_str("])\n");
     out.push_str("NAME_FLAGS = ida_name.SN_NOWARN | ida_name.SN_NOCHECK\n\n");
+    out.push_str("used_names = set()\n");
     out.push_str("for va, raw_name in SYMBOLS:\n");
     out.push_str("    name = _sanitize_name(raw_name)\n");
+    out.push_str("    if name in used_names:\n");
+    out.push_str("        base_name = name\n");
+    out.push_str("        name = f\"{base_name}_{va:x}\"\n");
+    out.push_str("        suffix = 1\n");
+    out.push_str("        while name in used_names:\n");
+    out.push_str("            suffix += 1\n");
+    out.push_str("            name = f\"{base_name}_{va:x}_{suffix}\"\n");
+    out.push_str("    used_names.add(name)\n");
     out.push_str("    if not ida_name.set_name(va, name, NAME_FLAGS):\n");
+    out.push_str("        if va in BODY_ONLY_LABELS or ida_funcs.get_func(va) is not None:\n");
+    out.push_str("            continue\n");
     out.push_str("        try:\n");
     out.push_str("            idc.create_insn(va)\n");
     out.push_str("            ida_funcs.add_func(va)\n");
@@ -183,9 +200,10 @@ fn build_ida_symbol_script(
 fn write_ida_symbol_script(
     path: &Path,
     symbol_names: &HashMap<u64, String>,
+    body_only_labels: &std::collections::BTreeSet<u64>,
     pool_comments: &[(u64, String)],
 ) -> Result<SymbolScriptStats> {
-    let script = build_ida_symbol_script(symbol_names, pool_comments)?;
+    let script = build_ida_symbol_script(symbol_names, body_only_labels, pool_comments)?;
     fs::write(path, script).with_context(|| format!("write ida script: {}", path.display()))?;
     Ok(SymbolScriptStats {
         symbol_count: symbol_names.len(),

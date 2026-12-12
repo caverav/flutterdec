@@ -27,8 +27,8 @@ fn stream(words: &[u32]) -> Vec<u8> {
     words.iter().flat_map(|w| w.to_le_bytes()).collect()
 }
 
-fn starts(functions: &[Function]) -> Vec<u64> {
-    functions.iter().map(|f| f.code.start_va).collect()
+fn starts(codes: &[Code]) -> Vec<u64> {
+    codes.iter().map(|code| code.range.start_va).collect()
 }
 
 fn identity(hash: Option<&str>, source: HashSource) -> SnapshotIdentity {
@@ -72,19 +72,15 @@ fn a_frame_prologue_starts_a_candidate_and_the_next_start_ends_it() {
     let functions = recover_code_candidates(&stream(&words), 0x1000);
 
     assert_eq!(starts(&functions), vec![0x1000, 0x1010]);
-    assert_eq!(functions[0].code.size, 0x10, "the next start bounds the first");
+    assert_eq!(functions[0].range.size, 0x10, "the next start bounds the first");
     assert_eq!(
-        functions[1].code.size,
+        functions[1].range.size,
         0x10,
         "the end of the region bounds the last"
     );
     assert!(
         functions.iter().all(|f| f.provenance == Provenance::Heuristic),
         "a prologue is evidence of a boundary and of nothing else"
-    );
-    assert!(
-        functions.iter().all(|f| f.name.is_none() && f.owner.is_none()),
-        "there is no name or owner evidence in an instruction stream"
     );
     assert_eq!(
         functions.iter().map(|f| f.id.0).collect::<Vec<_>>(),
@@ -195,7 +191,7 @@ fn a_candidate_never_claims_more_than_the_span_cap() {
     let functions = recover_code_candidates(&stream(&words), 0x1000);
     assert_eq!(functions.len(), 1);
     assert_eq!(
-        functions[0].code.size, MAX_CANDIDATE_SIZE,
+        functions[0].range.size, MAX_CANDIDATE_SIZE,
         "one candidate swallowed the rest of the region"
     );
 }

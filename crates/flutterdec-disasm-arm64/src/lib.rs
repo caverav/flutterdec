@@ -1,7 +1,7 @@
 use capstone::arch::arm64::ArchMode;
 use capstone::prelude::*;
 use flutterdec_adapter::model::{
-    Function, PoolEntryKind, PoolGeometry, PoolIndexSpace, ProgramModel,
+    Code, Function, PoolEntryKind, PoolGeometry, PoolIndexSpace, ProgramModel,
 };
 use regex::Regex;
 use serde::Serialize;
@@ -245,15 +245,16 @@ fn decode_function(
     cs: Option<&Capstone>,
     pool_geometry: Option<PoolGeometry>,
 ) -> Option<FunctionDisassembly> {
-    if func.code.start_va < iso_base_va {
+    let body = model.code(func.code_id)?;
+    if body.range.start_va < iso_base_va {
         return None;
     }
-    let rel = (func.code.start_va - iso_base_va) as usize;
+    let rel = (body.range.start_va - iso_base_va) as usize;
     if rel >= iso_instr.len() {
         return None;
     }
 
-    let requested = usize::try_from(func.code.size).unwrap_or(0);
+    let requested = usize::try_from(body.range.size).unwrap_or(0);
     let size = requested.min(iso_instr.len() - rel);
     if size < 4 {
         return None;
@@ -264,7 +265,7 @@ fn decode_function(
     let mut pool = PoolRefResolver::new(pool_geometry);
 
     if let Some(cs) = cs {
-        if let Ok(insns) = cs.disasm_all(code, func.code.start_va) {
+        if let Ok(insns) = cs.disasm_all(code, body.range.start_va) {
             for ins in insns.iter() {
                 let bytes = ins.bytes();
                 let word = if bytes.len() >= 4 {
@@ -296,7 +297,7 @@ fn decode_function(
                 iso_instr[rel + off + 2],
                 iso_instr[rel + off + 3],
             ]);
-            let pc = func.code.start_va + off as u64;
+            let pc = body.range.start_va + off as u64;
             instructions.push(AsmInstruction {
                 va: pc,
                 word,
@@ -312,7 +313,7 @@ fn decode_function(
         function_id: u64::from(func.id.0),
         function_name: func.name_text().map(str::to_string),
         owner_class: model.owner_name(func).map(str::to_string),
-        entry_va: func.code.start_va,
+        entry_va: body.range.start_va,
         size: size as u64,
         instructions,
     })
@@ -547,15 +548,24 @@ fn build_target_va_bootflow_categories(
     hints: &ProgramHints,
 ) -> HashMap<u64, HashSet<&'static str>> {
     let mut out: HashMap<u64, HashSet<&'static str>> = HashMap::new();
+    let callable_entry_bodies = callable_entry_body_index(model, model.functions.iter());
     for hint in hints.iter() {
         let Some(target_va) = hint.target_va else {
             continue;
         };
+        let target_va = callable_entry_bodies
+            .get(&target_va)
+            .copied()
+            .unwrap_or(target_va);
         out.entry(target_va)
             .or_default()
             .insert(hint.kind.category());
     }
     for (target_va, selector) in pool_code_selectors(model) {
+        let target_va = callable_entry_bodies
+            .get(&target_va)
+            .copied()
+            .unwrap_or(target_va);
         let lower = selector.trim().to_ascii_lowercase();
         let categories = out.entry(target_va).or_default();
         if is_main_like_name(&lower) {
@@ -593,8 +603,23 @@ fn pool_code_selectors(model: &ProgramModel) -> Vec<(u64, &str)> {
         .collect()
 }
 
+fn callable_entry_body_index<'a>(
+    model: &ProgramModel,
+    functions: impl IntoIterator<Item = &'a Function>,
+) -> HashMap<u64, u64> {
+    let addresses = flutterdec_adapter::model::FunctionAddressIndex::new(model, functions);
+    model
+        .codes
+        .iter()
+        .flat_map(|code| code.entry_points.iter().map(|e| e.va))
+        .filter_map(|va| addresses.body_start_for_entry(va).map(|body| (va, body)))
+        .collect()
+}
+
 fn build_target_va_priority_hints(model: &ProgramModel, hints: &ProgramHints) -> HashMap<u64, i32> {
     let mut out: HashMap<u64, i32> = HashMap::new();
+    let callable_entry_bodies = callable_entry_body_index(model, model.functions.iter());
+    let priority_va = |va| callable_entry_bodies.get(&va).copied().unwrap_or(va);
     let mut bump = |va: u64, score: i32| {
         if score <= 0 {
             return;
@@ -622,13 +647,13 @@ fn build_target_va_priority_hints(model: &ProgramModel, hints: &ProgramHints) ->
             .as_deref()
             .map(deep_link_signal_score)
             .unwrap_or(0);
-        bump(target_va, score);
+        bump(priority_va(target_va), score);
     }
 
     for (target_va, value) in pool_code_selectors(model) {
         let mut score = pool_selector_signal_score(value);
         score += deep_link_signal_score(value);
-        bump(target_va, score);
+        bump(priority_va(target_va), score);
     }
     out
 }
@@ -765,19 +790,23 @@ fn build_app_package_boosts(
 }
 
 fn collect_direct_call_targets(
+    model: &ProgramModel,
     func: &Function,
     iso_instr: &[u8],
     iso_base_va: u64,
-    known_entries: &HashSet<u64>,
+    callable_entry_bodies: &HashMap<u64, u64>,
 ) -> Vec<u64> {
-    if func.code.start_va < iso_base_va {
+    let Some(body) = model.code(func.code_id) else {
+        return Vec::new();
+    };
+    if body.range.start_va < iso_base_va {
         return Vec::new();
     }
-    let rel = (func.code.start_va - iso_base_va) as usize;
+    let rel = (body.range.start_va - iso_base_va) as usize;
     if rel >= iso_instr.len() {
         return Vec::new();
     }
-    let requested = usize::try_from(func.code.size).unwrap_or(0);
+    let requested = usize::try_from(body.range.size).unwrap_or(0);
     let max_scan = requested.min(iso_instr.len() - rel).min(0x400);
     if max_scan < 4 {
         return Vec::new();
@@ -793,10 +822,12 @@ fn collect_direct_call_targets(
             iso_instr[rel + off + 2],
             iso_instr[rel + off + 3],
         ]);
-        let pc = func.code.start_va + off as u64;
+        let pc = body.range.start_va + off as u64;
         if let Some(target) = decode_bl_target(pc, word) {
-            if known_entries.contains(&target) && seen.insert(target) {
-                out.push(target);
+            if let Some(body_start) = callable_entry_bodies.get(&target) {
+                if seen.insert(*body_start) {
+                    out.push(*body_start);
+                }
             }
         }
         off += 4;
@@ -805,41 +836,53 @@ fn collect_direct_call_targets(
 }
 
 fn build_call_adjacency(
+    model: &ProgramModel,
     candidates: &[&Function],
     iso_instr: &[u8],
     iso_base_va: u64,
 ) -> HashMap<u64, Vec<u64>> {
-    let known_entries: HashSet<u64> = candidates.iter().map(|f| f.code.start_va).collect();
-    if known_entries.is_empty() {
+    let callable_entry_bodies = callable_entry_body_index(model, candidates.iter().copied());
+    if callable_entry_bodies.is_empty() {
         return HashMap::new();
     }
 
     let mut adjacency: HashMap<u64, Vec<u64>> = HashMap::new();
     for f in candidates {
-        let callees = collect_direct_call_targets(f, iso_instr, iso_base_va, &known_entries);
+        let callees =
+            collect_direct_call_targets(model, f, iso_instr, iso_base_va, &callable_entry_bodies);
         if !callees.is_empty() {
-            adjacency.insert(f.code.start_va, callees);
+            if let Some(body) = model.code(f.code_id) {
+                adjacency.insert(body.range.start_va, callees);
+            }
         }
     }
     adjacency
 }
 
 fn build_entrypoint_frontier_scores(
+    model: &ProgramModel,
     candidates: &[&Function],
     target_va_hints: &HashMap<u64, i32>,
     adjacency: &HashMap<u64, Vec<u64>>,
 ) -> HashMap<u64, i32> {
     let mut seeds = HashSet::new();
     for f in candidates {
+        let Some(body) = model.code(f.code_id) else {
+            continue;
+        };
         // An unnamed function seeds only on an address hint. There is no name to
         // pattern-match, and inventing one is what put `main` on arbitrary code.
         let name_lower = f.name_text().unwrap_or("").to_ascii_lowercase();
         if is_main_like_name(&name_lower)
             || name_lower.contains("runapp")
             || name_lower.contains("ensureinitialized")
-            || target_va_hints.get(&f.code.start_va).copied().unwrap_or(0) >= 1200
+            || target_va_hints
+                .get(&body.range.start_va)
+                .copied()
+                .unwrap_or(0)
+                >= 1200
         {
-            seeds.insert(f.code.start_va);
+            seeds.insert(body.range.start_va);
         }
     }
     if seeds.is_empty() {
@@ -920,6 +963,9 @@ fn function_priority(
     entrypoint_frontier_scores: &HashMap<u64, i32>,
     stats: FunctionScoreStats,
 ) -> (i32, Vec<(String, i32)>) {
+    let Some(body) = model.code(func.code_id) else {
+        return (0, Vec::new());
+    };
     let mut score = 0i32;
     let mut components = Vec::new();
     // An unrecovered name scores as an empty string rather than as a
@@ -959,15 +1005,15 @@ fn function_priority(
         score -= 90;
         push_component(&mut components, "private_name_penalty", -90);
     }
-    if func.code.size <= 16 && (name_lower.is_empty() || looks_generic_name(&name_lower)) {
+    if body.range.size <= 16 && (name_lower.is_empty() || looks_generic_name(&name_lower)) {
         score -= 80;
         push_component(&mut components, "tiny_generic_penalty", -80);
     }
-    if func.code.size <= 8 && (name_lower.starts_with("closure_") || name_lower.starts_with('_')) {
+    if body.range.size <= 8 && (name_lower.starts_with("closure_") || name_lower.starts_with('_')) {
         score -= 220;
         push_component(&mut components, "tiny_wrapper_penalty", -220);
     }
-    let size_bonus = function_size_bonus(func.code.size);
+    let size_bonus = function_size_bonus(body.range.size);
     score += size_bonus;
     push_component(&mut components, "function_size_bonus", size_bonus);
     if is_main_like_name(&name_lower) {
@@ -1064,11 +1110,11 @@ fn function_priority(
             PriorityLibraryKind::Unknown => {}
         }
     }
-    if let Some(extra) = target_va_hints.get(&func.code.start_va) {
+    if let Some(extra) = target_va_hints.get(&body.range.start_va) {
         score += *extra;
         push_component(&mut components, "pool_target_va_hint", *extra);
     }
-    if let Some(extra) = entrypoint_frontier_scores.get(&func.code.start_va) {
+    if let Some(extra) = entrypoint_frontier_scores.get(&body.range.start_va) {
         if name_lower.starts_with("closure_") {
             let boosted = *extra / 8;
             score += boosted;
@@ -1095,7 +1141,7 @@ fn function_priority(
     }
     if stats.call_out_degree > 0 {
         let mut call_bonus = (stats.call_out_degree.min(6) as i32) * 60;
-        if func.code.size <= 16 {
+        if body.range.size <= 16 {
             call_bonus /= 2;
         }
         score += call_bonus;
@@ -1112,6 +1158,7 @@ fn function_priority(
 struct RankedCandidate<'a> {
     index: usize,
     func: &'a Function,
+    body: &'a Code,
     owner_class: Option<String>,
     library_uri: Option<String>,
     score: i32,
@@ -1121,7 +1168,7 @@ struct RankedCandidate<'a> {
 
 impl RankedCandidate<'_> {
     fn entry_va(&self) -> u64 {
-        self.func.code.start_va
+        self.body.range.start_va
     }
 
     fn name_key(&self) -> String {
@@ -1199,13 +1246,13 @@ fn rank_candidates<'a>(
     }
     let (frontier_scores, call_out_degree) = if max_functions.is_some() {
         let funcs = candidates.iter().map(|(_, f)| *f).collect::<Vec<_>>();
-        let adjacency = build_call_adjacency(&funcs, iso_instr, iso_base_va);
+        let adjacency = build_call_adjacency(model, &funcs, iso_instr, iso_base_va);
         let out_degree = adjacency
             .iter()
             .map(|(entry, callees)| (*entry, callees.len()))
             .collect::<HashMap<_, _>>();
         (
-            build_entrypoint_frontier_scores(&funcs, &target_va_hints, &adjacency),
+            build_entrypoint_frontier_scores(model, &funcs, &target_va_hints, &adjacency),
             out_degree,
         )
     } else {
@@ -1214,11 +1261,12 @@ fn rank_candidates<'a>(
 
     let mut ranked = candidates
         .into_iter()
-        .map(|(index, func)| {
+        .filter_map(|(index, func)| {
+            let body = model.code(func.code_id)?;
             let owner_class = model.owner_name(func).map(str::to_string);
             let library_uri = function_library_uri(model, func).map(str::to_string);
             let out_degree = call_out_degree
-                .get(&func.code.start_va)
+                .get(&body.range.start_va)
                 .copied()
                 .unwrap_or(0);
             if max_functions.is_some() {
@@ -1237,25 +1285,27 @@ fn rank_candidates<'a>(
                             .unwrap_or(1),
                     },
                 );
-                RankedCandidate {
+                Some(RankedCandidate {
                     index,
                     func,
+                    body,
                     owner_class,
                     library_uri,
                     score,
                     out_degree,
                     components,
-                }
+                })
             } else {
-                RankedCandidate {
+                Some(RankedCandidate {
                     index,
                     func,
+                    body,
                     owner_class,
                     library_uri,
                     score: 0,
                     out_degree: 0,
                     components: Vec::new(),
-                }
+                })
             }
         })
         .collect::<Vec<_>>();
@@ -1264,7 +1314,7 @@ fn rank_candidates<'a>(
         ranked.sort_by(|a, b| {
             b.score
                 .cmp(&a.score)
-                .then(b.func.code.size.cmp(&a.func.code.size))
+                .then(b.body.range.size.cmp(&a.body.range.size))
                 .then(b.out_degree.cmp(&a.out_degree))
                 .then(a.index.cmp(&b.index))
         });
@@ -1545,15 +1595,15 @@ pub fn disassemble_program_with_priorities(
 mod tests {
     use super::*;
     use flutterdec_adapter::model::{
-        Capabilities, CapabilityLevel, Class, ClassId, CodeRange, CompatibilityBinding, Function,
-        FunctionId, InputRegion, InputRegionName, Library, LibraryId, Name, ObjectPool,
-        ObservedInput, PoolEntry, PoolEntryKind, PoolIndexSpace, Producer, ProducerTrust,
-        Provenance, MODEL_VERSION,
+        Capabilities, CapabilityLevel, Class, ClassId, Code, CodeEntryPoint, CodeEntryPointKind,
+        CodeRange, CompatibilityBinding, Function, FunctionId, InputRegion, InputRegionName,
+        Library, LibraryId, Name, ObjectPool, ObservedInput, PoolEntry, PoolEntryKind,
+        PoolIndexSpace, Producer, ProducerTrust, Provenance, MODEL_VERSION,
     };
     use flutterdec_adapter::primitives::Sha256Digest;
     use flutterdec_loader::identity::{SnapshotIdentity, SnapshotKind, TargetArch};
 
-    /// Fixture builders for v4 models.
+    /// Fixture builders for v5 models.
     ///
     /// The disassembler never validates a model, so these skip the host-selected
     /// bookkeeping that [`flutterdec_adapter::validate`] checks and populate only
@@ -1579,15 +1629,27 @@ mod tests {
         }
     }
 
-    fn fun(id: u32, name: Option<&str>, owner: Option<u32>, start_va: u64, size: u64) -> Function {
-        Function {
+    fn fun(
+        id: u32,
+        name: Option<&str>,
+        owner: Option<u32>,
+        start_va: u64,
+        size: u64,
+    ) -> (Function, Code) {
+        let function = Function {
             id: FunctionId(id),
+            code_id: flutterdec_adapter::model::CodeId(id),
             name: name.map(Name::exact),
             owner: owner.map(ClassId),
-            code: CodeRange { start_va, size },
+        };
+        let body = Code {
+            id: function.code_id,
+            range: CodeRange { start_va, size },
             code_section_va: start_va,
             provenance: Provenance::Exact,
-        }
+            entry_points: vec![CodeEntryPoint::new(start_va, CodeEntryPointKind::Entry)],
+        };
+        (function, body)
     }
 
     fn pool_string(index: u64, value: &str) -> PoolEntry {
@@ -1686,10 +1748,11 @@ mod tests {
     fn test_model(
         libraries: Vec<Library>,
         classes: Vec<Class>,
-        functions: Vec<Function>,
+        functions_with_codes: Vec<(Function, Code)>,
         object_pool: ObjectPool,
     ) -> ProgramModel {
         let digest = Sha256Digest::of(b"disasm fixture");
+        let (functions, codes): (Vec<_>, Vec<_>) = functions_with_codes.into_iter().unzip();
         ProgramModel {
             model_version: MODEL_VERSION,
             producer: Producer {
@@ -1731,6 +1794,7 @@ mod tests {
             libraries,
             classes,
             functions,
+            codes,
             object_pool,
             diagnostics: Vec::new(),
             extensions: Default::default(),
@@ -1767,7 +1831,7 @@ mod tests {
         geometry: Option<PoolGeometry>,
     ) -> Vec<(String, String)> {
         let mut model = pool_probe_model(geometry);
-        model.functions[0].code.size = (words.len() * 4) as u64;
+        model.codes[0].range.size = (words.len() * 4) as u64;
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         let d = disassemble_program(&model, &ProgramHints::new(), &bytes, 0x1000, None, None);
         d.first()
@@ -1996,24 +2060,76 @@ mod tests {
 
     #[test]
     fn prioritizes_pool_target_va_with_deeplink_selector_when_limited() {
-        let model = test_model(
+        let mut model = test_model(
             vec![lib(0, "package:app/main.dart")],
             vec![cls(0, "AppRoot", Some(0))],
             vec![
                 fun(0, None, Some(0), 0x4000, 4),
-                fun(1, None, Some(0), 0x4004, 4),
+                fun(1, None, Some(0), 0x4004, 16),
             ],
             ordinal_pool(vec![
-                pool_selector(0, "onNewIntent", 0x4004),
+                pool_selector(0, "onNewIntent", 0x4008),
                 pool_string(1, "x"),
             ]),
         );
+        model.codes[1]
+            .entry_points
+            .push(CodeEntryPoint::new(0x4008, CodeEntryPointKind::Monomorphic));
         let hints = program_hints(vec![]);
         let bytes = vec![0xc0, 0x03, 0x5f, 0xd6, 0xc0, 0x03, 0x5f, 0xd6];
         let d = disassemble_program(&model, &hints, &bytes, 0x4000, None, Some(1));
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].entry_va, 0x4004);
         assert_eq!(d[0].function_name, None);
+    }
+
+    #[test]
+    fn direct_calls_to_callable_entry_points_count_toward_body_adjacency() {
+        let mut model = test_model(
+            vec![],
+            vec![],
+            vec![
+                fun(0, None, None, 0x1000, 4),
+                fun(1, None, None, 0x1010, 16),
+            ],
+            ordinal_pool(vec![]),
+        );
+        model.codes[1]
+            .entry_points
+            .push(CodeEntryPoint::new(0x1018, CodeEntryPointKind::Monomorphic));
+        let bl_to_monomorphic_entry = 0x9400_0000u32 | ((0x18u32 >> 2) & 0x03ff_ffff);
+        let bytes = [bl_to_monomorphic_entry.to_le_bytes(), [0; 4]].concat();
+        let candidates = model.functions.iter().collect::<Vec<_>>();
+
+        let adjacency = build_call_adjacency(&model, &candidates, &bytes, 0x1000);
+
+        assert_eq!(adjacency.get(&0x1000), Some(&vec![0x1010]));
+    }
+
+    #[test]
+    fn shared_declarations_of_one_code_body_keep_call_adjacency() {
+        let mut model = test_model(
+            vec![],
+            vec![],
+            vec![
+                fun(0, None, None, 0x1000, 4),
+                fun(1, None, None, 0x1010, 16),
+            ],
+            ordinal_pool(vec![]),
+        );
+        model.codes[1]
+            .entry_points
+            .push(CodeEntryPoint::new(0x1018, CodeEntryPointKind::Monomorphic));
+        let mut alias = model.functions[1].clone();
+        alias.id = FunctionId(2);
+        model.functions.push(alias);
+        let bl_to_shared_body = 0x9400_0000u32 | ((0x18u32 >> 2) & 0x03ff_ffff);
+        let bytes = [bl_to_shared_body.to_le_bytes(), [0; 4]].concat();
+        let candidates = model.functions.iter().collect::<Vec<_>>();
+
+        let adjacency = build_call_adjacency(&model, &candidates, &bytes, 0x1000);
+
+        assert_eq!(adjacency.get(&0x1000), Some(&vec![0x1010]));
     }
 
     #[test]
@@ -2214,6 +2330,109 @@ mod tests {
             selected.contains(&0x5200) || selected.contains(&0x5204),
             "a main bootflow candidate should also be seeded: {selected:?}"
         );
+    }
+
+    #[test]
+    fn interior_hint_reserves_bootflow_category_in_capped_selection() {
+        let mut model = test_model(
+            vec![lib(0, "package:app/router.dart")],
+            vec![cls(0, "RouterHost", Some(0))],
+            vec![
+                fun(0, None, Some(0), 0x6000, 16),
+                fun(1, None, Some(0), 0x6010, 4),
+                fun(2, None, Some(0), 0x6014, 4),
+            ],
+            ordinal_pool(vec![]),
+        );
+        model.codes[0]
+            .entry_points
+            .push(CodeEntryPoint::new(0x6008, CodeEntryPointKind::Monomorphic));
+        let hints = program_hints(vec![
+            hint(
+                HintKind::BootMain,
+                HintOrigin::ModelNamePattern,
+                "main",
+                Some(0x6010),
+                None,
+                None,
+            ),
+            hint(
+                HintKind::BootMain,
+                HintOrigin::ModelNamePattern,
+                "main",
+                Some(0x6014),
+                None,
+                None,
+            ),
+            hint(
+                HintKind::DeepLinkHandler,
+                HintOrigin::ModelNamePattern,
+                "onNewIntent",
+                Some(0x6008),
+                None,
+                None,
+            ),
+            hint(
+                HintKind::BootRunApp,
+                HintOrigin::ModelNamePattern,
+                "runApp",
+                Some(0x9000),
+                None,
+                None,
+            ),
+        ]);
+        let bytes = [0xc0, 0x03, 0x5f, 0xd6].repeat(6);
+
+        let (without_seeding, _, _) = disassemble_program_with_priorities_and_package_hints(
+            &model,
+            &hints,
+            &bytes,
+            0x6000,
+            None,
+            Some(2),
+            &[],
+            false,
+        );
+        assert_eq!(
+            without_seeding
+                .iter()
+                .map(|f| f.entry_va)
+                .collect::<HashSet<_>>(),
+            HashSet::from([0x6010, 0x6014])
+        );
+
+        let selected = disassemble_program(&model, &hints, &bytes, 0x6000, None, Some(2));
+        let addresses = selected.iter().map(|f| f.entry_va).collect::<HashSet<_>>();
+        assert_eq!(selected.len(), 2);
+        assert!(
+            addresses.contains(&0x6000),
+            "interior-entry deeplink must retain its category seed: {addresses:?}"
+        );
+        assert!(addresses.contains(&0x6010) || addresses.contains(&0x6014));
+
+        let categories = build_target_va_bootflow_categories(&model, &hints);
+        assert!(categories[&0x6000].contains("deeplink"));
+        assert!(!categories.contains_key(&0x6008));
+        assert!(categories[&0x6010].contains("main"));
+        assert!(categories[&0x9000].contains("runapp"));
+    }
+
+    #[test]
+    fn pool_selector_bootflow_category_uses_callable_body_start() {
+        let mut model = test_model(
+            vec![],
+            vec![],
+            vec![fun(0, None, None, 0x6000, 32)],
+            hardware_pool(vec![pool_selector(0, "main", 0x6008)]),
+        );
+        model.codes[0]
+            .entry_points
+            .push(CodeEntryPoint::new(0x6008, CodeEntryPointKind::Monomorphic));
+
+        let categories = build_target_va_bootflow_categories(&model, &ProgramHints::default());
+
+        assert!(categories.get(&0x6000).unwrap().contains("main"));
+        assert!(!categories.contains_key(&0x6008));
     }
 
     #[test]

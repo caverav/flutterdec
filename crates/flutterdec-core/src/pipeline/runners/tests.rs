@@ -1,6 +1,6 @@
     use super::*;
     use flutterdec_adapter::model::{
-        Capabilities, CapabilityLevel, Class, ClassId, CodeRange, CompatibilityBinding, Function,
+        Capabilities, CapabilityLevel, Class, ClassId, Code, CodeEntryPoint, CodeEntryPointKind, CodeId, CodeRange, CompatibilityBinding, Function,
         Diagnostic, Domain, FunctionId, InputRegion, InputRegionName, Library, LibraryId, Name,
         ObjectPool, ObservedInput, PoolEntry, PoolEntryKind, PoolGeometry, PoolIndexSpace,
         Producer, ProducerTrust, Provenance, MODEL_VERSION,
@@ -20,7 +20,7 @@
         word_size: 8,
     };
 
-    /// Fixture builders for v4 models.
+    /// Fixture builders for v5 models.
     ///
     /// Nothing here can produce a named function without being told the name, or
     /// a class without a library id that resolves, which is the point: the cases
@@ -50,15 +50,21 @@
         owner: Option<u32>,
         start_va: u64,
         size: u64,
-    ) -> Function {
-        Function {
+    ) -> (Function, Code) {
+        let function = Function {
             id: FunctionId(id),
             name,
             owner: owner.map(ClassId),
-            code: CodeRange { start_va, size },
+            code_id: CodeId(id),
+        };
+        let code = Code {
+            id: function.code_id,
+            range: CodeRange { start_va, size },
             code_section_va: start_va,
             provenance: Provenance::Exact,
-        }
+            entry_points: vec![CodeEntryPoint::new(start_va, CodeEntryPointKind::Entry)],
+        };
+        (function, code)
     }
 
     fn named(text: &str) -> Option<Name> {
@@ -134,10 +140,12 @@
     fn test_model(
         libraries: Vec<Library>,
         classes: Vec<Class>,
-        functions: Vec<Function>,
+        functions_with_codes: Vec<(Function, Code)>,
         object_pool: ObjectPool,
     ) -> ProgramModel {
         let digest = Sha256Digest::of(b"core fixture");
+        let (functions, mut codes): (Vec<_>, Vec<_>) = functions_with_codes.into_iter().unzip();
+        codes.sort_by_key(|code| code.id);
         ProgramModel {
             model_version: MODEL_VERSION,
             producer: Producer {
@@ -179,6 +187,7 @@
             libraries,
             classes,
             functions,
+            codes,
             object_pool,
             diagnostics: Vec::new(),
             extensions: Default::default(),
@@ -227,6 +236,27 @@
         .map(|artifact| artifact.source)
         .collect::<Vec<_>>()
         .join("\n")
+    }
+
+    // Compose the production builder and disassembly merge for integration regressions.
+    fn merge_model_function_symbols(
+        full: &ProgramModel,
+        selected: &ProgramModel,
+        disasm: &[FunctionDisassembly],
+        canonical: bool,
+        names: &mut HashMap<u64, String>,
+        qualities: &mut HashMap<u64, SymbolNameQuality>,
+    ) -> usize {
+        let mut table = build_model_symbol_table(full, selected, canonical);
+        runners_symbols::merge_disassembly_symbols(
+            &mut table.names,
+            &mut table.quality,
+            &table.ambiguous,
+            disasm,
+        );
+        *names = table.names;
+        *qualities = table.quality;
+        table.canonical_standard_count
     }
 
     #[test]
@@ -409,14 +439,17 @@
         let mut symbols = HashMap::new();
         symbols.insert(0x2000, "sub_2000".to_string());
         symbols.insert(0x1000, "RenderErrorBox.\"main\"".to_string());
+        symbols.insert(0x1010, "RenderErrorBox.\"main\"".to_string());
         let pool_comments = vec![(0x1004, "pool[4584] = surface".to_string())];
 
-        let script = build_ida_symbol_script(&symbols, &pool_comments).expect("script");
+        let script = build_ida_symbol_script(&symbols, &std::collections::BTreeSet::new(), &pool_comments).expect("script");
         let first = script.find("(0x1000,").expect("0x1000");
         let second = script.find("(0x2000,").expect("0x2000");
         assert!(first < second, "entries should be sorted by VA");
         assert!(script.contains("RenderErrorBox.\\\"main\\\""));
         assert!(script.contains("ida_name.set_name"));
+        assert!(script.contains(r#"name = f"{base_name}_{va:x}""#));
+        assert!(script.contains("if va in BODY_ONLY_LABELS or ida_funcs.get_func(va) is not None:"));
         assert!(script.contains("idc.set_cmt(va, text, 0)"));
     }
 
@@ -644,6 +677,7 @@
             fun(4, None, None, 0x1030, 16),
             fun(5, None, None, 0x1040, 16),
         ];
+        let functions = functions.into_iter().map(|(function, _)| function).collect::<Vec<_>>();
         let stats = collect_function_name_provenance_stats(&functions);
         assert_eq!(stats.exact, 1);
         assert_eq!(stats.derived, 1);
@@ -673,7 +707,7 @@
         assert_eq!(uncomparable, 1);
     }
 
-    /// A class whose library did not parse is a supported v4 state, and the
+    /// A class whose library did not parse is a supported v5 state, and the
     /// owner is not a library URI. Dropping the empty library segment would
     /// leave `AppRoot::main`, which reads back as the library `AppRoot` and
     /// files the function under a package derived from the class name.
@@ -1232,7 +1266,7 @@
             }],
         };
 
-        let (stats, hits) = collect_selected_bootflow_hits(&selected, &bootflow);
+        let (stats, hits) = collect_selected_bootflow_hits(&test_model(vec![], vec![], vec![], ordinal_pool(vec![])), &selected, &bootflow);
         assert_eq!(stats.main.discovered, 2);
         assert_eq!(stats.main.selected, 1);
         assert_eq!(stats.runapp.discovered, 1);
@@ -1446,7 +1480,7 @@
 
     #[test]
     fn names_call_targets_outside_the_selected_scope() {
-        let model = test_model(
+        let mut model = test_model(
             vec![
                 lib(0, "package:localsend/settings.dart"),
                 lib(1, "package:flutter/src/rendering/object.dart"),
@@ -1457,10 +1491,11 @@
             ],
             vec![
                 fun(1, named("build"), Some(1), 0x1000, 4),
-                fun(2, named("performLayout"), Some(2), 0x2000, 4),
+                fun(2, named("performLayout"), Some(2), 0x2000, 0x20),
             ],
             ordinal_pool(Vec::new()),
         );
+        model.codes[1].entry_points = vec![CodeEntryPoint::new(0x2008, CodeEntryPointKind::Entry)];
         // App scope emits `build` only. `performLayout` is a framework target it
         // calls, and the model recovered that name.
         let (selection, _) = apply_function_scope_filter(&model, FunctionScope::App, &[]);
@@ -1468,7 +1503,11 @@
 
         let table = build_model_symbol_table(&model, &selection, false);
 
-        let source = emit_source(&[caller_ir(0x1000, 0x2000)], &table.names);
+        let (call_symbols, body_only_labels) = call_target_symbols(&model, &table.names);
+        assert_eq!(body_only_labels, std::collections::BTreeSet::from([0x2000]));
+        let body_call = emit_source(&[caller_ir(0x1000, 0x2000)], &call_symbols);
+        assert!(body_call.contains("fn_0x2000("));
+        let source = emit_source(&[caller_ir(0x1000, 0x2008)], &call_symbols);
         assert!(
             source.contains("performLayout("),
             "out-of-scope call target should carry the model's name:\n{source}"
@@ -1515,11 +1554,8 @@
     }
 
     #[test]
-    fn keeps_the_selections_own_name_at_a_shared_address() {
-        // A model can report two functions at one address. The selection's record
-        // owns it, so widening the table cannot rename a call target the run
-        // already printed by name. `setState` comes first in model order, so a
-        // table that simply took the first record would pick it.
+    fn shared_addresses_remain_unnamed_after_selection() {
+        // Selecting one declaration must not hide full-model ambiguity.
         let model = test_model(
             vec![
                 lib(0, "package:localsend/settings.dart"),
@@ -1539,18 +1575,17 @@
         assert_eq!(selection.functions.len(), 1);
 
         let table = build_model_symbol_table(&model, &selection, false);
-        assert_eq!(table.names.get(&0x1000).map(String::as_str), Some("build"));
+        assert!(!table.names.contains_key(&0x1000));
         assert_eq!(
             table.quality.get(&0x1000),
-            Some(&SymbolNameQuality::Exact)
+            Some(&SymbolNameQuality::Placeholder)
         );
     }
 
     #[test]
     fn leaves_an_unnamed_selections_address_unnamed() {
-        // An address the selection owns carries that record's outcome. A sibling
-        // the model named at the same address does not fill it in, so the
-        // function's own header and its call sites keep saying the same thing.
+        // An unnamed declaration still makes the address shared. Selecting it
+        // cannot borrow a sibling declaration's name from the whole model.
         let model = test_model(
             vec![
                 lib(0, "package:localsend/settings.dart"),
@@ -1603,6 +1638,68 @@
         let counts = collect_selected_symbol_quality_counts(&table.quality, &table.selection_vas);
         assert_eq!(counts.heuristic, 1);
         assert_eq!(counts.placeholder, 0);
+    }
+
+    #[test]
+    fn symbol_counts_include_unnamed_and_shared_bodies_once_in_either_order() {
+        let mut model = test_model(
+            vec![],
+            vec![],
+            vec![
+                fun(1, named("shared"), None, 0x1000, 0x40),
+                fun(2, None, None, 0x2000, 0x40),
+                fun(3, named("unique"), None, 0x3000, 0x40),
+            ],
+            ordinal_pool(vec![]),
+        );
+        for code in &mut model.codes {
+            code.entry_points = vec![CodeEntryPoint::new(
+                code.range.start_va + 8,
+                CodeEntryPointKind::Entry,
+            )];
+        }
+        let mut alias = model.functions[0].clone();
+        alias.id = FunctionId(4);
+        model.functions.push(alias);
+        for reverse in [false, true] {
+            if reverse {
+                model.functions.reverse();
+            }
+            let table = build_model_symbol_table(&model, &model, false);
+            assert_eq!(
+                table.selection_vas,
+                std::collections::HashSet::from([0x1000, 0x2000, 0x3000])
+            );
+            assert_eq!(table.names.len(), 2);
+            assert_eq!(table.names[&0x3000], "unique");
+            assert_eq!(table.names[&0x3008], "unique");
+            let counts = collect_selected_symbol_quality_counts(&table.quality, &table.selection_vas);
+            assert_eq!(counts.placeholder, 2);
+            assert_eq!(counts.exact, 1);
+        }
+    }
+
+    #[test]
+    fn missing_code_does_not_create_a_symbol_at_zero() {
+        let mut model = test_model(
+            vec![],
+            vec![],
+            vec![fun(1, named("missing"), None, 0x1000, 4)],
+            ordinal_pool(vec![]),
+        );
+        model.codes.clear();
+        let table = build_model_symbol_table(&model, &model, false);
+        assert!(table.names.is_empty());
+        assert!(table.quality.is_empty());
+        assert!(table.selection_vas.is_empty());
+
+        let (other, code) = fun(2, named("present"), None, 1, 4);
+        model.functions.push(other);
+        model.codes.push(code);
+        let error = apply_target_function_filter(&model, &model, FunctionTarget::Any(1))
+            .unwrap_err().to_string();
+        assert!(error.contains("id=1 body_va=<missing>"), "{error}");
+        assert!(!error.contains("body_va=0x0"));
     }
 
     #[test]
@@ -1814,7 +1911,7 @@
     fn validatable_model(
         libraries: Vec<Library>,
         classes: Vec<Class>,
-        functions: Vec<Function>,
+        functions_with_codes: Vec<(Function, Code)>,
         object_pool: ObjectPool,
         capabilities: Capabilities,
         diagnostics: Vec<Diagnostic>,
@@ -1870,6 +1967,8 @@
                 executable: true,
             },
         ];
+        let (functions, mut codes): (Vec<_>, Vec<_>) = functions_with_codes.into_iter().unzip();
+        codes.sort_by_key(|code| code.id);
         let model = ProgramModel {
             model_version: MODEL_VERSION,
             producer: producer.clone(),
@@ -1882,6 +1981,7 @@
             libraries,
             classes,
             functions,
+            codes,
             object_pool,
             diagnostics,
             extensions: Default::default(),
@@ -1961,7 +2061,7 @@
         for hint in hints.iter() {
             if let Some(va) = hint.target_va {
                 assert!(
-                    model.functions.iter().any(|f| f.code.start_va == va),
+                    model.functions.iter().any(|f| model.code(f.code_id).is_some_and(|code| code.range.start_va == va)),
                     "a hint points at {va:#x}, which is not a recovered code range"
                 );
             }
@@ -1975,18 +2075,17 @@
             vec![cls(0, "MainActivity", Some(0))],
             vec![
                 fun(0, named("main"), Some(0), 0x2000, 0x10),
-                Function {
+                (Function {
                     id: FunctionId(1),
                     name: named("onNewIntent"),
                     owner: Some(ClassId(0)),
-                    code: CodeRange {
-                        start_va: 0x2010,
-                        size: 0x10,
-                    },
+                    code_id: CodeId(1),
+                }, Code {
+                    id: CodeId(1), range: CodeRange { start_va: 0x2010, size: 0x10 },
                     // The section base is the region's, not the function's.
-                    code_section_va: 0x2000,
-                    provenance: Provenance::Exact,
-                },
+                    code_section_va: 0x2000, provenance: Provenance::Exact,
+                    entry_points: vec![CodeEntryPoint::new(0x2010, CodeEntryPointKind::Entry)],
+                }),
             ],
             ObjectPool {
                 index_space: PoolIndexSpace::Hardware,
@@ -2036,17 +2135,18 @@
                 provenance: Provenance::Heuristic,
             }],
             Vec::new(),
-            vec![Function {
+            vec![(Function {
                 id: FunctionId(0),
                 name: None,
                 owner: None,
-                code: CodeRange {
-                    start_va: 0x2000,
-                    size: 0x10,
-                },
+                code_id: CodeId(0),
+            }, Code {
+                id: CodeId(0),
+                range: CodeRange { start_va: 0x2000, size: 0x10 },
                 code_section_va: 0x2000,
                 provenance: Provenance::Heuristic,
-            }],
+                entry_points: vec![CodeEntryPoint::new(0x2000, CodeEntryPointKind::Entry)],
+            })],
             ObjectPool {
                 index_space: PoolIndexSpace::Ordinal,
                 geometry: None,
@@ -2194,6 +2294,179 @@
             Some("package:flutter/src/widgets/binding.dart")
         );
         assert_eq!(h.target_va, Some(0x1234));
+    }
+
+    #[test]
+    fn homonymous_declarations_do_not_give_shared_entries_a_unique_owner() {
+        for shared_body in [true, false] {
+            for same_owner in [true, false] {
+                for reverse in [false, true] {
+                    let mut second = fun(1, named("main"), Some(if same_owner { 0 } else { 1 }), 0x1010, 0x40);
+                    if shared_body {
+                        second.0.code_id = CodeId(0);
+                    }
+                    let mut model = test_model(
+                        vec![lib(0, "package:app/binding.dart")],
+                        vec![cls(0, "Observer", Some(0)), cls(1, "Observer", Some(0))],
+                        vec![fun(0, named("main"), Some(0), 0x1010, 0x40), second],
+                        hardware_pool(vec![
+                            pool_selector(7, "poolSelector", 0x1010),
+                            pool_selector(8, "poolSelector", 0x1028),
+                        ]),
+                    );
+                    for code in &mut model.codes {
+                        code.entry_points.push(CodeEntryPoint::new(0x1028, CodeEntryPointKind::Monomorphic));
+                    }
+                    if reverse {
+                        model.functions.reverse();
+                    }
+                    let mut hints = ProgramHints::default();
+                    collect_model_name_hints(&model, &mut hints);
+                    assert!(hints.iter().any(|hint| hint.target_va == Some(0x1010) && hint.owner_class.is_some()));
+
+                    let semantic = build_pool_semantic_hints(&model, &hints);
+                    for index in [7, 8] {
+                        let hint = semantic.get(&index).expect("pool selector remains available");
+                        assert_eq!(hint.selector.as_deref(), Some("poolSelector"));
+                        assert_eq!(hint.owner_class, None, "shared_body={shared_body}, same_owner={same_owner}, reverse={reverse}, index={index}");
+                        assert_eq!(hint.library_uri, None);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn body_start_metadata_does_not_make_it_callable_or_resolve_ambiguous_aliases() {
+        for shared in [true, false] {
+            for reverse in [false, true] {
+                let mut second = fun(1, named("main"), Some(1), 0x1010, 0x40);
+                second.0.code_id = CodeId(0);
+                let mut functions = vec![fun(0, named("main"), Some(0), 0x1010, 0x40)];
+                if shared {
+                    functions.push(second);
+                }
+                if reverse {
+                    functions.reverse();
+                }
+                let mut model = test_model(
+                    vec![lib(0, "package:one/main.dart"), lib(1, "package:two/main.dart")],
+                    vec![cls(0, "FirstOwner", Some(0)), cls(1, "SecondOwner", Some(1))],
+                    functions,
+                    hardware_pool(vec![
+                        pool_selector(7, "poolSelector", 0x1010),
+                        pool_selector(8, "poolSelector", 0x1028),
+                    ]),
+                );
+                model.codes[0].entry_points = vec![CodeEntryPoint::new(0x1028, CodeEntryPointKind::Monomorphic)];
+                let mut hints = ProgramHints::default();
+                collect_model_name_hints(&model, &mut hints);
+                assert!(hints.iter().any(|hint| hint.target_va == Some(0x1010) && hint.owner_class.is_some() && hint.library_uri.is_some()));
+
+                let semantic = build_pool_semantic_hints(&model, &hints);
+                for index in [7, 8] {
+                    let hint = semantic.get(&index).unwrap();
+                    assert_eq!(hint.selector.as_deref(), Some("poolSelector"));
+                    assert_eq!(hint.owner_class.as_deref(), if shared { None } else { Some("FirstOwner") }, "shared={shared}, reverse={reverse}, index={index}");
+                    assert_eq!(hint.library_uri.as_deref(), if shared { None } else { Some("package:one/main.dart") });
+                }
+
+                // A body start is a valid selection address, while its
+                // descriptive label still does not make it callable for calls.
+                let without_hints = build_pool_semantic_hints(&model, &ProgramHints::default());
+                assert_eq!(
+                    without_hints[&7].owner_class.as_deref(),
+                    if shared { None } else { Some("FirstOwner") }
+                );
+                assert_eq!(
+                    without_hints[&7].library_uri.as_deref(),
+                    if shared {
+                        None
+                    } else {
+                        Some("package:one/main.dart")
+                    }
+                );
+                let body_selection = apply_target_function_filter(
+                    &model, &model, FunctionTarget::EntryVa(0x1010),
+                );
+                if shared {
+                    assert!(body_selection.unwrap_err().to_string().contains("is ambiguous"));
+                } else {
+                    assert_eq!(body_selection.unwrap().1.matched_count, 1);
+                }
+                let result = apply_target_function_filter(
+                    &model, &model, FunctionTarget::EntryVa(0x1028),
+                );
+                if shared {
+                    assert!(result.unwrap_err().to_string().contains("is ambiguous"));
+                } else {
+                    assert_eq!(result.unwrap().1.matched_count, 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unique_declaration_retains_metadata_and_selection_at_interior_entry() {
+        let mut model = test_model(
+            vec![lib(0, "package:app/binding.dart")],
+            vec![cls(0, "Observer", Some(0))],
+            vec![fun(7, named("didChangeMetrics"), Some(0), 0x1010, 0x40)],
+            hardware_pool(vec![PoolEntry {
+                index: 7,
+                kind: PoolEntryKind::Code,
+                value: None,
+                target_va: Some(0x1028),
+                provenance: Provenance::Exact,
+                confidence: None,
+            }]),
+        );
+        // Multiple entry kinds at one address still refer to a single declaration.
+        for kind in [CodeEntryPointKind::Monomorphic, CodeEntryPointKind::Unchecked] {
+            if let Some(entry) = model.codes[0].entry_points.iter_mut().find(|entry| entry.va == 0x1028) {
+                entry.add_kind(kind);
+            } else {
+                model.codes[0].entry_points.push(CodeEntryPoint::new(0x1028, kind));
+                model.codes[0].entry_points.sort_by_key(|entry| entry.va);
+            }
+        }
+
+        let semantic = build_pool_semantic_hints(&model, &ProgramHints::default());
+        let hint = semantic.get(&7).unwrap();
+        assert_eq!(hint.selector.as_deref(), Some("didChangeMetrics"));
+        assert_eq!(hint.owner_class.as_deref(), Some("Observer"));
+        assert_eq!(hint.library_uri.as_deref(), Some("package:app/binding.dart"));
+
+        let (selected, stats) = apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1028)).unwrap();
+        assert_eq!(stats.matched_count, 1);
+        assert_eq!(selected.functions[0].id, FunctionId(7));
+        assert_eq!(selected.code(selected.functions[0].code_id).unwrap().range.start_va, 0x1010);
+        assert_eq!(selected.code(selected.functions[0].code_id).unwrap().range.size, 0x40);
+    }
+
+    #[test]
+    fn shared_code_with_an_unrecovered_declaration_has_no_unique_owner_hint() {
+        let mut unknown_declaration = fun(1, None, None, 0x1234, 16);
+        unknown_declaration.0.code_id = CodeId(0);
+        let mut model = test_model(
+            vec![lib(0, "package:flutter/src/widgets/binding.dart")],
+            vec![cls(0, "WidgetsBindingObserver", Some(0))],
+            vec![
+                fun(0, named("didChangeMetrics"), Some(0), 0x1234, 16),
+                unknown_declaration,
+            ],
+            hardware_pool(vec![pool_selector(7, "didChangeMetrics", 0x1234)]),
+        );
+        model.codes[0].entry_points.push(CodeEntryPoint::new(0x1238, CodeEntryPointKind::Monomorphic));
+
+        let mut hints = ProgramHints::default();
+        collect_model_name_hints(&model, &mut hints);
+
+        let semantic = build_pool_semantic_hints(&model, &hints);
+        let hint = semantic.get(&7).expect("selector should retain its evidence");
+        assert_eq!(hint.selector.as_deref(), Some("didChangeMetrics"));
+        assert_eq!(hint.owner_class, None);
+        assert_eq!(hint.library_uri, None);
     }
 
     /// An ordinal pool index is a position in the producer's list. Joining
@@ -2359,7 +2632,32 @@
         assert!(stats.scope_overridden);
         assert_eq!(stats.matched_count, 1);
         assert_eq!(selected.functions.len(), 1);
-        assert_eq!(selected.functions[0].code.start_va, 0x2000);
+        assert_eq!(selected.code(selected.functions[0].code_id).unwrap().range.start_va, 0x2000);
+    }
+
+    #[test]
+    fn target_filter_matches_callable_entry_distinct_from_code_start() {
+        let mut function = fun(7, named("monomorphic"), Some(1), 0x1010, 0x40);
+        // The callable entry is inside the full code body, after its prologue.
+        // This is the shape emitted by Dart AOT for a monomorphic call target.
+        function.1.range.start_va = 0x1010;
+        let mut full_model = test_model(
+            vec![lib(0, "package:app/main.dart")],
+            vec![cls(1, "AppClass", Some(0))],
+            vec![function],
+            ordinal_pool(Vec::new()),
+        );
+        full_model.codes[0].entry_points[0].va = 0x1018;
+
+        let (selected, stats) = apply_target_function_filter(
+            &full_model,
+            &full_model,
+            FunctionTarget::EntryVa(0x1018),
+        )
+        .expect("entry target filter");
+
+        assert_eq!(stats.matched_count, 1);
+        assert_eq!(selected.functions[0].id, FunctionId(7));
     }
 
     #[test]
@@ -2370,4 +2668,334 @@
         let err = apply_target_function_filter(&full_model, &scoped_model, FunctionTarget::Any(42))
             .expect_err("ambiguous");
         assert!(err.to_string().contains("ambiguous"));
+    }
+
+    #[test]
+    fn filtered_shared_declarations_cannot_gain_unique_symbols() {
+        let mut full = test_model(
+            vec![],
+            vec![],
+            vec![fun(7, named("first"), None, 0x1010, 0x40)],
+            ordinal_pool(vec![]),
+        );
+        full.codes[0].entry_points = vec![CodeEntryPoint::new(0x1028, CodeEntryPointKind::Entry)];
+        let mut alias = full.functions[0].clone();
+        alias.id = FunctionId(8);
+        alias.name = named("second");
+        full.functions.push(alias);
+        for reverse in [false, true] {
+            if reverse {
+                full.functions.reverse();
+            }
+            for scoped in [false, true] {
+                let mut scope = full.clone();
+                if scoped {
+                    scope.functions.retain(|f| f.id == FunctionId(7));
+                }
+                let (selected, _) =
+                    apply_target_function_filter(&full, &scope, FunctionTarget::FunctionId(7)).unwrap();
+                let disasm = vec![FunctionDisassembly {
+                    function_id: 7,
+                    function_name: Some("first".into()),
+                    owner_class: None,
+                    entry_va: 0x1010,
+                    size: 0x40,
+                    instructions: vec![],
+                }];
+                let mut names = HashMap::new();
+                let mut qualities = HashMap::new();
+                merge_model_function_symbols(
+                    &full,
+                    &selected,
+                    &disasm,
+                    false,
+                    &mut names,
+                    &mut qualities,
+                );
+                for va in [0x1010, 0x1028] {
+                    assert!(
+                        !names.contains_key(&va),
+                        "scope={scoped}, reverse={reverse}"
+                    );
+                    assert_eq!(
+                        qualities.get(&va),
+                        if va == 0x1010 {
+                            Some(&SymbolNameQuality::Placeholder)
+                        } else {
+                            None
+                        }
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn body_symbols_preserve_names_and_quality_without_becoming_callable() {
+        for canonical in [false, true] {
+            let mut model = test_model(
+                vec![lib(0, "dart:core")],
+                vec![cls(0, "Object", Some(0))],
+                vec![fun(7, named("print"), Some(0), 0x1010, 0x40)],
+                ordinal_pool(vec![]),
+            );
+            model.codes[0].entry_points = vec![CodeEntryPoint::new(0x1028, CodeEntryPointKind::Entry)];
+            let disasm = vec![FunctionDisassembly {
+                function_id: 7,
+                function_name: Some("print".into()),
+                owner_class: Some("Object".into()),
+                entry_va: 0x1010,
+                size: 0x40,
+                instructions: vec![],
+            }];
+            let mut names = HashMap::new();
+            let mut qualities = HashMap::new();
+            let count = merge_model_function_symbols(
+                &model,
+                &model,
+                &disasm,
+                canonical,
+                &mut names,
+                &mut qualities,
+            );
+            assert_eq!(count, usize::from(canonical));
+            assert_eq!(
+                names[&0x1010],
+                if canonical {
+                    "dart_core_print"
+                } else {
+                    "print"
+                }
+            );
+            assert_eq!(
+                qualities[&0x1010],
+                if canonical {
+                    SymbolNameQuality::Heuristic
+                } else {
+                    SymbolNameQuality::Exact
+                }
+            );
+            let body_selection =
+                apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1010));
+            assert_eq!(body_selection.unwrap().1.matched_count, 1);
+            assert_eq!(names[&0x1028], names[&0x1010]);
+            assert_eq!(qualities[&0x1028], qualities[&0x1010]);
+            assert!(
+                apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1028)).is_ok()
+            );
+        }
+    }
+
+    #[test]
+    fn ambiguous_target_preview_labels_body_addresses() {
+        let mut model = test_model(vec![], vec![], vec![fun(7, named("first"), None, 0x1010, 0x40)], ordinal_pool(vec![]));
+        model.codes[0].entry_points = vec![CodeEntryPoint::new(0x1028, CodeEntryPointKind::Entry)];
+        let mut alias = model.functions[0].clone();
+        alias.id = FunctionId(8);
+        model.functions.push(alias);
+        let error = apply_target_function_filter(&model, &model, FunctionTarget::Any(0x1028)).unwrap_err().to_string();
+        assert!(error.contains("id=7 body_va=0x1010"));
+        assert!(error.contains("id=8 body_va=0x1010"));
+        assert!(error.contains("use id:<n> to select a declaration"));
+        assert!(apply_target_function_filter(&model, &model, FunctionTarget::FunctionId(7)).is_ok());
+    }
+
+    #[test]
+    fn ida_script_executes_aliases_and_respects_existing_function_bodies() {
+        let symbols = HashMap::from([(0x0800, "same_name_1010".into()), (0x1000, "same-name".into()), (0x1010, "same_name".into()), (0x2000, "new_function".into()), (0x9000, "body_only".into())]);
+        let script = build_ida_symbol_script(&symbols, &std::collections::BTreeSet::from([0x9000]), &[]).unwrap();
+        let setup = r#"
+import sys, types
+calls, added, instructions = [], [], []
+def set_name(va, name, flags):
+    calls.append((va, name))
+    if va in (0x1010, 0x9000):
+        return False
+    return va != 0x2000 or sum(addr == va for addr, _ in calls) > 1
+sys.modules['ida_name'] = types.SimpleNamespace(SN_NOWARN=1, SN_NOCHECK=2, set_name=set_name)
+sys.modules['ida_funcs'] = types.SimpleNamespace(get_func=lambda va: object() if va == 0x1010 else None, add_func=added.append)
+sys.modules['idc'] = types.SimpleNamespace(create_insn=instructions.append, set_cmt=lambda *args: None)
+"#;
+        let assertions = r#"
+assert calls == [(0x0800, 'same_name_1010'), (0x1000, 'same_name'), (0x1010, 'same_name_1010_2'), (0x2000, 'new_function'), (0x2000, 'new_function'), (0x9000, 'body_only')], calls
+assert added == [0x2000], added
+assert instructions == [0x2000], instructions
+"#;
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("ida_test.py");
+        std::fs::write(&path, format!("{setup}\n{script}\n{assertions}")).unwrap();
+        let result = std::process::Command::new("python3").arg(path).output().expect("python3 for generated IDA script test");
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    }
+
+    #[test]
+    fn an_unshared_sibling_entry_retains_its_symbol_in_either_order() {
+        for reverse in [false, true] {
+            let mut model = test_model(
+                vec![],
+                vec![],
+                vec![
+                    fun(1, named("first"), None, 0x1010, 0x40),
+                    fun(2, named("second"), None, 0x1020, 0x40),
+                ],
+                ordinal_pool(vec![]),
+            );
+            model.codes[0].entry_points = vec![
+                CodeEntryPoint::new(0x1028, CodeEntryPointKind::Entry),
+                CodeEntryPoint::new(0x1030, CodeEntryPointKind::Unchecked),
+            ];
+            model.codes[1].entry_points =
+                vec![CodeEntryPoint::new(0x1028, CodeEntryPointKind::Entry)];
+            if reverse {
+                model.functions.reverse();
+            }
+            let mut names = HashMap::new();
+            let mut quality = HashMap::new();
+            merge_model_function_symbols(&model, &model, &[], false, &mut names, &mut quality);
+            assert_eq!(names[&0x1030], "first");
+            assert_eq!(quality[&0x1030], SymbolNameQuality::Exact);
+            for va in [0x1010, 0x1020, 0x1028] {
+                assert!(!names.contains_key(&va));
+            }
+        }
+    }
+
+    #[test]
+    fn explicit_shared_entry_requires_an_id_selector() {
+        let mut model = test_model(
+            vec![],
+            vec![],
+            vec![fun(7, named("first"), None, 0x1010, 0x40)],
+            ordinal_pool(vec![]),
+        );
+        model.codes[0].entry_points = vec![CodeEntryPoint::new(0x1028, CodeEntryPointKind::Entry)];
+        let mut alias = model.functions[0].clone();
+        alias.id = FunctionId(8);
+        model.functions.push(alias);
+        let err = apply_target_function_filter(&model, &model, FunctionTarget::EntryVa(0x1028))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("target va:0x1028 is ambiguous"));
+        assert!(err.contains("id=7 body_va=0x1010"));
+        assert!(
+            apply_target_function_filter(&model, &model, FunctionTarget::FunctionId(7)).is_ok()
+        );
+    }
+
+    #[test]
+    fn bootflow_coverage_normalizes_entries_without_double_counting_bodies() {
+        for shared in [false, true] {
+            let mut model = test_model(
+                vec![],
+                vec![],
+                vec![fun(1, named("handler"), None, 0x6000, 0x40)],
+                ordinal_pool(vec![]),
+            );
+            model.codes[0].entry_points = vec![CodeEntryPoint::new(0x6008, CodeEntryPointKind::Entry)];
+            if shared {
+                let mut alias = model.functions[0].clone();
+                alias.id = FunctionId(2);
+                model.functions.push(alias);
+            }
+            let entry = |va| BootflowDiscoveryEntry {
+                kind: "pool".into(),
+                provenance: "derived".into(),
+                source: "adapter".into(),
+                selector: "onNewIntent".into(),
+                target_va: Some(va),
+                owner_class: None,
+                library_uri: None,
+                detail: String::new(),
+            };
+            let discovery = BootflowDiscoverySummary {
+                main: vec![],
+                runapp: vec![],
+                deeplink: vec![entry(0x6008), entry(0x6000), entry(0x9000)],
+                activity: vec![],
+                bootstrap: vec![],
+            };
+            let selected = [FunctionPriorityBreakdown {
+                function_id: 1,
+                function_name: Some("handler".into()),
+                owner_class: None,
+                library_uri: None,
+                entry_va: 0x6000,
+                total_score: 1,
+                components: vec![],
+            }];
+            let (stats, hits) = collect_selected_bootflow_hits(&model, &selected, &discovery);
+            assert_eq!(stats.deeplink.discovered, 2);
+            assert_eq!(stats.deeplink.selected, 1);
+            assert_eq!(stats.any.discovered, 2);
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].target_va, 0x6000);
+        }
+    }
+
+    #[test]
+    fn body_labels_do_not_resolve_calls_but_explicit_entries_and_external_symbols_do() {
+        use flutterdec_ir::{BasicBlock, FunctionIr, IROp, LlirInstr};
+        let mut model = test_model(
+            vec![],
+            vec![],
+            vec![fun(1, named("bodyLabel"), None, 0x1010, 0x40)],
+            ordinal_pool(vec![]),
+        );
+        model.codes[0].entry_points = vec![CodeEntryPoint::new(0x1028, CodeEntryPointKind::Entry)];
+        let labels = HashMap::from([
+            (0x1010, "bodyLabel".into()),
+            (0x1028, "callableName".into()),
+            (0x9000, "externalStub".into()),
+        ]);
+        let (targets, _) = call_target_symbols(&model, &labels);
+        assert_eq!(labels[&0x1010], "bodyLabel");
+        let ir = FunctionIr {
+            function_id: 2,
+            name: "displayName".into(),
+            entry_va: 0x2000,
+            blocks: vec![BasicBlock {
+                id: 0,
+                start_va: 0x2000,
+                instrs: vec![
+                    LlirInstr {
+                        va: 0x2000,
+                        op: IROp::Call,
+                        src: "bl #0x1010".into(),
+                        target: "0x1010".into(),
+                    },
+                    LlirInstr {
+                        va: 0x2004,
+                        op: IROp::Call,
+                        src: "bl #0x1028".into(),
+                        target: "0x1028".into(),
+                    },
+                    LlirInstr {
+                        va: 0x2008,
+                        op: IROp::Call,
+                        src: "bl #0x9000".into(),
+                        target: "0x9000".into(),
+                    },
+                    LlirInstr {
+                        va: 0x200c,
+                        op: IROp::Return,
+                        src: "ret".into(),
+                        target: String::new(),
+                    },
+                ],
+                preds: vec![],
+                succs: vec![],
+            }],
+        };
+        let artifacts = emit_program_with_runtime_stubs(
+            &[ir],
+            &targets,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
+        let out = &artifacts[0];
+        assert!(out.source.contains("dynamic displayName("));
+        assert!(!out.source.contains("bodyLabel("));
+        assert!(out.source.contains("callableName("), "{}", out.source);
+        assert!(out.source.contains("externalStub("));
     }

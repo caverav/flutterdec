@@ -87,7 +87,7 @@ with open("@LOG@", "a") as fp:
 pathlib.Path(OUTPUT).write_text(pathlib.Path("@MODEL@").read_text())
 pathlib.Path(ARGS.result).write_text(json.dumps({
     "protocol_major": 1,
-    "model_major": 4,
+    "model_major": 5,
     "status": "ok",
     "model": OUTPUT,
     "error": None,

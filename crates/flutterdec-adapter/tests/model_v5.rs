@@ -1,4 +1,4 @@
-//! ProgramModel v4 contract tests.
+//! ProgramModel v5 contract tests.
 //!
 //! Every case here serializes a fixture, hands the *bytes* to
 //! `ProgramModel::from_json`, and validates the parsed result. Testing the
@@ -8,7 +8,8 @@
 mod support;
 
 use flutterdec_adapter::model::{
-    schema, CapabilityLevel, ClassId, Diagnostic, Domain, ModelParseError, ProgramModel,
+    schema, CapabilityLevel, ClassId, Code, CodeEntryPoint, CodeEntryPointKind, CodeId, CodeRange,
+    Diagnostic, Domain, FunctionAddressIndex, ModelParseError, ProgramModel, Provenance,
     MODEL_VERSION,
 };
 use flutterdec_adapter::validate::{validate, ValidationError};
@@ -42,7 +43,7 @@ fn parse_and_validate(bytes: &[u8]) -> Result<ProgramModel, String> {
 }
 
 fn expect_validation_error(bytes: &[u8]) -> ValidationError {
-    let model = ProgramModel::from_json(bytes).expect("fixture still parses as v4");
+    let model = ProgramModel::from_json(bytes).expect("fixture still parses as v5");
     validate(&model, &host()).expect_err("fixture is expected to fail validation")
 }
 
@@ -127,8 +128,170 @@ fn an_unnamed_function_keeps_its_code_range() {
         .iter()
         .find(|f| f.name.is_none())
         .expect("fixture has an unnamed function");
-    assert_eq!(unnamed.code.start_va, VM_INSTR_VA);
-    assert_eq!(unnamed.code.size, 0x20);
+    assert_eq!(
+        parsed.code(unnamed.code_id).unwrap().range.start_va,
+        VM_INSTR_VA
+    );
+    assert_eq!(parsed.code(unnamed.code_id).unwrap().range.size, 0x20);
+}
+
+#[test]
+fn multiple_function_declarations_may_share_one_code_body() {
+    let mut model = maximal_model();
+    let shared = model.codes[0].clone();
+    model.functions[1].code_id = shared.id;
+    model.codes.truncate(1);
+
+    let parsed = parse_and_validate(&model.to_canonical_json()).expect("shared body is valid");
+    assert_eq!(parsed.functions[0].code_id, CodeId(1));
+    assert_eq!(parsed.functions[1].code_id, CodeId(1));
+    assert_eq!(parsed.codes.len(), 1);
+    assert_eq!(
+        parsed.code(CodeId(1)).unwrap().range.start_va,
+        shared.range.start_va
+    );
+    let addresses = FunctionAddressIndex::new(&parsed, parsed.functions.iter());
+    assert!(addresses.is_ambiguous(shared.range.start_va));
+    assert_eq!(
+        addresses.body_start_for_entry(shared.range.start_va),
+        Some(shared.range.start_va),
+        "declarations can share one unambiguous code body"
+    );
+}
+
+#[test]
+fn different_code_records_cannot_supply_one_entry_body() {
+    let mut model = maximal_model();
+    model.codes[1].range = model.codes[0].range;
+    model.codes[1].entry_points = model.codes[0].entry_points.clone();
+    let va = model.codes[0].entry_points[0].va;
+    for reverse in [false, true] {
+        if reverse {
+            model.functions.reverse();
+        }
+        let index = FunctionAddressIndex::new(&model, model.functions.iter());
+        assert!(index.is_ambiguous(va));
+        assert_eq!(index.body_start_for_entry(va), None);
+        assert_eq!(index.body_start_for_entry(va + 1), None);
+    }
+}
+
+#[test]
+fn entry_point_kinds_share_one_address_and_empty_entries_are_rejected() {
+    let mut model = maximal_model();
+    let body_start = model.codes[0].range.start_va;
+    model.codes[0].entry_points[0].kinds =
+        vec![CodeEntryPointKind::Entry, CodeEntryPointKind::Monomorphic];
+    let parsed = parse_and_validate(&model.to_canonical_json()).expect("grouped kinds are valid");
+    let index = FunctionAddressIndex::new(&parsed, parsed.functions.iter());
+    assert_eq!(index.body_start_for_entry(body_start), Some(body_start));
+    assert_eq!(parsed.codes[0].entry_points.len(), 1);
+    assert_eq!(parsed.codes[0].entry_points[0].kinds.len(), 2);
+
+    let bytes = mutated(model_json(&maximal_model()), |value| {
+        value["codes"][1]["entry_points"] = json!([]);
+    });
+    assert_eq!(
+        expect_validation_error(&bytes),
+        ValidationError::EmptyCodeEntryPoints { code: 2 }
+    );
+}
+
+#[test]
+fn duplicate_entry_point_addresses_are_rejected() {
+    let bytes = mutated(model_json(&maximal_model()), |value| {
+        let entries = value["codes"][0]["entry_points"].as_array_mut().unwrap();
+        entries.push(entries[0].clone());
+    });
+    assert_eq!(
+        expect_validation_error(&bytes),
+        ValidationError::DuplicateCodeEntryPointAddress {
+            code: 1,
+            va: ISO_INSTR_VA,
+        }
+    );
+}
+
+#[test]
+fn malformed_code_entry_points_are_rejected() {
+    let bytes = mutated(model_json(&maximal_model()), |value| {
+        value["codes"][0]["entry_points"] = json!([]);
+    });
+    assert_eq!(
+        expect_validation_error(&bytes),
+        ValidationError::EmptyCodeEntryPoints { code: 1 }
+    );
+
+    let bytes = mutated(model_json(&maximal_model()), |value| {
+        value["codes"][0]["entry_points"][0]["kinds"] = json!([]);
+    });
+    assert_eq!(
+        expect_validation_error(&bytes),
+        ValidationError::EmptyCodeEntryPointKinds {
+            code: 1,
+            va: ISO_INSTR_VA,
+        }
+    );
+
+    let bytes = mutated(model_json(&maximal_model()), |value| {
+        value["codes"][0]["entry_points"][0]["va"] = json!(ISO_INSTR_VA + support::ISO_INSTR_SIZE);
+    });
+    assert_eq!(
+        expect_validation_error(&bytes),
+        ValidationError::InvalidCodeEntryPoint {
+            code: 1,
+            va: ISO_INSTR_VA + support::ISO_INSTR_SIZE,
+        }
+    );
+
+    let bytes = mutated(model_json(&maximal_model()), |value| {
+        value["codes"][0]["entry_points"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "va": ISO_INSTR_VA + 4,
+                "kinds": ["monomorphic"]
+            }));
+        value["codes"][0]["entry_points"]
+            .as_array_mut()
+            .unwrap()
+            .reverse();
+    });
+    assert_eq!(
+        expect_validation_error(&bytes),
+        ValidationError::NoncanonicalOrder {
+            collection: "code entry points",
+        }
+    );
+
+    let bytes = mutated(model_json(&maximal_model()), |value| {
+        value["codes"][0]["entry_points"][0]["kinds"] = json!(["entry", "entry"]);
+    });
+    assert!(
+        parse_and_validate(&bytes).is_err(),
+        "duplicate kinds must be rejected"
+    );
+
+    let bytes = mutated(model_json(&maximal_model()), |value| {
+        value["codes"][0]["entry_points"][0]["kinds"] = json!(["monomorphic", "entry"]);
+    });
+    assert_eq!(
+        expect_validation_error(&bytes),
+        ValidationError::NoncanonicalOrder {
+            collection: "code entry-point kinds",
+        }
+    );
+}
+
+#[test]
+fn switchable_call_miss_is_not_a_callable_entry_kind() {
+    let bytes = mutated(model_json(&maximal_model()), |value| {
+        value["codes"][0]["entry_points"][0]["kinds"] = json!(["switchable_call_miss"]);
+    });
+    assert!(
+        ProgramModel::from_json(&bytes).is_err(),
+        "the miss trampoline must not deserialize as a callable entry"
+    );
 }
 
 /// A range that ends exactly on a region boundary is inside the region. The
@@ -137,8 +300,9 @@ fn an_unnamed_function_keeps_its_code_range() {
 fn a_range_ending_exactly_at_the_region_boundary_is_valid() {
     let mut model = maximal_model();
     let last = support::ISO_INSTR_SIZE;
-    model.functions[0].code.start_va = ISO_INSTR_VA + last - 8;
-    model.functions[0].code.size = 8;
+    model.codes[0].range.start_va = ISO_INSTR_VA + last - 8;
+    model.codes[0].range.size = 8;
+    model.codes[0].entry_points[0].va = model.codes[0].range.start_va;
     parse_and_validate(&model.to_canonical_json()).expect("boundary-exact range is valid");
 }
 
@@ -146,11 +310,11 @@ fn a_range_ending_exactly_at_the_region_boundary_is_valid() {
 // Version rejection
 // ---------------------------------------------------------------------------
 
-/// v2 and v3 documents are rejected as the wrong contract, not repaired. The
+/// v2, v3, and v4 documents are rejected as the wrong contract, not repaired. The
 /// error has to name the legacy version, because "missing field `producer`" is
 /// not something an operator can act on.
 #[test]
-fn legacy_v2_and_v3_models_are_rejected_without_a_shim() {
+fn legacy_v2_v3_and_v4_models_are_rejected_without_a_shim() {
     for version in [2u64, 3] {
         let legacy = json!({
             "schema_version": version,
@@ -176,6 +340,14 @@ fn legacy_v2_and_v3_models_are_rejected_without_a_shim() {
             .to_string()
             .contains("no compatibility shim"));
     }
+
+    let v4 = mutated(model_json(&maximal_model()), |value| {
+        value["model_version"] = json!(4);
+    });
+    assert!(matches!(
+        ProgramModel::from_json(&v4),
+        Err(ModelParseError::UnsupportedVersion(4))
+    ));
 }
 
 /// A future version is rejected too. Accepting an unknown model would mean
@@ -183,11 +355,11 @@ fn legacy_v2_and_v3_models_are_rejected_without_a_shim() {
 #[test]
 fn an_unknown_model_version_is_rejected() {
     let bytes = mutated(model_json(&maximal_model()), |v| {
-        v["model_version"] = json!(5);
+        v["model_version"] = json!(6);
     });
     assert!(matches!(
         ProgramModel::from_json(&bytes),
-        Err(ModelParseError::UnsupportedVersion(5))
+        Err(ModelParseError::UnsupportedVersion(6))
     ));
 
     let bytes = mutated(model_json(&maximal_model()), |v| {
@@ -895,21 +1067,21 @@ fn noncanonical_ordering_is_rejected() {
 #[test]
 fn overflowing_and_empty_ranges_are_rejected() {
     let bytes = mutated(model_json(&maximal_model()), |v| {
-        v["functions"][0]["code"]["size"] = json!(0)
+        v["codes"][0]["range"]["size"] = json!(0)
     });
     assert_eq!(
         expect_validation_error(&bytes),
-        ValidationError::EmptyCodeRange { function: 1 }
+        ValidationError::EmptyCodeBody { code: 1 }
     );
 
     let bytes = mutated(model_json(&maximal_model()), |v| {
-        v["functions"][0]["code"]["start_va"] = json!(u64::MAX);
-        v["functions"][0]["code"]["size"] = json!(1);
+        v["codes"][0]["range"]["start_va"] = json!(u64::MAX);
+        v["codes"][0]["range"]["size"] = json!(1);
     });
     assert_eq!(
         expect_validation_error(&bytes),
         ValidationError::AddressOverflow {
-            context: "code range of function",
+            context: "code body range",
             id: 1
         }
     );
@@ -917,12 +1089,12 @@ fn overflowing_and_empty_ranges_are_rejected() {
     // Maximum size from a valid base: the sum overflows even though both fields
     // are individually representable.
     let bytes = mutated(model_json(&maximal_model()), |v| {
-        v["functions"][0]["code"]["size"] = json!(u64::MAX)
+        v["codes"][0]["range"]["size"] = json!(u64::MAX)
     });
     assert_eq!(
         expect_validation_error(&bytes),
         ValidationError::AddressOverflow {
-            context: "code range of function",
+            context: "code body range",
             id: 1
         }
     );
@@ -934,35 +1106,75 @@ fn overflowing_and_empty_ranges_are_rejected() {
 fn code_ranges_must_be_contained_by_an_executable_region() {
     // One byte past the end of the isolate instructions.
     let bytes = mutated(model_json(&maximal_model()), |v| {
-        v["functions"][0]["code"]["start_va"] = json!(ISO_INSTR_VA + support::ISO_INSTR_SIZE - 4);
-        v["functions"][0]["code"]["size"] = json!(8);
+        v["codes"][0]["range"]["start_va"] = json!(ISO_INSTR_VA + support::ISO_INSTR_SIZE - 4);
+        v["codes"][0]["range"]["size"] = json!(8);
+        v["codes"][0]["entry_points"][0]["va"] = json!(ISO_INSTR_VA + support::ISO_INSTR_SIZE - 4);
     });
     assert!(matches!(
         expect_validation_error(&bytes),
-        ValidationError::CodeRangeOutsideExecutableRegions { function: 1, .. }
+        ValidationError::CodeBodyOutsideExecutableRegions { code: 1, .. }
     ));
 
     // An address in no region at all.
     let bytes = mutated(model_json(&maximal_model()), |v| {
-        v["functions"][0]["code"]["start_va"] = json!(0xdead_0000u64)
+        v["codes"][0]["range"]["start_va"] = json!(0xdead_0000u64);
+        v["codes"][0]["entry_points"][0]["va"] = json!(0xdead_0000u64)
     });
     assert!(matches!(
         expect_validation_error(&bytes),
-        ValidationError::CodeRangeOutsideExecutableRegions { function: 1, .. }
+        ValidationError::CodeBodyOutsideExecutableRegions { code: 1, .. }
     ));
 
     // A section base that is not the base of the region the code is in: the
     // producer and the host disagree about the address space.
     let bytes = mutated(model_json(&maximal_model()), |v| {
-        v["functions"][0]["code_section_va"] = json!(VM_INSTR_VA)
+        v["codes"][0]["code_section_va"] = json!(VM_INSTR_VA)
     });
     assert_eq!(
         expect_validation_error(&bytes),
-        ValidationError::CodeSectionMismatch {
-            function: 1,
+        ValidationError::CodeBodySectionMismatch {
+            code: 1,
             code_section_va: VM_INSTR_VA
         }
     );
+}
+
+#[test]
+fn unreferenced_code_bodies_still_obey_executable_region_and_section_checks() {
+    let mut model = maximal_model();
+    model.codes.push(Code {
+        id: CodeId(99),
+        range: CodeRange {
+            start_va: 0xdead_0000,
+            size: 4,
+        },
+        code_section_va: 0xdead_0000,
+        provenance: Provenance::Exact,
+        entry_points: vec![CodeEntryPoint::new(0xdead_0000, CodeEntryPointKind::Entry)],
+    });
+    assert!(matches!(
+        validate(&model, &host()),
+        Err(ValidationError::CodeBodyOutsideExecutableRegions { code: 99, .. })
+    ));
+
+    model.codes.pop();
+    model.codes.push(Code {
+        id: CodeId(99),
+        range: CodeRange {
+            start_va: ISO_INSTR_VA + 0x80,
+            size: 4,
+        },
+        code_section_va: VM_INSTR_VA,
+        provenance: Provenance::Exact,
+        entry_points: vec![CodeEntryPoint::new(
+            ISO_INSTR_VA + 0x80,
+            CodeEntryPointKind::Entry,
+        )],
+    });
+    assert!(matches!(
+        validate(&model, &host()),
+        Err(ValidationError::CodeBodySectionMismatch { code: 99, .. })
+    ));
 }
 
 #[test]
@@ -1092,7 +1304,7 @@ fn the_pool_index_space_and_geometry_must_agree() {
 // Schema: VAL-MODEL-001
 // ---------------------------------------------------------------------------
 
-const SCHEMA_PATH: &str = "../../schemas/program-model-v4.schema.json";
+const SCHEMA_PATH: &str = "../../schemas/program-model-v5.schema.json";
 
 /// The committed schema is the generated schema.
 ///
@@ -1113,7 +1325,7 @@ fn the_committed_schema_matches_the_generated_one() {
     let committed = std::fs::read_to_string(&path).expect("committed schema exists");
     assert_eq!(
         committed, generated,
-        "schemas/program-model-v4.schema.json is stale; regenerate with UPDATE_SCHEMA=1"
+        "schemas/program-model-v5.schema.json is stale; regenerate with UPDATE_SCHEMA=1"
     );
 }
 
@@ -1285,7 +1497,7 @@ fn an_unbound_model_is_accepted_only_where_no_record_authorized_the_run() {
     model.compatibility = None;
     let bytes = model.to_canonical_json();
 
-    let parsed = ProgramModel::from_json(&bytes).expect("null compatibility is a valid v4 model");
+    let parsed = ProgramModel::from_json(&bytes).expect("null compatibility is a valid v5 model");
     assert_eq!(parsed.compatibility, None);
 
     let unbound_host = flutterdec_adapter::validate::HostSelectedContext {
