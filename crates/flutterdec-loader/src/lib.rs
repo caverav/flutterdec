@@ -85,7 +85,9 @@ impl ApkSession {
         let mut entry_index = HashMap::with_capacity(zip.len());
         for idx in 0..zip.len() {
             let entry = zip.by_index(idx)?;
-            let name = entry.name().to_string();
+            // zip 9 made `name()` fallible: it decodes the raw name bytes on demand
+            // (UTF-8 first, then CP437) and returns `Cow<str>` instead of a `&str`.
+            let name = entry.name()?.to_string();
             entry_index.entry(name.clone()).or_insert(idx);
             entry_names.push(name);
         }
@@ -503,6 +505,31 @@ mod tests {
         let apk = build_test_apk();
         let bytes = read_apk_entry(&apk, "classes.dex").expect("read entry");
         assert_eq!(bytes, b"dex-bytes");
+    }
+
+    /// zip 9 decodes an entry name on demand from its raw bytes: valid UTF-8 is
+    /// read as UTF-8, and any other byte string through CP437. The session keys
+    /// entries by that decoded name, so a CP437 name is still listed and
+    /// readable rather than dropped.
+    #[test]
+    fn lists_cp437_apk_entry_name() {
+        let dir = tempdir().expect("tempdir");
+        let apk_path = dir.path().join("cp437.apk");
+        let file = File::create(&apk_path).expect("create apk");
+        let mut zip = ZipWriter::new(file);
+        let options = SimpleFileOptions::default().name(b"Cura\x87ao.txt");
+        zip.start_file_with_options(options).expect("start entry");
+        zip.write_all(b"payload").expect("write entry");
+        zip.finish().expect("finish zip");
+
+        let session = ApkSession::open(&apk_path).expect("open session");
+        assert_eq!(session.entry_names(), ["Cura\u{e7}ao.txt".to_string()]);
+        assert_eq!(
+            session
+                .read_entry("Cura\u{e7}ao.txt")
+                .expect("read cp437 entry"),
+            b"payload"
+        );
     }
 
     #[test]
