@@ -20,6 +20,9 @@ jobs:
   tests:
     name: Full Test Suite (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # macOS runners are sometimes unavailable and the job times out without
+    # running a step; that must not fail the workflow. Linux stays blocking.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     env:
       FLUTTERDEC_PROFILES_DIR: ${{ github.workspace }}/data/serwalker_profiles
     strategy:
