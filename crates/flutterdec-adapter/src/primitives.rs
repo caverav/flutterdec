@@ -6,6 +6,7 @@
 //! be constructed. Validation therefore lives in `Deserialize`, so parsing
 //! untrusted JSON either yields a usable value or fails.
 
+use flutterdec_loader::hex_lower;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
@@ -22,7 +23,7 @@ impl Sha256Digest {
     pub fn of(bytes: &[u8]) -> Self {
         let mut hasher = Sha256::new();
         hasher.update(bytes);
-        Self(format!("{:x}", hasher.finalize()))
+        Self(hex_lower(&hasher.finalize()))
     }
 
     pub fn parse(text: &str) -> Result<Self, PrimitiveError> {
