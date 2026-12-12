@@ -120,7 +120,7 @@ CI runs on:
 
 - pull requests
 - pushes to `main`
-- Linux and macOS runners
+- Linux and macOS runners; a macOS failure or timeout does not fail the workflow (`continue-on-error`), Linux does
 
 Workflow checks:
 
