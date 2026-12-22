@@ -1180,8 +1180,8 @@ fn both_emitters_render_a_tail_call_identically() {
     );
 }
 
-/// `br xN` through a value loaded from memory leaves the function for an entry
-/// point. Where the function ends is known, so it is a tail call and not
+/// `br xN` through a value loaded from a fixed field leaves the function for an
+/// entry point. Where the function ends is known, so it is a tail call and not
 /// unresolved control flow: only the callee is unknown, and it is printed as the
 /// value the register holds.
 #[test]
@@ -1210,34 +1210,30 @@ fn a_register_jump_through_a_loaded_value_is_an_indirect_tail_call() {
     assert_eq!(out.unresolved_cf, 0, "{}", out.source);
 }
 
-/// A jump table adds an offset to an address and jumps to the sum. The target
-/// is one of the function's own blocks, so calling it a tail call would say the
-/// function ends where it does not.
+/// A switch table's target is one of the function's own blocks, so calling it a
+/// tail call would say the function ends where it does not. Dart loads an offset
+/// and adds it to a base; the other two values are not loads from a fixed field.
 #[test]
-fn a_register_jump_through_a_computed_address_is_unresolved() {
-    let ir = FunctionIr {
-        function_id: 1012,
-        name: "jumpTable".to_string(),
-        entry_va: 0x2000,
-        blocks: vec![blk(
-            0,
-            0x2000,
-            vec![
-                other_instr(0x2000, "ldr x16, [x26, #0x278]"),
-                other_instr(0x2004, "add x5, x5, x16"),
-                register_jump(0x2008, "x5"),
-            ],
-            Vec::new(),
-        )],
-    };
-    let out = emit_pseudocode(&ir, &HashMap::new());
-    assert!(
-        out.source.contains("// unresolved jump: computed target ("),
-        "a computed target is reported, not called:\n{}",
-        out.source
-    );
-    assert!(!out.source.contains("tailCall"), "{}", out.source);
-    assert_eq!(out.unresolved_cf, 1, "{}", out.source);
+fn a_register_jump_through_anything_else_is_unresolved() {
+    let table: &[&str] = &["adr x2, #0x2100", "ldrsw x3, [x4, #0x17]", "add x2, x2, x3"];
+    for (body, reg) in [
+        (table, "x2"),
+        (&["ldr x16, [x17, x16, lsl #3]"][..], "x16"),
+        (&[][..], "x1"),
+    ] {
+        let mut instrs: Vec<_> = body.iter().map(|src| other_instr(0x2000, src)).collect();
+        instrs.push(register_jump(0x2010, reg));
+        let ir = FunctionIr {
+            function_id: 1012,
+            name: "jumpTable".to_string(),
+            entry_va: 0x2000,
+            blocks: vec![blk(0, 0x2000, instrs, Vec::new())],
+        };
+        let out = emit_pseudocode(&ir, &HashMap::new());
+        assert!(out.source.contains("// unresolved jump: target "), "{}", out.source);
+        assert!(!out.source.contains("tailCall"), "{}", out.source);
+        assert_eq!(out.unresolved_cf, 1, "{}", out.source);
+    }
 }
 
 /// The case at 0x1014 is reached only through the table, and jumps back to the
