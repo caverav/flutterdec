@@ -159,7 +159,8 @@ fn llir_from_disasm(d: &FunctionDisassembly) -> Vec<LlirInstr> {
                 }
                 // `br xN` transfers control for good, like `b`: the block ends
                 // here and nothing falls through. Its target is a register, so
-                // it resolves to no block and the jump leaves the function.
+                // it resolves to no block, even when it is a switch table whose
+                // cases are blocks of this function.
                 "b" | "br" => {
                     op = IROp::Jump;
                     target = ins.op_str.clone();
