@@ -667,9 +667,8 @@ pub(super) fn non_returning_from_code(disasm: &[FunctionDisassembly]) -> HashSet
 /// Whether a direct branch in `f` targets an address outside its decoded
 /// instructions. Past a final `brk`, code is reachable only through such a
 /// branch, so a record with one was cut short -- a `bl` target inside the
-/// function, `MAX_CANDIDATE_SIZE`, or capstone stopping at an undecodable word --
-/// or it tail-calls out with `b`. Either way its `ret` can lie past the end. A
-/// target that does not parse counts as leaving.
+/// function, or `MAX_CANDIDATE_SIZE` -- or it tail-calls out with `b`. Either way
+/// its `ret` can lie past the end. A target that does not parse counts as leaving.
 fn branches_out_of(f: &FunctionDisassembly) -> bool {
     let (Some(first), Some(last)) = (f.instructions.first(), f.instructions.last()) else {
         return true;
