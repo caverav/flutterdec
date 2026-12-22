@@ -1008,6 +1008,32 @@ fn reports_selector_like_arguments_as_unverified_candidates() {
     }
 }
 
+/// No selector holds a blank or a character that needs escaping. Dropping it instead of
+/// the string made `HelloWorld` out of `"Hello\nWorld"`.
+#[test]
+fn text_with_a_blank_or_an_escaped_character_is_no_selector_candidate() {
+    // The value is read twice: from the hint, then from the literal in the argument.
+    let candidate = |value: &str| {
+        let literal = format!("\"{}\" /* pool[1] */", escape_pool_string_text(value));
+        infer_selector_candidate_from_context(
+            &[literal],
+            &HashMap::from([(1, value.to_string())]),
+        )
+    };
+    assert_eq!(candidate("setState").as_deref(), Some("setState"));
+    for text in [
+        "Hello World",
+        "Hello\nWorld",
+        "Hello\u{a0}World",
+        "Hello\u{1b}World",
+        "Hello\u{200f}World",
+        "Hello\"World",
+        "Hello\\World",
+    ] {
+        assert_eq!(candidate(text), None, "{text:?}");
+    }
+}
+
 #[test]
 fn keeps_dispatch_fallback_for_plain_current_selector_name() {
     let ir = FunctionIr {

@@ -17,14 +17,19 @@ fn extract_string_literals(s: &str) -> Vec<String> {
             let b = bytes[j];
             if b == b'\\' && j + 1 < bytes.len() {
                 let next = bytes[j + 1];
-                cur.push(match next {
+                let decoded = match next {
                     b'n' => b'\n',
                     b'r' => b'\r',
                     b't' => b'\t',
                     b'"' => b'"',
                     b'\\' => b'\\',
-                    _ => next,
-                });
+                    // Not decoded, so the backslash stays: `\u{1b}` is not `u{1b}`.
+                    _ => {
+                        cur.push(b'\\');
+                        next
+                    }
+                };
+                cur.push(decoded);
                 j += 2;
                 continue;
             }
@@ -99,18 +104,20 @@ fn extract_selector_name(raw: &str) -> Option<String> {
 
     let candidate = normalize_selector_candidate(raw)?;
     let raw_lower = candidate.to_ascii_lowercase();
-    if raw_lower.contains(".dart") || raw_lower.contains('/') || raw_lower.contains('\\') {
+    if raw_lower.contains(".dart") || raw_lower.contains('/') {
         return None;
     }
     if candidate.contains("://") {
         return None;
     }
-    if candidate.contains(' ') {
+    // Text with a blank or a character that needs escaping is not a name, and
+    // dropping the character would make one up.
+    if candidate.contains(char::is_whitespace) || escape_pool_string_text(&candidate) != candidate {
         return None;
     }
 
-    let t = candidate.trim();
-    if t.is_empty() || t.len() > 96 {
+    let t = candidate.as_str();
+    if t.len() > 96 {
         return None;
     }
     let t_lower = t.to_ascii_lowercase();
