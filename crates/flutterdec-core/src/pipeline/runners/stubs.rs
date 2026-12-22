@@ -37,7 +37,7 @@ struct StubSlot {
 /// `preserves_registers` marks the `GenerateSharedStub` family, which pushes and
 /// pops `AddAllNonReservedRegisters` around the runtime call
 /// (`stub_code_compiler_arm64.cc:300,309`; `locations.h:692-703`). Those calls
-/// clobber nothing, and the mint allocator writes its result into the *saved*
+/// clobber no register, and the mint allocator writes its result into the *saved*
 /// slot of `SharedSlowPathStubABI::kResultReg` = `R0`
 /// (`stub_code_compiler_arm64.cc:326-331`; `constants_arm64.h:170-172`), so x0
 /// alone changes. The two non-shared rows carry no such guarantee.
@@ -81,7 +81,7 @@ const STUB_SLOTS_3_5: &[StubSlot] = &[
 /// `preserves_registers` marks the `GenerateSharedStub` family, which pushes and
 /// pops `AddAllNonReservedRegisters` around the runtime call
 /// (`stub_code_compiler_arm64.cc:300,309`; `locations.h:692-703`). Those calls
-/// clobber nothing, and the mint allocator writes its result into the *saved*
+/// clobber no register, and the mint allocator writes its result into the *saved*
 /// slot of `SharedSlowPathStubABI::kResultReg` = `R0`
 /// (`stub_code_compiler_arm64.cc:326-331`; `constants_arm64.h:170-172`), so x0
 /// alone changes. The two non-shared rows carry no such guarantee.

@@ -485,7 +485,7 @@ pub struct RuntimeStubEffect {
     /// When false, binding the call's result claims a value that does not exist.
     pub writes_result: bool,
     /// The stub saves and restores every non-reserved register around its
-    /// runtime call, so it clobbers nothing a normal call would.
+    /// runtime call, so it clobbers none of the registers a normal call would.
     pub preserves_registers: bool,
 }
 
