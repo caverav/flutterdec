@@ -2896,7 +2896,7 @@ fn a_w_form_complement_is_zero_extended() {
 ///
 /// Three facts. The stub's inputs are not in `DartCallingConvention`, so no
 /// argument list is inferred. A `GenerateSharedStub` saves and restores every
-/// non-reserved register, so it clobbers nothing and bindings survive across it --
+/// non-reserved register, so it clobbers no register and bindings survive across it --
 /// which matters because `stackOverflow` alone is ~38,000 call sites across the
 /// two samples. And it defines a value only when the SDK stores the runtime
 /// result, which is the mint allocator alone: binding `stackOverflow` would claim
@@ -2989,6 +2989,70 @@ fn a_runtime_stub_call_is_modelled_from_the_sdk_not_as_a_dart_call() {
         bound.contains("= allocateMintWithoutFpuRegs();"),
         "a stub that stores the runtime result does define a value:\n{bound}"
     );
+}
+
+/// A shared stub saves the registers and not NZCV, so a comparison made before the
+/// call does not describe the branch after it.
+#[test]
+fn a_register_preserving_stub_still_drops_the_comparison() {
+    let ir = FunctionIr {
+        function_id: 941,
+        name: "compareThenStub".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(
+                0,
+                0x1000,
+                vec![
+                    stmt(0x1000, "cmp x1, x2"),
+                    LlirInstr {
+                        va: 0x1004,
+                        op: IROp::Call,
+                        src: "bl #0x9000".to_string(),
+                        target: "#0x9000".to_string(),
+                    },
+                    LlirInstr {
+                        va: 0x1008,
+                        op: IROp::Branch,
+                        src: "b.eq #0x2000".to_string(),
+                        target: "#0x2000".to_string(),
+                    },
+                ],
+                vec![1, 2],
+            ),
+            blk(
+                1,
+                0x100c,
+                vec![stmt(0x100c, "stur x1, [x3, #7]"), ret(0x1010)],
+                vec![],
+            ),
+            blk(2, 0x2000, vec![ret(0x2000)], vec![]),
+        ],
+    };
+    let render = |preserves_registers| {
+        emit_program_with_runtime_stubs(
+            std::slice::from_ref(&ir),
+            &HashMap::from([(0x9000, "sharedStub".to_string())]),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::from([(
+                0x9000,
+                RuntimeStubEffect {
+                    writes_result: false,
+                    preserves_registers,
+                },
+            )]),
+        )
+        .remove(0)
+        .source
+    };
+    for preserves_registers in [true, false] {
+        let out = render(preserves_registers);
+        assert!(
+            out.contains("flags.b_"),
+            "the flags after the call are unknown:\n{out}"
+        );
+    }
 }
 
 /// A register that feeds itself grows its expression geometrically, because every

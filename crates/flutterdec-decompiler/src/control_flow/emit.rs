@@ -745,7 +745,7 @@ impl<'a> FuncEmitter<'a> {
     /// the inferred argument list would describe the wrong thing entirely and is
     /// dropped. A `GenerateSharedStub` saves and restores every non-reserved
     /// register around its runtime call (`stub_code_compiler_arm64.cc:300,309`),
-    /// so it clobbers nothing, which matters because these are the commonest
+    /// so it clobbers no register, which matters because these are the commonest
     /// calls in the binary. And it defines a value only when the SDK stores the
     /// runtime result, which is the mint allocator alone: `stackOverflow` comes
     /// back having defined nothing, and the type test preserves `R0` and answers
@@ -764,7 +764,10 @@ impl<'a> FuncEmitter<'a> {
         } else {
             self.push_line(indent, &format!("{name}();"));
         }
-        if !effect.preserves_registers {
+        if effect.preserves_registers {
+            // The stub saves registers, not NZCV.
+            self.state.last_cmp = None;
+        } else {
             self.clobber_call_registers(call_va);
         }
         if effect.writes_result {
