@@ -47,6 +47,39 @@ impl<'a> FuncEmitter<'a> {
         bytes.windows(2).position(|w| w == b"*/").map(|end| end + 2)
     }
 
+    /// Length of the text read from the binary that starts at `i`: a string literal
+    /// or a field name. An identifier inside it is not one of this function.
+    pub(crate) fn recovered_text_len(bytes: &[u8], i: usize) -> Option<usize> {
+        Self::string_literal_len(bytes, i).or_else(|| Self::field_annotation_len(&bytes[i..]))
+    }
+
+    /// Start and end of every identifier on `line` that begins with a letter,
+    /// outside the text read from the binary.
+    pub(crate) fn code_identifiers(line: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let bytes = line.as_bytes();
+        let mut index = 0usize;
+        std::iter::from_fn(move || {
+            while index < bytes.len() {
+                if let Some(len) = Self::recovered_text_len(bytes, index) {
+                    index += len;
+                    continue;
+                }
+                let start = index;
+                index += 1;
+                if !bytes[start].is_ascii_alphabetic() {
+                    continue;
+                }
+                while index < bytes.len() && Self::is_ident_char(bytes[index] as char) {
+                    index += 1;
+                }
+                if start == 0 || !Self::is_ident_char(bytes[start - 1] as char) {
+                    return Some((start, index));
+                }
+            }
+            None
+        })
+    }
+
     /// Net `{` minus `}` on `line`, counting only code. A brace inside a string
     /// literal or a comment is text: a recovered pool string such as `"^\\s{0,"`
     /// opened a block that never closed, so every block finder that counted it ran
@@ -481,5 +514,19 @@ mod brace_delta_tests {
             .map(|line| line.to_string())
             .collect();
         assert_eq!(FuncEmitter::find_block_end(&lines, 0), Some(2));
+    }
+}
+
+#[cfg(test)]
+mod code_identifier_tests {
+    use super::FuncEmitter;
+
+    #[test]
+    fn identifiers_in_recovered_text_are_skipped() {
+        let line = r#"_x1 = f("x2 \" x3", pool[7 /* field: Line.x4 */], x5.f8 /* cond */, 9x6);"#;
+        let found: Vec<&str> = FuncEmitter::code_identifiers(line)
+            .map(|(start, end)| &line[start..end])
+            .collect();
+        assert_eq!(found, ["f", "pool", "x5", "f8", "cond"]);
     }
 }

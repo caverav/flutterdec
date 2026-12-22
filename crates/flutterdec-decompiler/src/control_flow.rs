@@ -30,3 +30,18 @@ mod annotate_pool_refs_utf8_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod live_identifier_tests {
+    use super::*;
+
+    #[test]
+    fn a_name_inside_recovered_text_is_not_live() {
+        let body = [r#"  _a = f("tmp1", pool[7 /* field: Line.tmp2 */], tmp3);"#.to_string()];
+        let live = live_identifier_tokens(&body);
+        assert_eq!(
+            live,
+            HashSet::from(["_a", "f", "pool", "tmp3"].map(str::to_string))
+        );
+    }
+}

@@ -9,10 +9,7 @@ impl<'a> FuncEmitter<'a> {
         let mut out: Vec<u8> = Vec::with_capacity(bytes.len() + to.len());
         let mut i = 0usize;
         while i < bytes.len() {
-            // Text read from the binary, not identifiers of this function.
-            if let Some(len) = Self::string_literal_len(bytes, i)
-                .or_else(|| Self::field_annotation_len(&bytes[i..]))
-            {
+            if let Some(len) = Self::recovered_text_len(bytes, i) {
                 out.extend_from_slice(&bytes[i..i + len]);
                 i += len;
                 continue;

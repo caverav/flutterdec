@@ -433,3 +433,42 @@ fn an_annotation_lands_on_its_own_rendered_line_among_identical_ones() {
         emitter.lines
     );
 }
+
+/// A static field can be called `x9`. Its name in a pool annotation, or the same
+/// letters in a string, read no register, so the value a call took from x9 does
+/// not belong there.
+#[test]
+fn a_register_name_in_recovered_text_is_not_an_unresolved_read() {
+    let ir = FunctionIr {
+        function_id: 0x2106,
+        name: "registerNamedText".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![blk(
+            0,
+            0x1000,
+            vec![
+                stmt(0x1000, "ldur x9, [x1, #7]"),
+                call_to(0x1004, 0x9000),
+                LlirInstr {
+                    va: 0x1008,
+                    op: IROp::LoadPool,
+                    src: "x2".to_string(),
+                    target: "pool[7]".to_string(),
+                },
+                stmt(0x100c, "stur x2, [x19, #7]"),
+                ret(0x1010),
+            ],
+            vec![],
+        )],
+    };
+    let field = field_hint("Line.x9");
+    let string = HashMap::from([(7u64, "x9".to_string())]);
+    for (strings, fields, expected) in [
+        (HashMap::new(), field, "pool[7 /* field: Line.x9 */]"),
+        (string, HashMap::new(), "\"x9\" /* pool[7] */"),
+    ] {
+        let out = emit_pseudocode_with_pool_context(&ir, &HashMap::new(), &strings, &fields).source;
+        assert!(out.contains(expected), "{expected} must stay whole:\n{out}");
+        assert_eq!(pre_call_annotations(&out), Vec::<String>::new(), "{out}");
+    }
+}
