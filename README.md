@@ -283,10 +283,10 @@ APK / libapp.so
 5. **Decompiler** - emits structured pseudo-Dart: branches, loops, returns, and named callsites.
 6. **Quality and reporting** - counts unresolved constructs and writes the reports and artifacts.
 
-Auxiliary commands extend this core: `map-symbols` derives engine symbol names from a
+Auxiliary commands extend this core: `map-symbols` derives symbol names from a
 stripped/unstripped pair, `engine-fingerprint` identifies an engine build from an ELF, symbol
-ingestion feeds those names into `decompile`, and `diff` compares two builds at recovered-function
-level.
+ingestion feeds the names of an unstripped `libapp.so` into `decompile`, and `diff` compares two
+builds at recovered-function level.
 
 ### Adapters and backends
 
@@ -380,7 +380,7 @@ backend is refused by name rather than answered by core recovery: requesting `se
 | IDA import script | `flutterdec decompile ./app.apk -o ./out --emit-ida-script` |
 | Compare two builds | `flutterdec diff --old ./old.apk --new ./new.apk -o ./out-diff --json` |
 | Faster large-scale runs | `flutterdec decompile ./app.apk -o ./out --analysis-profile light` |
-| Engine symbol names | see [Improve naming with engine symbols](#improve-naming-with-engine-symbols) |
+| Symbols of the app | see [Improve naming with symbols of the app](#improve-naming-with-symbols-of-the-app) |
 
 ### Choose a function scope
 
@@ -408,28 +408,34 @@ matching multiple declarations also fails, even with `va:`; use `id:<N>` to choo
 Target mode emits only the matched function and reports selection details in
 `report.json.target_selection`; it can override the scope filter to keep an explicit match.
 
-### Improve naming with engine symbols
+### Improve naming with symbols of the app
 
-If you have a stripped/unstripped `libflutter.so` pair, map direct-call targets to engine symbol
-names and register the result in the local symbol cache:
+If you have the unstripped build of the app's `libapp.so`, or the symbol file split from it, pass it
+to `decompile`:
+
+```bash
+flutterdec decompile ./app.apk -o ./out \
+  --extra-symbol-elf ./libapp.unstripped.so
+```
+
+Its GNU build id must be the one of the `libapp.so` in the input, otherwise the run fails. Symbols are
+applied by address, so those of `libflutter.so`, or of another build of the app, would name unrelated
+functions.
+
+You can also map the direct-call targets of the pair and register the result in the local symbol
+cache:
 
 ```bash
 flutterdec map-symbols \
-  --stripped ./libflutter.stripped.so \
-  --unstripped ./libflutter.unstripped.so \
+  --stripped ./libapp.so \
+  --unstripped ./libapp.unstripped.so \
   -o ./out/symbol-map \
   --register-local-cache
 ```
 
-Then use the mapping in later decompile runs:
-
-```bash
-flutterdec decompile ./app.apk -o ./out \
-  --extra-symbol-elf ./libflutter.unstripped.so
-```
-
-When the cached engine build id matches the APK's embedded `libflutter.so`, `decompile` auto-loads
-the registered target summary and reports the match under `report.json.engine_symbol_ingestion`.
+When the cached build id matches the input's `libapp.so`, `decompile` auto-loads the registered target
+summary and reports the match under `report.json.engine_symbol_ingestion`. A summary with a target that
+`libapp.so` never calls is not applied, and `engine_symbol_ingestion.error` says why.
 
 ### Compare two builds
 
@@ -465,7 +471,7 @@ Each toggle has a `--with-*` and a `--no-*` form, and overrides whichever
 | `flutterdec diff --old <IN> --new <IN> -o <DIR>` | Compare two builds at recovered-function level |
 | `flutterdec adapter install --dart-hash <HASH>` | Install the registry-verified adapter for a snapshot hash |
 | `flutterdec adapter list` | Show install state per known adapter record |
-| `flutterdec map-symbols --stripped <ELF> --unstripped <ELF> -o <DIR>` | Derive engine symbol names from a strip pair |
+| `flutterdec map-symbols --stripped <ELF> --unstripped <ELF> -o <DIR>` | Derive symbol names from a strip pair |
 | `flutterdec engine-fingerprint <ELF>` | Identify the Flutter engine build from an `libflutter.so` |
 
 This table is only an overview. The [CLI reference](docs/cli-reference.md) documents every flag,
@@ -512,8 +518,7 @@ Everything is written under the `-o <DIR>` you pass:
 - `output`: layout, root package, source and library file counts, unattributed count, and path collisions
 - `target_selection`: how `--target` resolved
 - `pool_metadata`: index-space authority and why hints were suppressed
-- `engine_symbol_ingestion`: auto-loaded local engine symbol cache matches keyed by `libflutter.so`
-  build id
+- `engine_symbol_ingestion`: auto-loaded local symbol cache matches keyed by `libapp.so` build id
 - `bootflow_discovery`: startup-flow seeds tagged by `source` (`android_manifest`, `apk_startup`,
   `model_name_pattern`) and by `provenance` (`derived` or `heuristic`, never exact)
 

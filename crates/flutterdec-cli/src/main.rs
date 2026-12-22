@@ -51,7 +51,7 @@ enum Command {
     Diff(DiffCmd),
     /// Identify the Flutter engine build from an ELF
     EngineFingerprint(EngineFingerprintCmd),
-    /// Derive engine symbol names from a stripped/unstripped pair
+    /// Derive symbol names from a stripped/unstripped pair
     MapSymbols(MapSymbolsCmd),
     /// Manage Dart snapshot adapters
     Adapter(AdapterCmd),
@@ -118,7 +118,7 @@ struct DecompileCmd {
     #[arg(long)]
     split_records: bool,
 
-    /// Unstripped engine ELF to harvest symbol names from (repeatable)
+    /// Unstripped build of the input's libapp.so to take symbol names from (repeatable)
     #[arg(
         long = "extra-symbol-elf",
         value_name = "PATH",
@@ -457,10 +457,10 @@ struct EngineFingerprintCmd {
 
 #[derive(Args, Debug)]
 struct MapSymbolsCmd {
-    /// Stripped engine ELF, matching the one shipped in the APK
+    /// Stripped ELF, the one shipped in the APK (usually libapp.so)
     #[arg(long = "stripped", value_name = "PATH")]
     stripped_path: PathBuf,
-    /// Unstripped build of the same engine, carrying the symbol names
+    /// Unstripped build of the same ELF, with the same GNU build id
     #[arg(long = "unstripped", value_name = "PATH")]
     unstripped_path: PathBuf,
     /// Directory to write the symbol map into

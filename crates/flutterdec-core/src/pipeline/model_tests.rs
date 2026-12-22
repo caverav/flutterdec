@@ -214,6 +214,7 @@ fn bundle(identity: SnapshotIdentity) -> SnapshotBundle {
         isolate_instr: 0xD65F_03C0u32.to_le_bytes().repeat(4),
         vm_instr_va: 0x1000,
         isolate_instr_va: 0x2000,
+        build_id: None,
         dart_profile: None,
         snapshot_features: identity.features.raw.clone(),
         compressed_pointers: Some(true),

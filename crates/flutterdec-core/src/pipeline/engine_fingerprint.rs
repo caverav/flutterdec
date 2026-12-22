@@ -1,4 +1,4 @@
-use flutterdec_loader::hex_lower;
+use flutterdec_loader::gnu_build_id;
 use goblin::elf::header::{EM_386, EM_ARM, EM_MIPS, EM_PPC64, EM_RISCV, EM_X86_64};
 
 #[derive(Debug, Clone)]
@@ -38,7 +38,7 @@ pub fn run_engine_fingerprint(
     let elf = goblin::elf::Elf::parse(&bytes)
         .with_context(|| format!("parse ELF metadata for {}", input_path.display()))?;
 
-    let build_id = extract_build_id(&elf, &bytes);
+    let build_id = gnu_build_id(&elf, &bytes);
     let soname = elf.soname.map(str::to_string);
     let needed_libraries = elf.libraries.iter().map(|s| (*s).to_string()).collect();
     let exec_sections = collect_exec_sections(&elf, &bytes);
@@ -98,63 +98,6 @@ fn machine_name(machine: u16) -> &'static str {
         EM_PPC64 => "PowerPC64",
         _ => "Unknown",
     }
-}
-
-fn extract_build_id(elf: &goblin::elf::Elf, bytes: &[u8]) -> Option<String> {
-    for sh in &elf.section_headers {
-        let name = elf.shdr_strtab.get_at(sh.sh_name).unwrap_or("");
-        if !name.contains("note") {
-            continue;
-        }
-
-        let Ok(off) = usize::try_from(sh.sh_offset) else {
-            continue;
-        };
-        let Ok(size) = usize::try_from(sh.sh_size) else {
-            continue;
-        };
-        if off.checked_add(size).is_none_or(|end| end > bytes.len()) {
-            continue;
-        }
-
-        if let Some(id) = parse_build_id_note(&bytes[off..off + size]) {
-            return Some(id);
-        }
-    }
-    None
-}
-
-fn parse_build_id_note(note_blob: &[u8]) -> Option<String> {
-    let mut i = 0usize;
-    while i + 12 <= note_blob.len() {
-        let namesz = u32::from_le_bytes(note_blob[i..i + 4].try_into().ok()?) as usize;
-        let descsz = u32::from_le_bytes(note_blob[i + 4..i + 8].try_into().ok()?) as usize;
-        let ntype = u32::from_le_bytes(note_blob[i + 8..i + 12].try_into().ok()?);
-        i += 12;
-
-        if i + namesz > note_blob.len() {
-            return None;
-        }
-        let name = &note_blob[i..i + namesz];
-        i = align4(i + namesz);
-
-        if i + descsz > note_blob.len() {
-            return None;
-        }
-        let desc = &note_blob[i..i + descsz];
-        i = align4(i + descsz);
-
-        let is_gnu = name.starts_with(b"GNU");
-        if is_gnu && ntype == 3 && !desc.is_empty() {
-            return Some(hex_lower(desc));
-        }
-    }
-
-    None
-}
-
-fn align4(v: usize) -> usize {
-    (v + 3) & !3
 }
 
 fn extract_engine_markers(
@@ -289,25 +232,5 @@ mod engine_fingerprint_tests {
         );
         assert_eq!(extract_semver_token("Dart VM version: 3.5.0"), Some("3.5.0".to_string()));
         assert_eq!(extract_semver_token("no version here"), None);
-    }
-
-    #[test]
-    fn parses_gnu_build_id_note_blob() {
-        let name = b"GNU\0";
-        let desc = [0x12u8, 0x34, 0xab, 0xcd];
-        let mut blob = Vec::new();
-        blob.extend_from_slice(&(name.len() as u32).to_le_bytes());
-        blob.extend_from_slice(&(desc.len() as u32).to_le_bytes());
-        blob.extend_from_slice(&3u32.to_le_bytes());
-        blob.extend_from_slice(name);
-        while blob.len() % 4 != 0 {
-            blob.push(0);
-        }
-        blob.extend_from_slice(&desc);
-        while blob.len() % 4 != 0 {
-            blob.push(0);
-        }
-
-        assert_eq!(parse_build_id_note(&blob), Some("1234abcd".to_string()));
     }
 }

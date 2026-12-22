@@ -87,8 +87,8 @@ General options:
 - `--require-snapshot-hash-match` (fail if adapter-reported snapshot hash differs from loader hash)
 
 Symbol ingestion:
-- `--extra-symbol-map-target <PATH>` (repeatable; `--extra-symbol-map-targets` remains accepted as an alias)
-- `--extra-symbol-elf <PATH>` (repeatable)
+- `--extra-symbol-map-target <PATH>` (repeatable; `--extra-symbol-map-targets` remains accepted as an alias; fails if a target in it is not a direct call or branch target in `libapp.so`)
+- `--extra-symbol-elf <PATH>` (repeatable; fails unless its GNU build id is the one of `libapp.so`)
 - `--include-nearest-symbol-map`
 
 Quality-gate options:
@@ -193,6 +193,8 @@ Usage:
 ```bash
 flutterdec map-symbols --stripped <PATH> --unstripped <PATH> -o <OUT_DIR> [OPTIONS]
 ```
+
+Fails unless both binaries have the same GNU build id.
 
 Arguments:
 

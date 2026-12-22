@@ -54,7 +54,6 @@ struct LocalSymbolCacheEntry {
     flutter_version: Option<String>,
     dart_version: Option<String>,
     build_id_target_summary_path: Option<String>,
-    version_target_summary_path: Option<String>,
     report_path: Option<String>,
 }
 

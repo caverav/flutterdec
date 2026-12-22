@@ -37,6 +37,8 @@ pub struct SnapshotBundle {
     pub isolate_instr: Vec<u8>,
     pub vm_instr_va: u64,
     pub isolate_instr_va: u64,
+    /// GNU build id of the shared object. Symbol files are matched against it.
+    pub build_id: Option<String>,
     /// Dart version and layout profile for `snapshot_hash`, when the hash is known.
     pub dart_profile: Option<ResolvedDartProfile>,
     /// The snapshot's features string, when the header parsed.
@@ -333,6 +335,65 @@ fn detect_snapshot_hash(vm_data: &[u8], isolate_data: &[u8]) -> Option<String> {
     None
 }
 
+/// The GNU build id of an ELF, in lowercase hex. A binary and the symbol file
+/// split from it carry the same one.
+pub fn gnu_build_id(elf: &Elf, bytes: &[u8]) -> Option<String> {
+    for sh in &elf.section_headers {
+        let name = elf.shdr_strtab.get_at(sh.sh_name).unwrap_or("");
+        if !name.contains("note") {
+            continue;
+        }
+
+        let Ok(off) = usize::try_from(sh.sh_offset) else {
+            continue;
+        };
+        let Ok(size) = usize::try_from(sh.sh_size) else {
+            continue;
+        };
+        if off.checked_add(size).is_none_or(|end| end > bytes.len()) {
+            continue;
+        }
+
+        if let Some(id) = parse_build_id_note(&bytes[off..off + size]) {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn parse_build_id_note(note_blob: &[u8]) -> Option<String> {
+    let mut i = 0usize;
+    while i + 12 <= note_blob.len() {
+        let namesz = u32::from_le_bytes(note_blob[i..i + 4].try_into().ok()?) as usize;
+        let descsz = u32::from_le_bytes(note_blob[i + 4..i + 8].try_into().ok()?) as usize;
+        let ntype = u32::from_le_bytes(note_blob[i + 8..i + 12].try_into().ok()?);
+        i += 12;
+
+        if i + namesz > note_blob.len() {
+            return None;
+        }
+        let name = &note_blob[i..i + namesz];
+        i = align4(i + namesz);
+
+        if i + descsz > note_blob.len() {
+            return None;
+        }
+        let desc = &note_blob[i..i + descsz];
+        i = align4(i + descsz);
+
+        let is_gnu = name.starts_with(b"GNU");
+        if is_gnu && ntype == 3 && !desc.is_empty() {
+            return Some(hex_lower(desc));
+        }
+    }
+
+    None
+}
+
+fn align4(v: usize) -> usize {
+    (v + 3) & !3
+}
+
 fn from_elf(
     path: &Path,
     libapp_display: PathBuf,
@@ -404,6 +465,7 @@ fn from_elf(
         isolate_instr: isolate_instr_bytes,
         vm_instr_va: vm_instr.va,
         isolate_instr_va: isolate_instr.va,
+        build_id: gnu_build_id(&elf, &bytes),
         dart_profile: None,
         snapshot_features,
         compressed_pointers,
@@ -444,7 +506,8 @@ mod tests {
     };
     use super::{
         compressed_pointers_from_features, hex_lower, list_apk_entries,
-        load_snapshot_bundle_from_apk_session, parse_snapshot_header, read_apk_entry, ApkSession,
+        load_snapshot_bundle_from_apk_session, parse_build_id_note, parse_snapshot_header,
+        read_apk_entry, ApkSession,
     };
     use sha2::{Digest, Sha256};
     use std::fs::File;
@@ -472,6 +535,26 @@ mod tests {
         let persisted = temp.path().to_path_buf();
         std::mem::forget(temp);
         persisted.join("sample.apk")
+    }
+
+    #[test]
+    fn parses_gnu_build_id_note_blob() {
+        let name = b"GNU\0";
+        let desc = [0x12u8, 0x34, 0xab, 0xcd];
+        let mut blob = Vec::new();
+        blob.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        blob.extend_from_slice(&(desc.len() as u32).to_le_bytes());
+        blob.extend_from_slice(&3u32.to_le_bytes());
+        blob.extend_from_slice(name);
+        while blob.len() % 4 != 0 {
+            blob.push(0);
+        }
+        blob.extend_from_slice(&desc);
+        while blob.len() % 4 != 0 {
+            blob.push(0);
+        }
+
+        assert_eq!(parse_build_id_note(&blob), Some("1234abcd".to_string()));
     }
 
     #[test]

@@ -92,8 +92,8 @@ sequenceDiagram
 - target mode can override scope filtering when the function is not in the selected scope, and records this in `report.json.target_selection.scope_overridden`
 - supports analysis-engine profiles: `balanced` (default) and `light`
 - profile defaults can be overridden with per-feature `--with-*` / `--no-*` engine flags (canonical model symbols, pool hints, semantic reporting, bootflow category seeding)
-- can ingest extra ELF symbol tables and `map-symbols` target JSON to improve direct call naming
-- can also auto-ingest locally cached `map-symbols` target summaries by exact `libflutter.so` build-id match when `symbols/manifest.json` is present
+- can ingest the symbol table of the unstripped `libapp.so` and `map-symbols` target JSON made from it to improve direct call naming; they are applied by address, so the run fails unless the ELF file has the build id of `libapp.so` and `libapp.so` has a direct call or branch to every target in the summary, which has no build id of its own
+- can also auto-ingest locally cached `map-symbols` target summaries by exact `libapp.so` build-id match when `symbols/manifest.json` is present; one that fails the same target check is reported and not applied
 - external descriptive names replace generic placeholders like `sub_*` and `fn_0x*` when addresses match
 - direct call targets are named from the whole model, not only from the `--function-scope` selection, so a call from app code into a framework or stdlib function prints the callee's recovered name; `--emit-ghidra-script` and `--emit-ida-script` carry unambiguous model names; body-only labels are kept for display/export but are excluded from call naming and IDA function creation
 - auto-generated disassembler names such as `FUN_<hex>`, `nullsub_*`, `loc_*`, and `off_*` are also treated as generic placeholders during merge
@@ -134,7 +134,7 @@ sequenceDiagram
 - does not inspect binaries directly
 
 4. `map-symbols`
-- compares a stripped and unstripped ARM64 ELF pair
+- compares a stripped and unstripped ARM64 ELF pair, which must have the same GNU build id
 - extracts function symbols from the unstripped binary
 - scans direct call targets in the stripped binary and resolves them to exact/nearest symbols
 - writes mapping artifacts under output directory
@@ -1054,7 +1054,7 @@ Symptom: many functions come out as flat `goto` listings
 Symptom: function names are too synthetic
 
 - improve adapter metadata extraction first
-- then run `map-symbols` on stripped/unstripped pairs and either feed `symbol_target_summary.json` into `decompile --extra-symbol-map-target ...` or register it into the local cache with `--register-local-cache`
+- then run `map-symbols` on the stripped/unstripped `libapp.so` pair and either feed `symbol_target_summary.json` into `decompile --extra-symbol-map-target ...` or register it into the local cache with `--register-local-cache`
 
 Symptom: control flow is valid but hard to read
 
