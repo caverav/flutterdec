@@ -2,7 +2,8 @@ fn collect_exec_sections(elf: &Elf, bytes: &[u8]) -> Vec<ExecSection> {
     let mut out = Vec::new();
 
     for sh in &elf.section_headers {
-        if sh.sh_size == 0 {
+        // The code of a split debug file is not in the file.
+        if sh.sh_size == 0 || sh.sh_type == SHT_NOBITS {
             continue;
         }
         if (sh.sh_flags & SHF_EXECINSTR as u64) == 0 {

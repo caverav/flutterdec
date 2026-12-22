@@ -1,29 +1,21 @@
 use super::*;
 
 #[test]
-fn parses_target_from_hex_and_decimal_operands() {
-    assert_eq!(parse_target_va("#0x4010"), Some(0x4010));
-    assert_eq!(parse_target_va("x0, #0x2008"), Some(0x2008));
-    assert_eq!(parse_target_va("1234"), Some(1234));
-    assert_eq!(parse_target_va("x17"), None);
-}
-
-#[test]
 fn resolves_exact_before_nearest() {
     let mut syms = BTreeMap::new();
     syms.insert(0x1000, "foo".to_string());
     syms.insert(0x1100, "bar".to_string());
 
-    let exact = resolve_target(&syms, Some(0x1100), 0x200);
+    let exact = resolve_target(&syms, 0x1100, 0x200);
     assert!(matches!(exact.kind, MatchKind::Exact));
     assert_eq!(exact.symbol_name.as_deref(), Some("bar"));
 
-    let near = resolve_target(&syms, Some(0x1120), 0x40);
+    let near = resolve_target(&syms, 0x1120, 0x40);
     assert!(matches!(near.kind, MatchKind::Nearest));
     assert_eq!(near.symbol_name.as_deref(), Some("bar"));
     assert_eq!(near.symbol_offset, Some(0x20));
 
-    let far = resolve_target(&syms, Some(0x2000), 0x10);
+    let far = resolve_target(&syms, 0x2000, 0x10);
     assert!(matches!(far.kind, MatchKind::Unresolved));
 }
 
@@ -73,6 +65,22 @@ fn loads_symbol_target_symbols_and_filters_match_kind() {
     assert!(!with_near.contains_key(&0x3000));
 
     let _ = fs::remove_file(tmp);
+}
+
+#[test]
+fn reads_direct_branches_past_words_that_are_no_instruction() {
+    let code: Vec<u8> = [
+        0xffff_ffff_u32, // no instruction
+        0x9400_0004,     // bl +0x10
+        0x17ff_ffff,     // b -4
+        0x5400_0040,     // b.eq +8, no direct call
+        0xd65f_03c0,     // ret
+    ]
+    .iter()
+    .flat_map(|word| word.to_le_bytes())
+    .collect();
+    let branches: Vec<_> = direct_branches(&code, 0x1000).collect();
+    assert_eq!(branches, [(0x1004, "bl", 0x1014), (0x1008, "b", 0x1004)]);
 }
 
 #[test]

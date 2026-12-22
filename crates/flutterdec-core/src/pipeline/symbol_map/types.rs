@@ -86,8 +86,8 @@ struct ExecSection {
 struct CallSite {
     section: String,
     call_va: u64,
-    mnemonic: String,
-    target_va: Option<u64>,
+    mnemonic: &'static str,
+    target_va: u64,
     match_kind: MatchKind,
     symbol_name: Option<String>,
     symbol_va: Option<u64>,
