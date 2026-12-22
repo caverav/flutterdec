@@ -324,7 +324,7 @@ pub(crate) fn replay_identifier_renames(value: &str, renames: &[(String, String)
     out
 }
 
-/// Every identifier token in the body, snapshotted before any annotation is
+/// Every identifier token in the body's code, snapshotted before any annotation is
 /// inserted.
 ///
 /// Built once rather than scanning `self.lines` per token for two reasons. The
@@ -340,6 +340,10 @@ fn live_identifier_tokens(body: &[String]) -> HashSet<String> {
         let bytes = line.as_bytes();
         let mut index = 0usize;
         while index < bytes.len() {
+            if let Some(len) = FuncEmitter::recovered_text_len(bytes, index) {
+                index += len;
+                continue;
+            }
             if !(bytes[index].is_ascii_alphabetic() || bytes[index] == b'_') {
                 index += 1;
                 continue;
@@ -476,18 +480,8 @@ fn canonical_register_spelling(token: &str) -> Option<String> {
 }
 
 fn contains_identifier_token(line: &str, needle: &str) -> bool {
-    let mut offset = 0usize;
-    while let Some(found) = line[offset..].find(needle) {
-        let start = offset + found;
-        let end = start + needle.len();
-        if (start == 0 || !FuncEmitter::is_ident_char(line.as_bytes()[start - 1] as char))
-            && (end == line.len() || !FuncEmitter::is_ident_char(line.as_bytes()[end] as char))
-        {
-            return true;
-        }
-        offset = end;
-    }
-    false
+    line.contains(needle)
+        && FuncEmitter::code_identifiers(line).any(|(start, end)| &line[start..end] == needle)
 }
 
 /// `return x0;` as both emitters print it when nothing is tracked, in any of
@@ -504,24 +498,9 @@ fn is_untracked_return(line: &str) -> bool {
 }
 
 fn register_tokens(line: &str) -> Vec<String> {
-    let bytes = line.as_bytes();
-    let mut tokens = Vec::new();
-    let mut index = 0usize;
-    while index < bytes.len() {
-        if !bytes[index].is_ascii_alphabetic() {
-            index += 1;
-            continue;
-        }
-        let start = index;
-        while index < bytes.len() && FuncEmitter::is_ident_char(bytes[index] as char) {
-            index += 1;
-        }
-        if start == 0 || !FuncEmitter::is_ident_char(bytes[start - 1] as char) {
-            if let Some(reg) = canonical_register_spelling(&line[start..index]) {
-                tokens.push(reg);
-            }
-        }
-    }
+    let mut tokens: Vec<String> = FuncEmitter::code_identifiers(line)
+        .filter_map(|(start, end)| canonical_register_spelling(&line[start..end]))
+        .collect();
     tokens.sort();
     tokens.dedup();
     tokens
@@ -1873,21 +1852,8 @@ impl<'a> FuncEmitter<'a> {
                 let line_index = next_line + relative;
                 next_line = line_index + 1;
                 let line = &self.lines[line_index];
-                let bytes = line.as_bytes();
-                let mut index = 0usize;
-                while index < bytes.len() {
-                    if !bytes[index].is_ascii_alphabetic() {
-                        index += 1;
-                        continue;
-                    }
-                    let token_start = index;
-                    while index < bytes.len() && Self::is_ident_char(bytes[index] as char) {
-                        index += 1;
-                    }
-                    if token_start > 0 && Self::is_ident_char(bytes[token_start - 1] as char) {
-                        continue;
-                    }
-                    let Some(reg) = canonical_register_spelling(&line[token_start..index]) else {
+                for (start, end) in Self::code_identifiers(line) {
+                    let Some(reg) = canonical_register_spelling(&line[start..end]) else {
                         continue;
                     };
                     if !anchor.candidate_regs.iter().any(|candidate| candidate == &reg) {
@@ -2008,7 +1974,7 @@ impl<'a> FuncEmitter<'a> {
                     // values. First anchor wins, in deterministic render order.
                     if inserts
                         .iter()
-                        .any(|existing| existing.line == line_index && existing.at == index)
+                        .any(|existing| existing.line == line_index && existing.at == end)
                     {
                         // Recorded, because this is the last unaccounted drop on this
                         // path and its size is unknown until it is counted. It is a
@@ -2065,7 +2031,7 @@ impl<'a> FuncEmitter<'a> {
                     }
                     inserts.push(PlannedJoinAnnotation {
                         line: line_index,
-                        at: index,
+                        at: end,
                         text: annotation,
                         join: anchor.join,
                         register: reg,

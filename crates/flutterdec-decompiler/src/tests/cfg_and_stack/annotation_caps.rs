@@ -398,3 +398,22 @@ fn counts_a_loop_header_drop_against_the_loop_site() {
         "a loop header's drop is the loop site's ledger row"
     );
 }
+
+/// The field name `Line.x9` neither draws the anchor to a line that reads no x9
+/// nor takes the annotation on the line that does.
+#[test]
+fn a_join_annotation_ignores_a_register_name_inside_a_field_name() {
+    let ir = cap_fixture_ir(0x2305, "registerNamedField");
+    let symbols = HashMap::new();
+    let field = "pool[7 /* field: Line.x9 */]";
+    let read = format!("  sink({field}, x9);");
+    let mut emitter = emitter_with_candidates(&ir, &symbols, &read, &[("x9", "arg0.f8")]);
+    emitter.lines.insert(1, format!("  sink({field});"));
+    emitter.append_join_annotations();
+    let annotation = EXHAUSTIVE_JOIN_ANNOTATION.render(&["slot0.f8"]);
+    assert_eq!(emitter.lines[1], format!("  sink({field});"));
+    assert_eq!(
+        emitter.lines[2],
+        format!("  sink({field}, reg9{annotation});")
+    );
+}

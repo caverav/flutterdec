@@ -651,6 +651,35 @@ fn a_field_name_that_reads_like_a_pool_reference_is_annotated_once() {
     );
 }
 
+/// A register copy keeps the annotated text of the loaded entry. A field name or
+/// a string in it that reads like a pool reference loads nothing, so the entry it
+/// seems to name is no selector candidate.
+#[test]
+fn a_pool_reference_inside_recovered_text_is_no_selector_candidate() {
+    let mut ir = field_pool_ir("passesText", 0xc200, 7);
+    ir.blocks[0].instrs[1] = LlirInstr {
+        va: 0xc204,
+        op: IROp::Call,
+        src: "blr x9".to_string(),
+        target: "x9".to_string(),
+    };
+    ir.blocks[0].instrs.insert(1, stmt(0xc202, "mov x1, x2"));
+    let selector = (8u64, "removeAt".to_string());
+    let string = HashMap::from([(7u64, "pool[8]".to_string()), selector.clone()]);
+    for (pool, fields, expected) in [
+        (
+            HashMap::from([selector]),
+            field_hint("pool[8]"),
+            "pool[7 /* field: pool[8] */]",
+        ),
+        (string, HashMap::new(), "\"pool[8]\" /* pool[7] */"),
+    ] {
+        let out = emit_pseudocode_with_pool_context(&ir, &HashMap::new(), &pool, &fields).source;
+        assert!(out.contains(expected), "{expected} is an argument:\n{out}");
+        assert!(!out.contains("removeAt"), "{out}");
+    }
+}
+
 #[test]
 fn a_string_pool_entry_still_prints_as_a_quoted_literal_beside_a_field_hint() {
     let ir = field_pool_ir("loadsString", 0xc300, 7);

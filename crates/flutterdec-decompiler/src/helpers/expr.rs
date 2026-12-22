@@ -314,6 +314,10 @@ pub(super) fn collect_pool_indices(expr: &str) -> Vec<u64> {
     let mut out = Vec::new();
     let mut i = 0usize;
     while i + 5 <= bytes.len() {
+        if let Some(len) = crate::FuncEmitter::recovered_text_len(bytes, i) {
+            i += len;
+            continue;
+        }
         if &bytes[i..i + 5] == b"pool[" {
             let mut j = i + 5;
             let mut idx = 0u64;

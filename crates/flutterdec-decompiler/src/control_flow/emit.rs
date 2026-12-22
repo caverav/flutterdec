@@ -875,22 +875,9 @@ impl<'a> FuncEmitter<'a> {
         if self.state.call_clobbers.is_empty() || self.rendering_call {
             return;
         }
-        let bytes = line.as_bytes();
-        let mut index = 0usize;
         let mut seen: Vec<String> = Vec::new();
-        while index < bytes.len() {
-            if !bytes[index].is_ascii_alphabetic() {
-                index += 1;
-                continue;
-            }
-            let start = index;
-            while index < bytes.len() && Self::is_ident_char(bytes[index] as char) {
-                index += 1;
-            }
-            if start > 0 && Self::is_ident_char(bytes[start - 1] as char) {
-                continue;
-            }
-            let Some(reg) = canonical_reg(&line[start..index]) else {
+        for (start, end) in Self::code_identifiers(line) {
+            let Some(reg) = canonical_reg(&line[start..end]) else {
                 continue;
             };
             // A read that resolved is not a loss: the register is bound, the
@@ -1166,24 +1153,10 @@ impl<'a> FuncEmitter<'a> {
 
     /// Offset just past the first token on `line` that spells `register`.
     fn first_register_token_end(line: &str, register: &str) -> Option<usize> {
-        let bytes = line.as_bytes();
-        let mut index = 0usize;
-        while index < bytes.len() {
-            if !bytes[index].is_ascii_alphabetic() {
-                index += 1;
-                continue;
-            }
-            let start = index;
-            while index < bytes.len() && Self::is_ident_char(bytes[index] as char) {
-                index += 1;
-            }
-            if start > 0 && Self::is_ident_char(bytes[start - 1] as char) {
-                continue;
-            }
-            if canonical_register_spelling(&line[start..index]).as_deref() == Some(register) {
-                return Some(index);
-            }
-        }
-        None
+        Self::code_identifiers(line)
+            .find(|&(start, end)| {
+                canonical_register_spelling(&line[start..end]).as_deref() == Some(register)
+            })
+            .map(|(_, end)| end)
     }
 }
