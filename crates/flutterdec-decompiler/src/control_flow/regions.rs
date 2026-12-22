@@ -54,8 +54,22 @@ impl Regions {
                 }
             }
         }
+        // A register jump has no successors here, so what it reaches, such as the
+        // cases of a switch table, looks unreachable. Where unreachable code jumps
+        // back, these regions would miss a join or a loop, so the flat listing
+        // takes the function. Without a register jump the edge is still ignored:
+        // a catch entry that rejoins the code after its `try` is one such case.
+        let register_jump = ir.blocks.iter().any(|b| {
+            reachable[b.id]
+                && b.instrs
+                    .last()
+                    .is_some_and(|i| i.op == IROp::Jump && canonical_reg(&i.target).is_some())
+        });
         for (u, keep) in reachable.iter().enumerate() {
             if !keep {
+                if register_jump && succs[u].iter().any(|v| reachable[*v]) {
+                    return None;
+                }
                 succs[u].clear();
             }
         }

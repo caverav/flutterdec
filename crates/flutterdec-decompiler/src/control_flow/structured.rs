@@ -559,9 +559,9 @@ impl StackPointerOffsets {
 
 impl<'a> FuncEmitter<'a> {
     /// Emit the whole function from its region structure. Returns false when the
-    /// function is irreducible or the walk would have to emit a block twice, in
-    /// which case nothing has been appended and the caller should render the
-    /// flat listing instead.
+    /// function has no regions (see `Regions::build`) or the walk would have to
+    /// emit a block twice, in which case nothing has been appended and the caller
+    /// should render the flat listing instead.
     pub(super) fn try_emit_structured(&mut self) -> bool {
         let Some(regions) = Regions::build(self.ir) else {
             return false;

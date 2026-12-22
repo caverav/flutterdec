@@ -1240,6 +1240,67 @@ fn a_register_jump_through_a_computed_address_is_unresolved() {
     assert_eq!(out.unresolved_cf, 1, "{}", out.source);
 }
 
+/// The case at 0x1014 is reached only through the table, and jumps back to the
+/// block at 0x1004. What it leaves in the registers is unknown, so neither that
+/// block nor the one after it may print the values the entry left there.
+#[test]
+fn a_switch_case_that_jumps_back_drops_the_entry_values() {
+    let branch = |va, op, src: &str, target: &str| LlirInstr {
+        va,
+        op,
+        src: src.to_string(),
+        target: target.to_string(),
+    };
+    let ir = FunctionIr {
+        function_id: 1014,
+        name: "switchLoop".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(0, 0x1000, vec![stmt(0x1000, "mov x0, #0")], vec![1]),
+            blk(
+                1,
+                0x1004,
+                vec![
+                    stmt(0x1004, "cmp x0, #0xa"),
+                    branch(0x1008, IROp::Branch, "b.ge #0x101c", "#0x101c"),
+                ],
+                vec![2, 4],
+            ),
+            blk(
+                2,
+                0x100c,
+                vec![
+                    stmt(0x100c, "add x16, x16, x17"),
+                    register_jump(0x1010, "x16"),
+                ],
+                vec![],
+            ),
+            blk(
+                3,
+                0x1014,
+                vec![
+                    stmt(0x1014, "add x0, x0, #1"),
+                    branch(0x1018, IROp::Jump, "b #0x1004", "#0x1004"),
+                ],
+                vec![1],
+            ),
+            blk(
+                4,
+                0x101c,
+                vec![
+                    stmt(0x101c, "ldr x2, [x15, #8]"),
+                    stmt(0x1020, "stur x2, [x1, #7]"),
+                    ret(0x1024),
+                ],
+                vec![],
+            ),
+        ],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(out.contains("L1:\n  if (reg0 >= 0xa)"), "{out}");
+    assert!(out.contains("reg1.f8 = reg15.f8;"), "{out}");
+}
+
 /// Nothing says what a register holds when no instruction of the function wrote
 /// it, so nothing says whether the jump leaves the function.
 #[test]

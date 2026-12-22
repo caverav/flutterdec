@@ -138,6 +138,22 @@ impl<'a> FuncEmitter<'a> {
             }
             written_by_block.insert(*id, written);
         }
+        // Code the entry does not reach, such as a switch case, can still jump
+        // into the listing. Nothing is known about the registers it arrives with,
+        // so it counts as a predecessor that wrote all of them. The label is the
+        // only trace of that jump in the listing.
+        for block in &self.ir.blocks {
+            if reachable.contains(&block.id) {
+                continue;
+            }
+            for succ in block.succs.iter().filter(|s| reachable.contains(s)) {
+                labels.insert(*succ);
+                predecessors.entry(*succ).or_default().push(block.id);
+                written_by_block
+                    .entry(block.id)
+                    .or_insert_with(|| init_state().reg_values.into_keys().collect());
+            }
+        }
 
         let mut end_states: HashMap<usize, LiftState> = HashMap::new();
         for (pos, id) in order.iter().enumerate() {
@@ -179,12 +195,15 @@ impl<'a> FuncEmitter<'a> {
                         // naming a slot from the wrong one is a wrong address,
                         // not a missing one. Withholding the name degrades to
                         // `reg15`, which is honest.
+                        let all_listed =
+                            block_predecessors.iter().all(|p| reachable.contains(p));
                         let mut known = block_predecessors
                             .iter()
                             .filter_map(|p| end_states.get(p))
                             .map(|s| s.reg_values.get("x15"));
                         let stack_pointer = known.next().flatten().cloned().filter(|sp| {
-                            known.all(|o| o.is_some_and(|o| same_stack_address(sp, o)))
+                            all_listed
+                                && known.all(|o| o.is_some_and(|o| same_stack_address(sp, o)))
                         });
                         let mut state = LiftState::default();
                         for (reg, value) in PINNED_REGISTERS {
@@ -326,7 +345,7 @@ impl<'a> FuncEmitter<'a> {
     /// `written_by_block` holds each block's own set, and that set is
     /// `instruction_writes` per instruction - the same rule
     /// `registers_written_between` applies, so the two merges cannot disagree
-    /// about what a write is.
+    /// about what a write is. A block outside the listing holds every register.
     fn registers_written_before(
         written_by_block: &HashMap<usize, Vec<String>>,
         predecessors: &HashMap<usize, Vec<usize>>,
