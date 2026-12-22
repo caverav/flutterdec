@@ -55,6 +55,7 @@ fn bundle_with(instr: Vec<u8>, base_va: u64) -> SnapshotBundle {
         isolate_instr: instr,
         vm_instr_va: 0x2000,
         isolate_instr_va: base_va,
+        build_id: None,
         dart_profile: None,
         snapshot_features: Some("product arm64".to_string()),
         compressed_pointers: Some(true),

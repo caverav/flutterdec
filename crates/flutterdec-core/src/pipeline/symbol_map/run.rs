@@ -18,7 +18,15 @@ pub fn run_symbol_map(
         bail!("map-symbols currently supports only ARM64 ELF binaries");
     }
 
+    let build_id = shared_build_id(
+        gnu_build_id(&unstripped_elf, &unstripped_bytes),
+        gnu_build_id(&stripped_elf, &stripped_bytes).as_deref(),
+    )?;
+
     let stripped_exec = collect_exec_sections(&stripped_elf, &stripped_bytes);
+    if stripped_exec.is_empty() {
+        bail!("the stripped binary holds no code; is it the symbol file?");
+    }
     let unstripped_exec = collect_exec_sections(&unstripped_elf, &unstripped_bytes);
 
     let mut notes = Vec::new();
@@ -110,7 +118,7 @@ pub fn run_symbol_map(
                 unstripped_path,
                 &targets_path,
                 &report_path,
-                &mut notes,
+                build_id,
             )?
         } else {
             LocalSymbolCacheRegistration::default()
@@ -148,20 +156,50 @@ pub fn run_symbol_map(
     Ok(report)
 }
 
-pub fn load_elf_function_symbols(path: &Path) -> Result<BTreeMap<u64, String>> {
+/// The build id of a symbol file, which has to be the one of the binary it is
+/// used on. Symbols are applied by address, so those of any other build would
+/// name unrelated functions.
+fn shared_build_id(symbols: Option<String>, binary: Option<&str>) -> Result<String> {
+    match (symbols, binary) {
+        (Some(symbols), Some(binary)) if symbols == binary => Ok(symbols),
+        (Some(symbols), Some(binary)) => bail!(
+            "symbols describe another build: their build id is {symbols}, the binary has {binary}"
+        ),
+        (None, _) => bail!("cannot match symbols to the binary: the symbol file has no GNU build id"),
+        (_, None) => bail!("cannot match symbols to the binary: the binary has no GNU build id"),
+    }
+}
+
+/// Function symbols of `path`, which must be the unstripped build of the
+/// `libapp.so` that `app_build_id` was read from.
+pub fn load_elf_function_symbols(
+    path: &Path,
+    app_build_id: Option<&str>,
+) -> Result<BTreeMap<u64, String>> {
     let bytes = fs::read(path).with_context(|| format!("read ELF {}", path.display()))?;
     let elf = Elf::parse(&bytes).with_context(|| format!("parse ELF {}", path.display()))?;
+    shared_build_id(gnu_build_id(&elf, &bytes), app_build_id)?;
     Ok(collect_symbols(&elf))
 }
 
+/// Names from a `map-symbols` target summary. The summary carries no build id,
+/// but every target in it was read from a direct call or branch, so one that is
+/// not in `app_targets` means the map was made from another library.
 pub fn load_symbol_target_symbols(
     path: &Path,
     include_nearest: bool,
+    app_targets: &HashSet<u64>,
 ) -> Result<BTreeMap<u64, String>> {
     let bytes =
         fs::read(path).with_context(|| format!("read symbol target map {}", path.display()))?;
     let entries: Vec<SymbolTargetSummary> = serde_json::from_slice(&bytes)
         .with_context(|| format!("parse symbol target map JSON {}", path.display()))?;
+    if let Some(e) = entries.iter().find(|e| !app_targets.contains(&e.target_va)) {
+        bail!(
+            "symbol map describes another library: libapp.so has no direct call to 0x{:x}",
+            e.target_va
+        );
+    }
 
     let mut out = BTreeMap::new();
     for e in entries {

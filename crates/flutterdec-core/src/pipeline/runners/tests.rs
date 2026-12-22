@@ -855,7 +855,7 @@
     }
 
     #[test]
-    fn resolves_local_engine_symbol_targets_only_for_apk_inputs() {
+    fn resolves_local_symbol_targets_by_the_build_id_of_libapp() {
         let td = tempdir().expect("tempdir");
         let repo_root = td.path();
         let build_id_path = repo_root.join("symbols/by-build-id/abc123/symbol_target_summary.json");
@@ -870,37 +870,21 @@
                 build_id_target_summary_path: Some(
                     "symbols/by-build-id/abc123/symbol_target_summary.json".to_string(),
                 ),
-                version_target_summary_path: None,
                 report_path: None,
             }],
         };
         write_local_symbol_cache_manifest(&repo_root.join("symbols"), &manifest)
             .expect("write manifest");
-        let engine_context = EngineFingerprintContext {
-            detected: true,
-            build_id: Some("abc123".to_string()),
-            candidate_flutter_version: Some("3.24.0".to_string()),
-            ..EngineFingerprintContext::default()
-        };
+        let symbols_dir = repo_root.join("symbols");
 
-        let apk_resolution = resolve_local_engine_symbol_targets(
-            &repo_root.join("symbols"),
-            Path::new("sample.apk"),
-            "arm64",
-            &engine_context,
-        );
-        assert!(apk_resolution.enabled);
-        assert_eq!(apk_resolution.match_kind.as_deref(), Some("build_id"));
-        assert_eq!(apk_resolution.loaded_paths, vec![build_id_path]);
+        let hit = resolve_local_symbol_targets(&symbols_dir, "arm64", Some("abc123"));
+        assert!(hit.enabled);
+        assert_eq!(hit.match_kind.as_deref(), Some("build_id"));
+        assert_eq!(hit.loaded_paths, vec![build_id_path]);
 
-        let so_resolution = resolve_local_engine_symbol_targets(
-            &repo_root.join("symbols"),
-            Path::new("libapp.so"),
-            "arm64",
-            &engine_context,
-        );
-        assert!(!so_resolution.enabled);
-        assert!(so_resolution.loaded_paths.is_empty());
+        let without_build_id = resolve_local_symbol_targets(&symbols_dir, "arm64", None);
+        assert!(!without_build_id.enabled);
+        assert!(without_build_id.loaded_paths.is_empty());
     }
 
     #[test]

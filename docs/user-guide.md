@@ -405,26 +405,28 @@ flutterdec decompile ./sample.apk -o ./out \
   --min-disassembly-ratio 0.0
 ```
 
-## Name Recovery With Engine Symbols
+## Name Recovery With Symbols Of The App
 
-Generate direct-call target mapping from a stripped/unstripped engine pair:
+Pass the unstripped build of the app's `libapp.so`, or the symbol file split from it:
+
+```bash
+flutterdec decompile ./sample.apk -o ./out \
+  --extra-symbol-elf ./libapp.unstripped.so
+```
+
+Its GNU build id must be the one of the `libapp.so` in the input, otherwise the run fails. Symbols are applied by address, so those of `libflutter.so`, or of another build of the app, would name unrelated functions.
+
+Generate a direct-call target mapping from a stripped/unstripped pair:
 
 ```bash
 flutterdec map-symbols \
-  --stripped ./libflutter.stripped.so \
-  --unstripped ./libflutter.unstripped.so \
+  --stripped ./libapp.so \
+  --unstripped ./libapp.unstripped.so \
   -o ./out/symbol-map \
   --register-local-cache
 ```
 
-Use the cached mapping in later APK decompile runs:
-
-```bash
-flutterdec decompile ./sample.apk -o ./out \
-  --extra-symbol-elf ./libflutter.unstripped.so
-```
-
-When the cached build id matches the APK's embedded `libflutter.so`, `decompile` auto-loads the registered target summary and reports the match under `report.json.engine_symbol_ingestion`.
+When the cached build id matches the input's `libapp.so`, `decompile` auto-loads the registered target summary and reports the match under `report.json.engine_symbol_ingestion`. A summary with a target that `libapp.so` never calls is not applied, and `engine_symbol_ingestion.error` says why.
 
 ## Outputs
 

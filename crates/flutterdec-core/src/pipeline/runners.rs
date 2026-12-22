@@ -223,7 +223,7 @@ fn format_quality_gate_failure_message(
         "  flutterdec decompile <input> -o <out> \\\n    --max-placeholder-ifs 999999 \\\n    --max-unresolved-cf 999999 \\\n    --max-indirect-call-ratio 1.0 \\\n    --min-disassembly-ratio 0.0\n",
     );
     out.push_str(
-        "you can also improve recovery by decompiling the APK instead of raw libapp.so, using a stronger backend, or providing matched engine symbols.",
+        "you can also improve recovery by decompiling the APK instead of raw libapp.so, using a stronger backend, or providing the unstripped libapp.so (`--extra-symbol-elf`).",
     );
     out
 }
@@ -407,29 +407,18 @@ fn try_collect_engine_fingerprint(input_path: &Path, bundle_arch: &str) -> Engin
     try_collect_engine_fingerprint_with_apk_session(input_path, None, bundle_arch)
 }
 
-fn resolve_local_engine_symbol_targets(
+/// Cached `map-symbols` results for this `libapp.so`. An entry registered from
+/// `libflutter.so` has that library's build id, so it is never picked up here.
+fn resolve_local_symbol_targets(
     symbols_dir: &Path,
-    input_path: &Path,
     bundle_arch: &str,
-    engine_context: &EngineFingerprintContext,
+    app_build_id: Option<&str>,
 ) -> EngineSymbolIngestion {
-    let ext = input_path
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if ext != "apk" || !engine_context.detected {
+    let Some(build_id) = app_build_id else {
         return EngineSymbolIngestion::default();
-    }
-
-    let build_id = engine_context.build_id.as_deref();
-    let flutter_version = if build_id.is_none() {
-        engine_context.candidate_flutter_version.as_deref()
-    } else {
-        None
     };
 
-    match resolve_local_symbol_cache_paths(symbols_dir, bundle_arch, build_id, flutter_version) {
+    match resolve_local_symbol_cache_paths(symbols_dir, bundle_arch, build_id) {
         Ok(resolution) => EngineSymbolIngestion {
             enabled: true,
             match_kind: resolution.match_kind,
@@ -1338,7 +1327,7 @@ pub fn run_decompile(
     let engine_context =
         try_collect_engine_fingerprint_with_apk_session(input_path, apk_session.as_ref(), &bundle.arch);
     let mut engine_symbol_ingestion =
-        resolve_local_engine_symbol_targets(layout.symbols_dir(), input_path, &bundle.arch, &engine_context);
+        resolve_local_symbol_targets(layout.symbols_dir(), &bundle.arch, bundle.build_id.as_deref());
     let manifest_inspection = if let Some(apk) = apk_session.as_ref() {
         inspect_android_manifest_from_apk_session(apk)
     } else {
@@ -1516,7 +1505,7 @@ pub fn run_decompile(
         );
     }
     for elf_path in &opt.extra_symbol_elfs {
-        let ext = load_elf_function_symbols(elf_path)
+        let ext = load_elf_function_symbols(elf_path, bundle.build_id.as_deref())
             .with_context(|| format!("load external symbols from {}", elf_path.display()))?;
         for (va, name) in ext {
             merge_symbol_name(
@@ -1529,8 +1518,18 @@ pub fn run_decompile(
             );
         }
     }
+    let app_targets: HashSet<u64> = if opt.extra_symbol_map_targets.is_empty()
+        && engine_symbol_ingestion.loaded_paths.is_empty()
+    {
+        HashSet::new()
+    } else {
+        direct_branches(&bundle.vm_instr, bundle.vm_instr_va)
+            .chain(direct_branches(&bundle.isolate_instr, bundle.isolate_instr_va))
+            .map(|(_, _, target_va)| target_va)
+            .collect()
+    };
     for map_path in &opt.extra_symbol_map_targets {
-        let ext = load_symbol_target_symbols(map_path, opt.include_nearest_symbol_map)
+        let ext = load_symbol_target_symbols(map_path, opt.include_nearest_symbol_map, &app_targets)
             .with_context(|| {
                 format!(
                     "load symbol target map from {}",
@@ -1552,13 +1551,20 @@ pub fn run_decompile(
         if opt.extra_symbol_map_targets.iter().any(|explicit| explicit == map_path) {
             continue;
         }
-        let ext = load_symbol_target_symbols(map_path, opt.include_nearest_symbol_map)
-            .with_context(|| {
-                format!(
-                    "load auto-ingested symbol target map from {}",
-                    map_path.display()
-                )
-            })?;
+        let ext = match load_symbol_target_symbols(
+            map_path,
+            opt.include_nearest_symbol_map,
+            &app_targets,
+        ) {
+            Ok(ext) => ext,
+            // The user did not ask for this file, so it does not fail the run.
+            Err(err) => {
+                engine_symbol_ingestion.error =
+                    Some(format!("load {}: {err:#}", map_path.display()));
+                engine_symbol_ingestion.loaded_paths.retain(|path| path != map_path);
+                continue;
+            }
+        };
         engine_symbol_ingestion.applied_target_count += ext.len();
         for (va, name) in ext {
             merge_symbol_name(
