@@ -583,7 +583,8 @@ fn thread_slot_offset(op_str: &str) -> Option<u64> {
 /// prologue materialises.
 ///
 /// The shape is `mov rD, #lo` then `movk rD, #hi, lsl #16`, which is how the
-/// assembler builds a 32-bit constant. Anything else is not this stub.
+/// assembler builds a 32-bit constant, and then the jump to the shared allocator.
+/// Anything else is not this stub.
 fn allocation_stub_class_id(f: &FunctionDisassembly) -> Option<u64> {
     let mut instrs = f.instructions.iter();
     let mov = instrs.next()?;
@@ -600,10 +601,36 @@ fn allocation_stub_class_id(f: &FunctionDisassembly) -> Option<u64> {
     if !movk.op_str.contains("lsl #16") {
         return None;
     }
+    // Any function can start with a 32-bit constant: a hash code over a 30 second
+    // `Duration` starts with 30000000.
+    if !jumps_to_shared_allocator(f) {
+        return None;
+    }
     let tag = immediate(&mov.op_str)? | (immediate(&movk.op_str)? << 16);
     let cid = (tag >> 12) & 0xf_ffff;
     // Class 0 is the illegal id and the tag would then encode nothing useful.
     (cid > 0).then_some(cid)
+}
+
+/// Whether `f` jumps to the shared allocator right after the tag word: `b` out of
+/// its own body, or `ldr rN, [THR, #slot]; br rN`. Before the load, a class without
+/// type arguments puts null in their register, `mov x1, x22`.
+fn jumps_to_shared_allocator(f: &FunctionDisassembly) -> bool {
+    let (load, jump) = match f.instructions.get(2..).unwrap_or_default() {
+        [b, ..] if b.mnemonic == "b" => {
+            return parse_target_va(&b.op_str)
+                .is_some_and(|va| va.wrapping_sub(f.entry_va) >= f.size);
+        }
+        [null, load, jump, ..] if null.mnemonic == "mov" && null.op_str == "x1, x22" => {
+            (load, jump)
+        }
+        [load, jump, ..] => (load, jump),
+        _ => return false,
+    };
+    load.mnemonic == "ldr"
+        && thread_slot_offset(&load.op_str).is_some()
+        && jump.mnemonic == "br"
+        && load.op_str.split(',').next() == Some(jump.op_str.as_str())
 }
 
 /// The first `#`-prefixed immediate in an operand list.
@@ -1521,9 +1548,34 @@ mod allocation_tests {
             instructions: vec![
                 ins(entry_va, "mov", &format!("x2, #{lo:#x}")),
                 ins(entry_va + 4, "movk", &format!("x2, #{hi:#x}, lsl #16")),
-                ins(entry_va + 8, "br", "x4"),
+                ins(entry_va + 8, "b", "#0x9100"),
             ],
         }
+    }
+
+    /// What follows the tag word is what makes it one. The first three bodies are
+    /// the shapes real stubs have; the others start with the same constant.
+    #[test]
+    fn a_constant_is_a_tag_word_only_before_the_jump_to_the_allocator() {
+        let named = |body: &[(&str, &str)]| {
+            let mut f = alloc_stub(0x7000, 8270, 6);
+            f.instructions.truncate(2);
+            for (va, (mnemonic, op_str)) in (0x7008..).step_by(4).zip(body) {
+                f.instructions.push(ins(va, mnemonic, op_str));
+            }
+            let naming = shared_stub_names(&vec![f], &header(HASH_3_12, RELEASE));
+            naming.names.contains_key(&0x7000)
+        };
+        let load = ("ldr", "x4, [x26, #0x230]");
+        assert!(named(&[("b", "#0x9100")]));
+        assert!(named(&[load, ("br", "x4")]));
+        assert!(named(&[("mov", "x1, x22"), load, ("br", "x4")]));
+        assert!(!named(&[("add", "x0, x0, x2"), ("ret", "")]));
+        assert!(!named(&[load, ("blr", "x4")]));
+        assert!(!named(&[load, ("br", "x5")]));
+        assert!(!named(&[("ldr", "x4, [x27, #0x230]"), ("br", "x4")]));
+        assert!(!named(&[("b", "#0x7008")]));
+        assert!(!named(&[]));
     }
 
     #[test]
@@ -1923,17 +1975,14 @@ mod wrapper_tests {
 
     #[test]
     fn wrappers_survive_a_table_disagreement_and_an_allocation_name_keeps_its_effect() {
-        let alloc = {
-            let mut f = record(
-                0x9000,
-                vec![
-                    word(0x9000, 0, "mov", "x1, #0x1c4c"),
-                    word(0x9004, 0, "movk", "x1, #0x7, lsl #16"),
-                ],
-            );
-            f.size = 8;
-            f
-        };
+        let alloc = record(
+            0x9000,
+            vec![
+                word(0x9000, 0, "mov", "x1, #0x1c4c"),
+                word(0x9004, 0, "movk", "x1, #0x7, lsl #16"),
+                word(0x9008, 0, "b", "#0x9100"),
+            ],
+        );
         let naming = shared_stub_names(
             &vec![fixture_table(), alloc, stub(0x2000, 0x118)],
             &header(HASH_3_12, RELEASE),
@@ -2146,17 +2195,17 @@ mod wrapper_tests {
     #[test]
     fn a_model_name_is_kept_and_core_names_only_fill_unnamed_bodies() {
         let naming = shared_stub_names(
-            &vec![fixture_table(), {
-                let mut f = record(
+            &vec![
+                fixture_table(),
+                record(
                     0x9000,
                     vec![
                         word(0x9000, 0, "mov", "x1, #0x1c4c"),
                         word(0x9004, 0, "movk", "x1, #0x7, lsl #16"),
+                        word(0x9008, 0, "b", "#0x9100"),
                     ],
-                );
-                f.size = 8;
-                f
-            }],
+                ),
+            ],
             &header(HASH_3_12, RELEASE),
         );
         assert!(naming.names.contains_key(&0x9000));
