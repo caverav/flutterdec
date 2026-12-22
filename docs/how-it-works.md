@@ -855,7 +855,7 @@ Current metrics include:
 
 - `disassembly_ratio`
 - `placeholder_ifs`
-- `unresolved_cf`
+- `unresolved_cf`: branch targets that resolve to no address, and `br` jumps unless the register was loaded from a fixed field, which is a tail call. Switch tables count here.
 - `indirect_call_ratio`
 - `semantic_direct_calls`
 - `semantic_indirect_calls`
