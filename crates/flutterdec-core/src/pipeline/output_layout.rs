@@ -25,6 +25,8 @@ struct LayoutFunction {
     emitted_name: String,
     /// The model's recovered bare name, before canonical rewriting.
     model_name: Option<String>,
+    /// The producer composed the name, so it is not a member of `class`.
+    name_is_composed: bool,
     class: Option<String>,
     class_provenance: Option<Provenance>,
     library: Option<String>,
@@ -39,6 +41,8 @@ struct LayoutEntry {
     path: String,
     name: String,
     model_name: Option<String>,
+    #[serde(skip)]
+    name_is_composed: bool,
     class: Option<String>,
     library: Option<String>,
     entry_va: String,
@@ -290,10 +294,11 @@ fn strip_at_id(name: &str) -> &str {
 ///
 /// The VM calls the class that holds a library's top-level members `::`. It is
 /// not a Dart name, and calls print such a function bare (`main(...)`), so its
-/// declaration carries no owner either.
-fn owner_for_display(class: Option<&str>) -> Option<String> {
+/// declaration carries no owner either. Nor does a composed name: `allocate_Foo`
+/// belongs to `Foo` but is not a member of it.
+fn owner_for_display(class: Option<&str>, name_is_composed: bool) -> Option<String> {
     class
-        .filter(|raw| *raw != "::")
+        .filter(|raw| *raw != "::" && !name_is_composed)
         .map(display_class)
 }
 
@@ -355,7 +360,7 @@ fn display_function(raw: &str, class_raw: Option<&str>) -> Option<String> {
 }
 
 fn stem_for(function: &LayoutFunction) -> String {
-    let class = owner_for_display(function.class.as_deref());
+    let class = owner_for_display(function.class.as_deref(), function.name_is_composed);
     let raw_name = function
         .model_name
         .as_deref()
@@ -568,6 +573,7 @@ fn plan_layout(
                 path: candidate.path.clone(),
                 name: function.emitted_name.clone(),
                 model_name: function.model_name.clone(),
+                name_is_composed: function.name_is_composed,
                 class: function.class.clone(),
                 library: function.library.clone(),
                 entry_va: format!("0x{:x}", function.entry_va),
@@ -711,6 +717,9 @@ fn build_layout_functions(
                 entry_va,
                 emitted_name,
                 model_name,
+                name_is_composed: function.is_some_and(|function| {
+                    function.name.is_some() && crate::dart_selector_of(function).is_none()
+                }),
                 class,
                 class_provenance,
                 library,
@@ -754,7 +763,8 @@ fn project_readme(root_package: Option<&str>, layout: OutputLayout) -> String {
             "Each `.dart` file holds the functions recovered for one library, except \
              `unattributed/`, which keeps one function per file. Declarations are \
              owner-qualified top-level functions (a function of a library's own top \
-             level, class `::`, carries no owner prefix); the class membership is \
+             level, class `::`, or a stub such as `allocate_Foo` carries no owner \
+             prefix); the class membership is \
              recorded in `index.json`, not asserted as a class body.\n"
         }
         OutputLayout::Project => {
@@ -1017,7 +1027,7 @@ fn append_library_suffix(path: &str, suffix: &str) -> String {
 }
 
 fn composed_declaration_name(entry: &LayoutEntry, used: &mut HashSet<String>) -> String {
-    let class = owner_for_display(entry.class.as_deref());
+    let class = owner_for_display(entry.class.as_deref(), entry.name_is_composed);
     let raw = match class {
         Some(class) => format!("{class}_{}", entry.name),
         None => entry.name.clone(),
@@ -1416,6 +1426,7 @@ mod output_layout_tests {
             entry_va,
             emitted_name: name.to_string(),
             model_name: Some(name.to_string()),
+            name_is_composed: false,
             class: class.map(str::to_string),
             class_provenance: class.map(|_| Provenance::Derived),
             library: library.map(str::to_string),
