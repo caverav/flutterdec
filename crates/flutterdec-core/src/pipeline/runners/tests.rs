@@ -2768,6 +2768,55 @@
         assert!(build_pool_target_symbols(&semantic, &values).is_empty());
     }
 
+    /// Both functions belong to `Page`; only the one the snapshot names is its member.
+    #[test]
+    fn a_composed_name_is_declared_without_its_class() {
+        let composed = Name {
+            text: "allocate_Page".to_string(),
+            provenance: Provenance::Derived,
+            confidence: None,
+        };
+        let model = test_model(
+            vec![lib(0, "package:app/page.dart")],
+            vec![cls(0, "Page", Some(0))],
+            vec![
+                fun(1, named("build"), Some(0), 0x1000, 4),
+                fun(2, Some(composed), Some(0), 0x2000, 4),
+            ],
+            ordinal_pool(vec![]),
+        );
+        let pseudo = model
+            .functions
+            .iter()
+            .map(|f| {
+                let ir = FunctionIr {
+                    function_id: u64::from(f.id.0),
+                    name: f.name_text().unwrap().to_string(),
+                    entry_va: 0x1000,
+                    blocks: vec![],
+                };
+                flutterdec_decompiler::emit_pseudocode(&ir, &HashMap::new())
+            })
+            .collect::<Vec<_>>();
+        let functions =
+            build_layout_functions(&model, &pseudo, &[], &program_hints(vec![]), Some("app"));
+        let plan = plan_layout(&functions, Some("app"), "flag");
+        let mut used = HashSet::new();
+        let declared = plan
+            .entries
+            .iter()
+            .map(|entry| (entry.path.as_str(), composed_declaration_name(entry, &mut used)))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            declared,
+            [
+                ("lib/page/Page.build.dart", "Page_build".to_string()),
+                ("lib/page/allocate_Page.dart", "allocate_Page".to_string()),
+            ]
+        );
+        assert!(plan.entries.iter().all(|e| e.class.as_deref() == Some("Page")));
+    }
+
     #[test]
     fn filtered_shared_declarations_cannot_gain_unique_symbols() {
         let mut full = test_model(
