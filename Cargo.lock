@@ -374,7 +374,6 @@ name = "flutterdec-core"
 version = "0.1.0-alpha.4"
 dependencies = [
  "anyhow",
- "capstone",
  "cpp_demangle",
  "dalvik",
  "dex",

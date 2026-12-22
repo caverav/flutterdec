@@ -41,21 +41,25 @@ pub fn run_symbol_map(
         bail!("no useful function symbols found in unstripped binary");
     }
 
-    let callsites_raw = scan_direct_calls(&stripped_exec, &stripped_bytes, opt.include_branches)?;
-
-    let mut callsites = Vec::with_capacity(callsites_raw.len());
-    for c in callsites_raw {
-        let resolved = resolve_target(&symbols, c.target_va, opt.nearest_max_distance);
-        callsites.push(CallSite {
-            section: c.section,
-            call_va: c.call_va,
-            mnemonic: c.mnemonic,
-            target_va: c.target_va,
-            match_kind: resolved.kind,
-            symbol_name: resolved.symbol_name,
-            symbol_va: resolved.symbol_va,
-            symbol_offset: resolved.symbol_offset,
-        });
+    let mut callsites = Vec::new();
+    for section in &stripped_exec {
+        let code = &stripped_bytes[section.offset..section.offset + section.size];
+        for (call_va, mnemonic, target_va) in direct_branches(code, section.addr) {
+            if mnemonic == "b" && !opt.include_branches {
+                continue;
+            }
+            let resolved = resolve_target(&symbols, target_va, opt.nearest_max_distance);
+            callsites.push(CallSite {
+                section: section.name.clone(),
+                call_va,
+                mnemonic,
+                target_va,
+                match_kind: resolved.kind,
+                symbol_name: resolved.symbol_name,
+                symbol_va: resolved.symbol_va,
+                symbol_offset: resolved.symbol_offset,
+            });
+        }
     }
 
     let mut exact_hits = 0usize;
@@ -72,11 +76,8 @@ pub fn run_symbol_map(
     let mut agg: std::collections::HashMap<u64, SymbolTargetSummary> =
         std::collections::HashMap::new();
     for c in &callsites {
-        let Some(target_va) = c.target_va else {
-            continue;
-        };
-        let entry = agg.entry(target_va).or_insert_with(|| SymbolTargetSummary {
-            target_va,
+        let entry = agg.entry(c.target_va).or_insert_with(|| SymbolTargetSummary {
+            target_va: c.target_va,
             call_count: 0,
             match_kind: c.match_kind.as_str().to_string(),
             symbol_name: c.symbol_name.clone(),
