@@ -246,7 +246,7 @@ impl<'a> FuncEmitter<'a> {
                             self.state.reg_values.insert(dst, Self::clean_expr(rhs));
                         }
                     }
-                    IROp::RuntimeCheck => {}
+                    IROp::RuntimeCheck | IROp::Trap => {}
                     IROp::Other => self.apply_other_lift(&ins.src, 1),
                     IROp::Return => {
                         // An untracked x0 is unknown, not null: print the
@@ -319,10 +319,10 @@ impl<'a> FuncEmitter<'a> {
                     [only] if Some(*only) != fallthrough => {
                         self.push_line(1, &format!("goto L{only};"));
                     }
-                    // No terminator and no successor: `prune_calls_that_never_return`
-                    // cut this block after a call that does not come back. The next
-                    // listed block is not reached from here, and adjacency in a goto
-                    // listing says it is.
+                    // The block ends in a `brk`, or `prune_calls_that_never_return`
+                    // cut it after a call that does not come back. The next listed
+                    // block is not reached from here, and adjacency in a goto listing
+                    // says it is.
                     [] if fallthrough.is_some() => {
                         self.push_line(1, "// no successor: control does not continue below");
                     }

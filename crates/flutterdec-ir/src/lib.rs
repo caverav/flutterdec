@@ -8,6 +8,9 @@ pub enum IROp {
     Branch,
     Jump,
     Return,
+    /// `brk`, which the compiler puts where control must not arrive, such as after
+    /// a call that never returns. Nothing runs past it.
+    Trap,
     LoadPool,
     /// Dart AOT runtime bookkeeping the source program never expressed:
     /// recognised instruction groups that carry no user-level semantics and
@@ -168,6 +171,9 @@ fn llir_from_disasm(d: &FunctionDisassembly) -> Vec<LlirInstr> {
                 "ret" => {
                     op = IROp::Return;
                 }
+                "brk" => {
+                    op = IROp::Trap;
+                }
                 "ldr"
                     if ins.annotation.starts_with("pool[")
                         || ins.annotation.starts_with("poolOff[") =>
@@ -213,7 +219,7 @@ pub fn build_function_ir(d: &FunctionDisassembly) -> FunctionIr {
                     leaders.insert(next.va);
                 }
             }
-            IROp::Return => {
+            IROp::Return | IROp::Trap => {
                 if let Some(next) = llir.get(idx + 1) {
                     leaders.insert(next.va);
                 }
@@ -278,7 +284,7 @@ pub fn build_function_ir(d: &FunctionDisassembly) -> FunctionIr {
                         }
                     }
                 }
-                IROp::Return => {}
+                IROp::Return | IROp::Trap => {}
                 _ => {
                     if i + 1 < blocks.len() {
                         succs.push(blocks[i + 1].id);
@@ -554,6 +560,34 @@ mod tests {
             "the code after br x16 was entered from it: {:?}",
             ir.blocks[1].preds
         );
+    }
+
+    /// Nothing runs past a `brk`. Treated as an ordinary instruction it falls
+    /// through, and a path that ends in a call that never returns joins the code
+    /// after it.
+    #[test]
+    fn a_trap_ends_its_block_without_a_fallthrough() {
+        let d = FunctionDisassembly {
+            function_id: 12,
+            function_name: Some("throws".to_string()),
+            owner_class: None,
+            entry_va: 0x4000,
+            size: 20,
+            instructions: vec![
+                ins(0x4000, "cbz", "x0, #0x4010"),
+                ins(0x4004, "bl", "#0x9000"),
+                ins(0x4008, "brk", "#0"),
+                // No branch names this address: only the `brk` starts a block here.
+                ins(0x400c, "mov", "x0, x1"),
+                ins(0x4010, "ret", ""),
+            ],
+        };
+
+        let ir = build_function_ir(&d);
+        assert_eq!(ir.blocks.len(), 4);
+        assert_eq!(ir.blocks[1].instrs[1].op, IROp::Trap);
+        assert!(ir.blocks[1].succs.is_empty(), "{:?}", ir.blocks[1].succs);
+        assert!(ir.blocks[2].preds.is_empty(), "{:?}", ir.blocks[2].preds);
     }
 
     /// A `ret` ends a basic block. Without that, a trailing slow path is glued
