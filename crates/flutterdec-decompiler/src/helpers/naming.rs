@@ -5,8 +5,16 @@
 /// used-name set from this so a local can never collide with one, and the
 /// annotation filter treats them as always in scope so a candidate naming
 /// `thread` or `pool` is not mistaken for one naming a dead local.
-pub(crate) const RESERVED_EMITTER_IDENTIFIERS: [&str; 6] =
-    ["thread", "pool", "sp", "null", "flags", "dynamic"];
+pub(crate) const RESERVED_EMITTER_IDENTIFIERS: [&str; 8] = [
+    "thread",
+    "pool",
+    "sp",
+    "null",
+    "flags",
+    "dynamic",
+    HANDLER_EXCEPTION,
+    HANDLER_STACK_TRACE,
+];
 
 pub(super) fn sanitize_name(name: &str) -> String {
     let mut out = String::new();

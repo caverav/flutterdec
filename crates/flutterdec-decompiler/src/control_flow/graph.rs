@@ -42,8 +42,105 @@ impl<'a> FuncEmitter<'a> {
         self.va_to_id.get(&parsed).copied()
     }
 
+    /// Blocks control can reach from `roots`, the roots included.
+    fn reachable_from(&self, roots: &[usize]) -> HashSet<usize> {
+        let mut reachable: HashSet<usize> = HashSet::new();
+        let mut pending = roots.to_vec();
+        while let Some(id) = pending.pop() {
+            if !reachable.insert(id) {
+                continue;
+            }
+            if let Some(block) = self.block_by_id.get(&id) {
+                pending.extend(block.succs.iter().copied());
+            }
+        }
+        reachable
+    }
+
+    /// The blocks that start an exception handler of this function, in address
+    /// order. `body` is every block the entry reaches.
+    ///
+    /// No edge leads to a handler: the runtime jumps to it with the frame pointer
+    /// of the frame that catches, so it starts by setting the stack pointer from
+    /// that, `sub x15, x29, #N`, with at most two instructions scheduled before
+    /// it. On LocalSend 1.17.0 and Gyawun every block with that shape and no
+    /// predecessor is in the snapshot's `ExceptionHandlers` tables, and every
+    /// table entry decoded with its function has it: 414 and 444 handlers.
+    ///
+    /// Code merged in from a neighbouring function has handlers too. One belongs
+    /// here only when the closest frame push before it is code the entry reaches.
+    fn handler_blocks(&self, body: &HashSet<usize>) -> Vec<usize> {
+        let targets: HashSet<usize> =
+            self.ir.blocks.iter().flat_map(|b| b.succs.iter().copied()).collect();
+        let mut own_frame = false;
+        let mut handlers = Vec::new();
+        for block in &self.ir.blocks {
+            let resets_stack_pointer = block.instrs.iter().take(3).any(|ins| {
+                let (mnemonic, ops) = split_instruction(&ins.src);
+                mnemonic == "sub" && ops.len() == 3 && ops[0] == "x15" && ops[1] == "x29"
+            });
+            if own_frame
+                && resets_stack_pointer
+                && !body.contains(&block.id)
+                && !targets.contains(&block.id)
+            {
+                handlers.push(block.id);
+            }
+            if block.instrs.iter().any(|ins| {
+                let (mnemonic, ops) = split_instruction(&ins.src);
+                mnemonic == "stp" && is_frame_record_push(&ops)
+            }) {
+                own_frame = body.contains(&block.id);
+            }
+        }
+        handlers
+    }
+
+    /// What is known where a handler starts: the reserved registers, the
+    /// exception and its stack trace, and the frame pointer, which holds what the
+    /// first prologue set. A frame pushed later is one around a native call, and
+    /// is gone: `N` is the size of the first frame in every handler measured.
+    fn handler_state(&self) -> LiftState {
+        let mut state = pinned_state();
+        state.reg_values.insert("x0".to_string(), HANDLER_EXCEPTION.to_string());
+        state.reg_values.insert("x1".to_string(), HANDLER_STACK_TRACE.to_string());
+        let mut offsets = StackPointerOffsets { pointer: Some(0), frame: None };
+        let frame = self.ir.blocks.first().and_then(|entry| {
+            entry.instrs.iter().find_map(|ins| {
+                offsets = Self::stack_pointer_after(offsets, &ins.op, &ins.src);
+                offsets.frame
+            })
+        });
+        if let Some(depth) = frame.and_then(i64::checked_neg) {
+            let value = simplify_bin_expr("sp".to_string(), "-", fmt_int(depth));
+            state.reg_values.insert("x29".to_string(), value);
+        }
+        state
+    }
+
+    /// List the exception handlers after a structured body.
+    ///
+    /// No region holds a handler, and the body has no labels for one to go back
+    /// to, so code a handler shares with the body is listed again here, once for
+    /// all of the function's handlers.
+    pub(super) fn emit_handlers(&mut self) {
+        let Some(entry) = self.ir.blocks.first().map(|b| b.id) else {
+            return;
+        };
+        let body = self.reachable_from(&[entry]);
+        let handlers = self.handler_blocks(&body);
+        if handlers.is_empty() {
+            return;
+        }
+        let anchors = self.call_annotation_anchors.len();
+        self.push_line(1, HANDLERS_HEADER);
+        self.list_blocks(None, &handlers, &body);
+        // An anchor is an index into `render_lines`, which holds the body alone.
+        self.call_annotation_anchors.truncate(anchors);
+    }
+
     /// Emit every reachable block exactly once, in address order, with `L<n>:`
-    /// labels and `goto`s.
+    /// labels and `goto`s, exception handlers included.
     ///
     /// This is the fallback for control flow the structurer declines: it is
     /// linear, it is complete, and it claims nothing the CFG does not say. Dart
@@ -61,16 +158,21 @@ impl<'a> FuncEmitter<'a> {
         let Some(entry) = self.ir.blocks.first().map(|b| b.id) else {
             return;
         };
-        let mut reachable: HashSet<usize> = HashSet::new();
-        let mut pending = vec![entry];
-        while let Some(id) = pending.pop() {
-            if !reachable.insert(id) {
-                continue;
-            }
-            if let Some(block) = self.block_by_id.get(&id) {
-                pending.extend(block.succs.iter().copied());
-            }
-        }
+        let handlers = self.handler_blocks(&self.reachable_from(&[entry]));
+        self.push_line(1, "// unstructured control flow: blocks in address order");
+        self.list_blocks(Some(entry), &handlers, &HashSet::new());
+    }
+
+    /// List the blocks `entry` and `handlers` reach. `rendered` holds the blocks
+    /// a structured body already shows, if there is one.
+    fn list_blocks(
+        &mut self,
+        entry: Option<usize>,
+        handlers: &[usize],
+        rendered: &HashSet<usize>,
+    ) {
+        let roots: Vec<usize> = entry.into_iter().chain(handlers.iter().copied()).collect();
+        let reachable = self.reachable_from(&roots);
         // IR order is address order, so filtering it is the listing order and
         // needs no second sort.
         let order: Vec<usize> = self
@@ -80,6 +182,8 @@ impl<'a> FuncEmitter<'a> {
             .map(|b| b.id)
             .filter(|id| reachable.contains(id))
             .collect();
+
+        self.repeated_blocks += order.iter().filter(|id| rendered.contains(id)).count();
 
         // Predecessors, and which blocks a `goto` names. A block that control
         // only ever reaches by falling through from the block before it needs no
@@ -123,7 +227,6 @@ impl<'a> FuncEmitter<'a> {
             }
         }
 
-        self.push_line(1, "// unstructured control flow: blocks in address order");
         // One write set per block, parsed once. The reset arm walks
         // predecessors backward for every merge in the function, and parsing
         // each ancestor's instructions again there made that walk the expensive
@@ -138,12 +241,19 @@ impl<'a> FuncEmitter<'a> {
             }
             written_by_block.insert(*id, written);
         }
-        // Code the entry does not reach, such as a switch case, can still jump
-        // into the listing. Nothing is known about the registers it arrives with,
-        // so it counts as a predecessor that wrote all of them. The label is the
-        // only trace of that jump in the listing.
+        let every_register = || init_state().reg_values.into_keys().collect::<Vec<_>>();
+        // A throw can come from anywhere in the `try`, so a handler starts with
+        // none of the registers the function was entered with.
+        for id in handlers {
+            written_by_block.insert(*id, every_register());
+        }
+        // Code no root reaches, such as a switch case, can still jump into the
+        // listing. Nothing is known about the registers it arrives with, so it
+        // counts as a predecessor that wrote all of them. The label is the only
+        // trace of that jump in the listing. A structured body jumps in as well,
+        // but what is listed after it is the handlers' path through that code.
         for block in &self.ir.blocks {
-            if reachable.contains(&block.id) {
+            if reachable.contains(&block.id) || rendered.contains(&block.id) {
                 continue;
             }
             for succ in block.succs.iter().filter(|s| reachable.contains(s)) {
@@ -151,7 +261,7 @@ impl<'a> FuncEmitter<'a> {
                 predecessors.entry(*succ).or_default().push(block.id);
                 written_by_block
                     .entry(block.id)
-                    .or_insert_with(|| init_state().reg_values.into_keys().collect());
+                    .or_insert_with(every_register);
             }
         }
 
@@ -159,7 +269,9 @@ impl<'a> FuncEmitter<'a> {
         for (pos, id) in order.iter().enumerate() {
             let fallthrough = order.get(pos + 1).copied();
             let block_predecessors = predecessors.get(id).cloned().unwrap_or_default();
-            if pos > 0 {
+            if handlers.contains(id) {
+                self.state = self.handler_state();
+            } else if Some(*id) != entry {
                 match block_predecessors.as_slice() {
                     [only] if end_states.contains_key(only) => {
                         self.state = end_states[only].clone();
@@ -176,7 +288,7 @@ impl<'a> FuncEmitter<'a> {
                         // value everywhere, survives that test. The stack pointer
                         // is decided below. Losing the pre-call values and
                         // comparison flags is deliberate - each describes one
-                        // path in. The entry block (`pos == 0`) is never a branch
+                        // path in. The entry block is never a branch
                         // target in Dart AOT, so it keeps init state.
                         let entry_state = init_state();
                         let written = Self::registers_written_before(
@@ -205,10 +317,7 @@ impl<'a> FuncEmitter<'a> {
                             all_listed
                                 && known.all(|o| o.is_some_and(|o| same_stack_address(sp, o)))
                         });
-                        let mut state = LiftState::default();
-                        for (reg, value) in PINNED_REGISTERS {
-                            state.reg_values.insert((*reg).to_string(), (*value).to_string());
-                        }
+                        let mut state = pinned_state();
                         for (reg, value) in entry_state.reg_values {
                             if reg != "x15" && !written.contains(&reg) {
                                 state.reg_values.insert(reg, value);
@@ -228,6 +337,16 @@ impl<'a> FuncEmitter<'a> {
             let Some(block) = self.block_by_id.get(id).copied() else {
                 continue;
             };
+            if handlers.contains(id) {
+                self.push_line(
+                    1,
+                    &format!(
+                        "// exception handler at 0x{:x}: starts with {HANDLER_EXCEPTION} and \
+                         {HANDLER_STACK_TRACE}",
+                        block.start_va
+                    ),
+                );
+            }
             let mut terminated = false;
             for ins in &block.instrs {
                 match ins.op {

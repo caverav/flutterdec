@@ -20,8 +20,9 @@ pub struct PseudocodeArtifact {
     /// Calls named from a recovered dispatch-table selector offset, as opposed to
     /// from pool metadata. Provable from the instruction stream alone.
     pub dispatch_table_calls: usize,
-    /// Blocks emitted more than once because a shared continuation could not be
-    /// named. Bounded by budget, and only the structurer repeats a block.
+    /// Blocks emitted more than once: a shared continuation the structurer could
+    /// not name, which a budget bounds, and code the exception handlers share
+    /// with a structured body, which is listed once more.
     pub repeated_blocks: usize,
     /// Instructions on a branch arm that the lifter does not model, counted where
     /// that would otherwise have let the branch be elided as having no effect.
@@ -423,14 +424,17 @@ impl<'a> FuncEmitter<'a> {
         // anchor indexes into this.
         self.render_lines = self.lines.clone();
 
-        self.lines.push("}".to_string());
         if structured {
             // `compact_lines` reads nesting: retry-flag loops, `while (true)`
-            // wrappers and `continue` guards. A flat body has none of those
+            // wrappers and `continue` guards. A flat listing has none of those
             // shapes, so the rules would match nothing at best and the wrong
-            // `goto` at worst.
+            // `goto` at worst. The handlers are one, so they come after it.
+            self.lines.push("}".to_string());
             self.compact_lines();
+            self.lines.pop();
+            self.emit_handlers();
         }
+        self.lines.push("}".to_string());
         for line in &mut self.lines {
             *line = Self::clean_expr(line.clone());
         }
@@ -439,8 +443,7 @@ impl<'a> FuncEmitter<'a> {
         // audit's snapshot rule compares a candidate against the snapshot it cites,
         // so both sides have to be in the same namespace.
         self.normalize_provenance_namespace();
-        self.append_join_annotations();
-        self.append_call_annotations();
+        self.append_annotations();
 
         let artifact = PseudocodeArtifact {
             function_id: self.ir.function_id,
@@ -467,6 +470,22 @@ impl<'a> FuncEmitter<'a> {
                 self.loop_provenance,
             ],
         )
+    }
+
+    /// Append the values lost at joins and calls beside the reads that miss them.
+    ///
+    /// All of them belong to the body, and a join finds its line by the registers
+    /// it reads, so the handlers after a structured body stay out of the search.
+    fn append_annotations(&mut self) {
+        let body_end = self
+            .lines
+            .iter()
+            .position(|line| line.trim() == HANDLERS_HEADER)
+            .unwrap_or(self.lines.len());
+        let handlers = self.lines.split_off(body_end);
+        self.append_join_annotations();
+        self.append_call_annotations();
+        self.lines.extend(handlers);
     }
 
     fn push_line(&mut self, indent: usize, line: &str) {

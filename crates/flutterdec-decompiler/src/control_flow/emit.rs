@@ -432,6 +432,8 @@ impl<'a> FuncEmitter<'a> {
             .map(|(i, reg)| match self.capped_reg_value(reg).as_ref() {
                 // Untouched since entry: nothing here says this is an argument.
                 Some(v) if *v == format!("arg{i}") => (false, format!("arg{i}")),
+                // The same, since the exception handler this is in was entered.
+                Some(v) if *reg == "x1" && v == HANDLER_STACK_TRACE => (false, v.clone()),
                 Some(v) => (true, v.clone()),
                 // Invalidated, so something wrote it, but x5-x7 are also
                 // general scratch in `kDartAvailableCpuRegs`, so a write is no
