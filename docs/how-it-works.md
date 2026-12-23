@@ -844,6 +844,15 @@ Fallback for functions the structurer declines (irreducible control flow, or a s
 - a block with several predecessors (or reached only by a later back edge) starts from the reserved registers, the stack pointer, and each argument register no block that can reach it writes; a register some path writes reads as regN
 - a block with no successor (a call that never returns) ends with `// no successor: control does not continue below`
 
+Exception handlers (`catch` and `finally` code):
+
+- no branch leads to a handler, so it is recognised by its shape: a block with no predecessor that sets the stack pointer from the frame pointer (`sub x15, x29, #N`) in its first three instructions
+- one that comes after another function's frame push belongs to that function and is left out
+- each opens with `// exception handler at 0x<address>: starts with exception and stackTrace`, the names of the two values the runtime passes it; the reserved registers and the frame pointer are known too, and any other register reads as regN until the handler writes it
+- after a structured body they follow `// exception handlers: blocks in address order`, in the format of the flat listing; code they share with the body is listed again there, as the handlers reach it and with no label for the body's jumps to it, and counted in `repeated_blocks`
+- in a flat listing they are blocks like any other
+- which code a handler guards is not shown
+
 Key functions:
 
 - `emit_pseudocode`
@@ -1112,6 +1121,7 @@ scripts/real-golden-matrix.sh check --strict
 - ARM64 only
 - no full Dart syntax reconstruction yet
 - functions the structurer declines are emitted as a flat `goto` listing, not nested Dart
+- exception handlers are listed with `goto`s after the body, without the `try` they belong to
 - naming is heuristic when metadata is obfuscated
 
 ## Suggested reading order

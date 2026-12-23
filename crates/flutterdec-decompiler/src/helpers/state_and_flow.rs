@@ -69,6 +69,23 @@ pub(super) fn pinned_value(reg: &str) -> Option<&'static str> {
         .map(|(_, value)| *value)
 }
 
+/// State that binds the reserved registers and nothing else.
+pub(super) fn pinned_state() -> LiftState {
+    let mut s = LiftState::default();
+    for (reg, value) in PINNED_REGISTERS {
+        s.reg_values.insert((*reg).to_string(), (*value).to_string());
+    }
+    s
+}
+
+/// What an exception handler finds in `kExceptionObjectReg` (R0) and
+/// `kStackTraceObjectReg` (R1), `runtime/vm/constants_arm64.h`.
+pub(super) const HANDLER_EXCEPTION: &str = "exception";
+pub(super) const HANDLER_STACK_TRACE: &str = "stackTrace";
+
+/// Opens the exception handlers listed after a structured body.
+pub(super) const HANDLERS_HEADER: &str = "// exception handlers: blocks in address order";
+
 /// Registers a Dart call does not preserve.
 ///
 /// `kDartVolatileCpuRegs` (`runtime/vm/constants_arm64.h`) is R0 through R14;
@@ -90,9 +107,7 @@ pub(super) fn init_state() -> LiftState {
     for (i, reg) in DART_ARGUMENT_REGISTERS.iter().enumerate() {
         s.reg_values.insert((*reg).to_string(), format!("arg{i}"));
     }
-    for (reg, value) in PINNED_REGISTERS {
-        s.reg_values.insert((*reg).to_string(), (*value).to_string());
-    }
+    s.reg_values.extend(pinned_state().reg_values);
     // SPREG on entry. Seeded but not pinned: the prologue's `sub x15, x15, #N`
     // must rebind it so slot addresses account for the frame, while the entry
     // value is what makes an unadjusted `[x15, #N]` read as `sp[N]`.
