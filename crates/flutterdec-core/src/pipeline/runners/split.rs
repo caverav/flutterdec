@@ -88,18 +88,9 @@ fn split_points(record: &FunctionDisassembly, stats: &mut SplitStats) -> Vec<usi
 
     let ir = build_function_ir(record);
     let branch_targets = branch_targets(&ir);
-    // Every instruction address to the block that contains it, not just block
-    // starts. `build_function_ir` opens a new block after `Branch`, `Jump` and
-    // `Return` only, so a candidate whose predecessor is `brk` is mid-block and has
-    // no leader of its own. That is not a corner: `brk` is what every raising stub
-    // ends with, so keying this on block starts silently abandoned the rest of the
-    // record. Taking the containing block instead over-approximates the piece,
-    // which can only reject candidates, never wrongly accept one.
-    let containing: std::collections::HashMap<u64, usize> = ir
-        .blocks
-        .iter()
-        .flat_map(|b| b.instrs.iter().map(move |ins| (ins.va, b.id)))
-        .collect();
+    // A candidate follows a terminator, so it always starts a block.
+    let block_at: std::collections::HashMap<u64, usize> =
+        ir.blocks.iter().map(|b| (b.start_va, b.id)).collect();
 
     // Blocks indexed by id once. `build_function_ir` numbers them densely from
     // zero, and a linear scan per visited block made this quadratic in the block
@@ -131,7 +122,7 @@ fn split_points(record: &FunctionDisassembly, stats: &mut SplitStats) -> Vec<usi
             continue;
         }
         accepted.push(index);
-        piece_entry = containing.get(&va).copied();
+        piece_entry = block_at.get(&va).copied();
         piece_reach = piece_entry.map(|entry| highest_reachable_va(&by_id, entry));
     }
     accepted
@@ -367,6 +358,33 @@ mod tests {
         assert_eq!(out.len(), 1, "no split: {out:?}");
         assert_eq!(stats.rejected_not_contained, 1);
         assert_eq!(stats.rejected_no_block, 0, "must not abandon silently");
+    }
+
+    /// A raising stub ends in `brk`, and the next function starts right after it.
+    /// The second split needs the block the first one started.
+    #[test]
+    fn functions_that_end_in_a_trap_are_split() {
+        let record = FunctionDisassembly {
+            function_id: 7,
+            function_name: Some("declaredName".to_string()),
+            owner_class: None,
+            entry_va: 0x1000,
+            size: 32,
+            instructions: vec![
+                ins(0x1000, "stp", "x29, x30, [x15, #-0x10]!"),
+                ins(0x1004, "bl", "#0x9000"),
+                ins(0x1008, "brk", "#0"),
+                ins(0x100c, "stp", "x29, x30, [x15, #-0x10]!"),
+                ins(0x1010, "bl", "#0x9000"),
+                ins(0x1014, "brk", "#0"),
+                ins(0x1018, "stp", "x29, x30, [x15, #-0x10]!"),
+                ins(0x101c, "ret", ""),
+            ],
+        };
+        let (out, stats) = split_inflated_records(vec![record]);
+        let entries: Vec<u64> = out.iter().map(|f| f.entry_va).collect();
+        assert_eq!(entries, vec![0x1000, 0x100c, 0x1018]);
+        assert_eq!(stats.rejected_no_block, 0);
     }
 
     /// A catch-block entry is also unreachable and also follows a terminator, but

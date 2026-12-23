@@ -554,7 +554,7 @@ Produced by IR builder. Contains:
 - basic blocks
 - block leader addresses
 - block successors and predecessors
-- LLIR instruction categories (`Call`, `Branch`, `Jump`, `Return`, `LoadPool`, `Other`)
+- LLIR instruction categories (`Call`, `Branch`, `Jump`, `Return`, `Trap`, `LoadPool`, `RuntimeCheck`, `Other`)
 
 Design note:
 
@@ -731,7 +731,7 @@ IR builder is intentionally simple and deterministic:
 - detect block leaders:
   - function entry
   - branch and jump targets
-  - fallthrough after branch
+  - the instruction after a branch, jump, return or trap
 - build blocks by VA ranges
 - derive CFG edges from terminator behavior
 
@@ -742,7 +742,7 @@ Leader and edge logic:
 - branch target becomes leader
 - branch fallthrough becomes leader
 - jump target becomes leader
-- return has no outgoing edge
+- return and trap (`brk`) have no outgoing edge
 - non-terminator block falls through to next block
 
 Key functions:

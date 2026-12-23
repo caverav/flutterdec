@@ -975,7 +975,7 @@ impl<'a> FuncEmitter<'a> {
                         self.state.reg_values.insert(dst, Self::clean_expr(rhs));
                     }
                 }
-                IROp::RuntimeCheck => {}
+                IROp::RuntimeCheck | IROp::Trap => {}
                 IROp::Other => self.apply_other_lift(&ins.src, indent),
                 IROp::Return => {
                     // An untracked x0 is unknown, not null: print the register
@@ -1260,8 +1260,8 @@ impl<'a> FuncEmitter<'a> {
             order.iter().enumerate().map(|(index, block)| (*block, index)).collect();
         let returns = |frame: Option<i64>| {
             let offsets = self.loop_stack_pointer_offsets(header, &order, regions, frame);
-            // A block with no successor constrains nothing: it returns, or the
-            // call that ends it does not return.
+            // A block with no successor constrains nothing: it returns, or it
+            // ends at a `brk` or at a call that does not return.
             order.iter().enumerate().all(|(index, block)| {
                 let exit = offsets[block].1;
                 regions.successors(*block).iter().all(|next| match position.get(next) {
