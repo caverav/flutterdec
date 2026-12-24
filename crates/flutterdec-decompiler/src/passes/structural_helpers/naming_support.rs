@@ -38,13 +38,10 @@ impl<'a> FuncEmitter<'a> {
         String::from_utf8(out).unwrap_or_else(|_| line.to_string())
     }
 
-    /// Usage counts for `id` over `code`, one entry per line, each already cut at
-    /// its annotation and trimmed. The caller prepares `code` once because it asks
-    /// about many identifiers.
+    /// `code` holds one entry per line, already cut at its annotation and trimmed.
+    /// The caller prepares it once because it asks about many identifiers.
     ///
-    /// Each line is searched for `id` once and every pattern is read off the text
-    /// after the match. There is no left boundary check, so `xarg1.` counts for
-    /// `arg1`.
+    /// There is no left boundary check, so `xarg1.` counts for `arg1`.
     pub(super) fn collect_ident_stats(code: &[&str], id: &str) -> IdentStats {
         const ARITH_OPS: [&str; 7] = [" +", " -", " <<", " >>", " &", " |", " ^"];
         let mut s = IdentStats::default();
