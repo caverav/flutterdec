@@ -131,10 +131,10 @@ fn llir_from_disasm(d: &FunctionDisassembly) -> Vec<LlirInstr> {
                     va: ins.va,
                     op: IROp::RuntimeCheck,
                     src: format!("{src} /* dart stack-overflow check */"),
-                    // Retained so the slow path it used to reach can be
+                    // Retained so the slow path it branches to can be
                     // identified and dropped without a blanket reachability
-                    // prune, which would also delete code the adapter merged
-                    // in from neighbouring functions.
+                    // prune, which would also delete code the adapter merged in
+                    // from neighbouring functions.
                     target: ins.op_str.clone(),
                 };
             }
