@@ -79,6 +79,43 @@ fn source_text_counters(line: &str) -> [usize; 6] {
     ]
 }
 
+struct TrippedGate {
+    reason: &'static str,
+    /// The limit that would have let this run pass, as the flag that sets it.
+    measured_limit: String,
+}
+
+fn tripped_gates(report: &QualityReport, opt: &DecompileOptions) -> Vec<TrippedGate> {
+    let mut tripped = Vec::new();
+    if report.placeholder_ifs > opt.max_placeholder_ifs {
+        tripped.push(TrippedGate {
+            reason: "placeholder if-count exceeded threshold",
+            measured_limit: format!("--max-placeholder-ifs {}", report.placeholder_ifs),
+        });
+    }
+    if report.unresolved_cf > opt.max_unresolved_cf {
+        tripped.push(TrippedGate {
+            reason: "unresolved control-flow count exceeded threshold",
+            measured_limit: format!("--max-unresolved-cf {}", report.unresolved_cf),
+        });
+    }
+    if report.indirect_call_ratio > opt.max_indirect_call_ratio {
+        let limit = (report.indirect_call_ratio * 1000.0).ceil() / 1000.0;
+        tripped.push(TrippedGate {
+            reason: "indirect call ratio exceeded threshold",
+            measured_limit: format!("--max-indirect-call-ratio {limit:.3}"),
+        });
+    }
+    if report.disassembly_ratio < opt.min_disassembly_ratio {
+        let limit = (report.disassembly_ratio * 1000.0).floor() / 1000.0;
+        tripped.push(TrippedGate {
+            reason: "disassembly ratio below threshold",
+            measured_limit: format!("--min-disassembly-ratio {limit:.3}"),
+        });
+    }
+    tripped
+}
+
 fn quality_from_artifacts(
     model: &ProgramModel,
     pseudo: &[PseudocodeArtifact],
@@ -154,24 +191,10 @@ fn quality_from_artifacts(
         indirect_calls as f64 / total_calls as f64
     };
 
-    let mut failures = Vec::new();
-    if placeholder_ifs > opt.max_placeholder_ifs {
-        failures.push("placeholder if-count exceeded threshold".to_string());
-    }
-    if unresolved_cf > opt.max_unresolved_cf {
-        failures.push("unresolved control-flow count exceeded threshold".to_string());
-    }
-    if indirect_call_ratio > opt.max_indirect_call_ratio {
-        failures.push("indirect call ratio exceeded threshold".to_string());
-    }
-    if disassembly_ratio < opt.min_disassembly_ratio {
-        failures.push("disassembly ratio below threshold".to_string());
-    }
-
-    QualityReport {
+    let mut report = QualityReport {
         mode: "strict".to_string(),
-        passed: failures.is_empty(),
-        failures,
+        passed: true,
+        failures: Vec::new(),
         function_count,
         disassembled_function_count,
         disassembly_ratio,
@@ -194,7 +217,13 @@ fn quality_from_artifacts(
         placeholder_cond_markers,
         omitted_path_markers,
         loop_backedge_markers,
-    }
+    };
+    report.failures = tripped_gates(&report, opt)
+        .into_iter()
+        .map(|gate| gate.reason.to_string())
+        .collect();
+    report.passed = report.failures.is_empty();
+    report
 }
 
 

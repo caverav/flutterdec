@@ -151,9 +151,11 @@ struct EngineSymbolIngestion {
 ///
 /// Typed rather than a formatted message so `error_category` reports the
 /// condition: a gate failure is a measurement an operator acts on, not an
-/// unclassified crash.
+/// unclassified crash. It carries the measurements so a caller can still report
+/// them.
 #[derive(Debug)]
-struct QualityGateFailed {
+pub struct QualityGateFailed {
+    pub report: QualityReport,
     message: String,
 }
 
@@ -165,14 +167,13 @@ impl std::fmt::Display for QualityGateFailed {
 
 impl std::error::Error for QualityGateFailed {}
 
-fn quality_gate_failed(message: String) -> anyhow::Error {
-    anyhow::Error::new(QualityGateFailed { message })
+fn quality_gate_failed(report: QualityReport, message: String) -> anyhow::Error {
+    anyhow::Error::new(QualityGateFailed { report, message })
 }
 
 fn format_quality_gate_failure_message(
     report: &QualityReport,
-    quality_path: &Path,
-    report_path: &Path,
+    opt: &DecompileOptions,
     input_path: &Path,
     resolved_backend: Option<AdapterBackend>,
     core_fallback: Option<CoreFallbackReason>,
@@ -182,8 +183,8 @@ fn format_quality_gate_failure_message(
     let _ = writeln!(
         out,
         "quality gate failed after artifact generation. see {} and {}",
-        quality_path.display(),
-        report_path.display()
+        opt.out_dir.join("quality.json").display(),
+        opt.out_dir.join("report.json").display()
     );
     if !report.failures.is_empty() {
         let _ = writeln!(out, "reasons: {}", report.failures.join("; "));
@@ -222,11 +223,11 @@ fn format_quality_gate_failure_message(
     }
 
     out.push_str(
-        "artifacts were still written. for exploratory runs while flutterdec is still maturing, you can relax the gates, for example:\n",
+        "artifacts were still written. to accept what this run measured, repeat the same command with these limits, which still fail if the output gets worse:\n",
     );
-    out.push_str(
-        "  flutterdec decompile <input> -o <out> \\\n    --max-placeholder-ifs 999999 \\\n    --max-unresolved-cf 999999 \\\n    --max-indirect-call-ratio 1.0 \\\n    --min-disassembly-ratio 0.0\n",
-    );
+    for gate in tripped_gates(report, opt) {
+        let _ = writeln!(out, "  {}", gate.measured_limit);
+    }
     out.push_str(
         "you can also improve recovery by decompiling the APK instead of raw libapp.so, using a stronger backend, or providing the unstripped libapp.so (`--extra-symbol-elf`).",
     );
@@ -2354,16 +2355,15 @@ pub fn run_decompile(
     )?;
 
     if !report.passed {
-        let report_path = opt.out_dir.join("report.json");
-        return Err(quality_gate_failed(format_quality_gate_failure_message(
+        let message = format_quality_gate_failure_message(
             &report,
-            &quality_path,
-            &report_path,
+            opt,
             input_path,
             Some(resolved_backend),
             core_fallback,
             &symbol_quality_counts,
-        )));
+        );
+        return Err(quality_gate_failed(report, message));
     }
 
     Ok(report)
