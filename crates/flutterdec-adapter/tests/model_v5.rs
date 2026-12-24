@@ -1466,8 +1466,8 @@ fn the_schema_pins_the_model_version() {
 }
 
 /// A producer can recover class names without recovering which library they
-/// came from. That has to be expressible, because the alternative is what v3
-/// did: file every such class under an invented library URI.
+/// came from. That has to be expressible, because the alternative is filing
+/// every such class under an invented library URI.
 #[test]
 fn a_class_with_no_recovered_library_is_valid() {
     let mut model = maximal_model();

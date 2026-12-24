@@ -1,9 +1,9 @@
 //! ProgramModel v5: the only model contract the host accepts.
 //!
-//! v2 and v3 were shaped so that "recovered nothing" and "recovered everything"
-//! serialized the same way. v4 made names optional, references typed, and
-//! provenance and per-domain capabilities explicit. v5 adds shared code bodies
-//! and callable entry points without repeating body metadata on each declaration.
+//! Names are optional, references are typed, and provenance and per-domain
+//! capabilities are explicit, so that "recovered nothing" and "recovered
+//! everything" cannot serialize the same way. Shared code bodies and callable
+//! entry points avoid repeating body metadata on each declaration.
 //!
 //! A function declaration references one [`Code`] by id. Each code body carries
 //! its range and the unique set of callable addresses; one address can have
@@ -565,8 +565,8 @@ impl PoolGeometry {
     }
 }
 
-/// What a pool entry holds. Closed, because an open string here is how "we did
-/// not decode this" became a decoded kind in v3.
+/// What a pool entry holds. Closed, because an open string would let "we did
+/// not decode this" pass as a decoded kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PoolEntryKind {
@@ -756,9 +756,8 @@ impl ProgramModel {
 
     /// The owning class's name, or `None` when no owner was recovered.
     ///
-    /// `None` rather than a stand-in: every consumer that used to read v3's
-    /// required `owner_class` string got `"Global"` for both "top level" and
-    /// "we did not find out", and could not tell the two apart.
+    /// `None` rather than a stand-in such as `"Global"`, which could not tell
+    /// "top level" from "we did not find out".
     pub fn owner_name(&self, function: &Function) -> Option<&str> {
         Some(self.class(function.owner?)?.name.as_str())
     }

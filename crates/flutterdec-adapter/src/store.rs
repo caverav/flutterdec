@@ -1449,8 +1449,7 @@ mod tests {
         }
     }
 
-    /// A file with the right name is not an install. This is the distinction the
-    /// old existence check could not make.
+    /// A file with the right name is not an install.
     #[test]
     fn inspect_never_treats_existence_as_installation() {
         let fixture = default_fixture();

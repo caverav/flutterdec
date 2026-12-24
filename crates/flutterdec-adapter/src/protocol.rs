@@ -29,10 +29,8 @@ pub const PROFILE_PATH: &str = "in/profile.json";
 
 /// A checked-in producer backend.
 ///
-/// A closed enum rather than a string, because the previous design read the
-/// resolved backend out of a substring of an adapter-authored free-text field,
-/// which meant an adapter could name itself `r2flutter_...` and be treated as
-/// one. Membership here is the only way to be a backend.
+/// A closed enum rather than a string an adapter authors, so an adapter cannot
+/// name itself into being a backend. Membership here is the only way to be one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BackendId {

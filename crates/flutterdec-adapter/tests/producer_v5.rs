@@ -571,10 +571,8 @@ pathlib.Path(args.result).write_text(json.dumps({
 
 /// The Blutter bridge, against a stub that emits blutter's real output shape.
 ///
-/// v3's version of this test asserted that the bridge *synthesized*
-/// `EntryPointCandidate` pool entries for `main`-like names. That is exactly the
-/// fabrication this contract removes: the bridge now reports what blutter's dump
-/// says and nothing more, and boot-flow classification is the host's job.
+/// The bridge reports what blutter's dump says and nothing more. Boot-flow
+/// classification of `main`-like names is the host's job.
 #[test]
 fn the_blutter_bridge_reports_what_the_dump_says_and_invents_nothing() {
     let dir = TempDir::new().expect("tempdir");
