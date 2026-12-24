@@ -120,7 +120,7 @@ CI runs on:
 
 - pull requests
 - pushes to `main`
-- Linux and macOS runners; a macOS failure or timeout does not fail the workflow (`continue-on-error`), Linux does
+- Linux runners only; `macos.yml` runs the same checks and the full test suite on macOS every Monday and on demand. Run it before pushing a release tag: `gh workflow run macos.yml`
 
 Workflow checks:
 
