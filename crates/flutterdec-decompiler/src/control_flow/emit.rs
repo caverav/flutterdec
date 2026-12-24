@@ -402,17 +402,25 @@ impl<'a> FuncEmitter<'a> {
     /// and the referent is not, which is the failure this site exists to avoid,
     /// so those reads are left bare. The flag covers `emit_runtime_stub_call`
     /// too, which renders from inside here.
-    pub(super) fn emit_call(&mut self, ins_target: &str, va: u64, indent: usize) {
+    pub(super) fn emit_call(&mut self, block: &BasicBlock, at: usize, indent: usize) {
         self.rendering_call = true;
-        self.emit_call_body(ins_target, va, indent);
+        self.emit_call_body(block, at, indent);
         self.rendering_call = false;
     }
 
-    fn emit_call_body(&mut self, ins_target: &str, va: u64, indent: usize) {
+    fn emit_call_body(&mut self, block: &BasicBlock, at: usize, indent: usize) {
+        let va = block.instrs[at].va;
         self.total_calls += 1;
         self.call_index += 1;
 
         let tname = format!("t{}", self.call_index);
+        let ends_path = block.succs.is_empty()
+            && block.instrs[at + 1..].iter().all(|next| next.op == IROp::Trap);
+        let binding = if ends_path {
+            String::new()
+        } else {
+            format!("final {tname} = ")
+        };
         // Arguments in `DartCallingConvention` order, truncated to the last
         // position this call site gives evidence for. A register still holding
         // its entry seed was never written between function entry and this
@@ -465,7 +473,7 @@ impl<'a> FuncEmitter<'a> {
             .collect::<Vec<_>>();
         let args = arg_values.join(", ");
 
-        let target = normalize_target(ins_target);
+        let target = normalize_target(&block.instrs[at].target);
         if target.starts_with('x') {
             self.indirect_calls += 1;
             self.raw_register_calls += 1;
@@ -512,8 +520,7 @@ impl<'a> FuncEmitter<'a> {
                 self.push_line(
                     indent,
                     &format!(
-                        "final {} = {}({}); // dispatch table, selector_offset: {}, {}{}",
-                        tname,
+                        "{binding}{}({}); // dispatch table, selector_offset: {}, {}{}",
                         callee,
                         dispatch_args,
                         dispatch.selector_offset,
@@ -572,7 +579,7 @@ impl<'a> FuncEmitter<'a> {
                 let suffix = format!(" // {}", comments.join(", "));
                 self.push_line(
                     indent,
-                    &format!("final {} = {}({});{}", tname, rewritten_name, args, suffix),
+                    &format!("{binding}{}({});{}", rewritten_name, args, suffix),
                 );
             } else if let Some((target_call_name, target_va)) =
                 self.resolve_indirect_target_symbol_call_name(&target_value)
@@ -602,7 +609,7 @@ impl<'a> FuncEmitter<'a> {
                 let suffix = format!(" // {}", comments.join(", "));
                 self.push_line(
                     indent,
-                    &format!("final {} = {}({});{}", tname, emitted_name, args, suffix),
+                    &format!("{binding}{}({});{}", emitted_name, args, suffix),
                 );
             } else {
                 let mut comments = Vec::new();
@@ -629,8 +636,7 @@ impl<'a> FuncEmitter<'a> {
                         self.push_line(
                             indent,
                             &format!(
-                                "final {} = {}({});{}",
-                                tname,
+                                "{binding}{}({});{}",
                                 self.annotate_pool_refs(&target_value),
                                 args,
                                 suffix
@@ -640,8 +646,8 @@ impl<'a> FuncEmitter<'a> {
                         self.push_line(
                             indent,
                             &format!(
-                                "final {} = {}({});{}",
-                                tname, named_target, args, suffix
+                                "{binding}{}({});{}",
+                                named_target, args, suffix
                             ),
                         );
                     }
@@ -657,8 +663,8 @@ impl<'a> FuncEmitter<'a> {
                     self.push_line(
                         indent,
                         &format!(
-                            "final {} = {}({});{}",
-                            tname, named_target, args, suffix
+                            "{binding}{}({});{}",
+                            named_target, args, suffix
                         ),
                     );
                 } else {
@@ -688,14 +694,14 @@ impl<'a> FuncEmitter<'a> {
                         };
                         self.push_line(
                             indent,
-                            &format!("final {} = {}({});{}", tname, callable_target, args, suffix),
+                            &format!("{binding}{}({});{}", callable_target, args, suffix),
                         );
                     } else {
                         self.push_line(
                             indent,
                             &format!(
-                                "final {} = dynamicCall({}, [{}]);{}",
-                                tname, named_target, args, target_suffix
+                                "{binding}dynamicCall({}, [{}]);{}",
+                                named_target, args, target_suffix
                             ),
                         );
                     }
@@ -742,8 +748,7 @@ impl<'a> FuncEmitter<'a> {
             self.push_line(
                 indent,
                 &format!(
-                    "final {} = {}({});{}",
-                    tname,
+                    "{binding}{}({});{}",
                     emitted_call_name,
                     args,
                     suffix

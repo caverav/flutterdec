@@ -1814,7 +1814,7 @@
   final t2 = dart.core.List.removeAt(arg0, arg1, arg2, arg3); // stdlib:dart.core.List.removeAt [selector]
   final t3 = vm_runtime_Invoke(arg0, arg1, arg2, arg3); // runtime:dart_vm.invoke
   final t4 = native_libc_memcpy(arg0, arg1, arg2, arg3); // native:libc.memcpy
-  return t4;
+  dart.core.StateError.new(t4);
 }"#
                 .to_string(),
                 placeholder_ifs: 0,
@@ -1859,7 +1859,7 @@
         assert_eq!(summary.runtime, 1);
         assert_eq!(summary.native, 1);
         assert_eq!(summary.selector_tagged, 2);
-        assert_eq!(summary.constructor_calls, 1);
+        assert_eq!(summary.constructor_calls, 2);
     }
 
     #[test]
@@ -1940,7 +1940,7 @@
   final t11 = dispatchTargetFn(arg0, arg1, arg2, arg3); // indirect via: dispatchTarget
   final t2 = indirectTarget9(arg0, arg1, arg2, arg3); // indirect via: indirectTarget9
   final t3 = dynamicCall(opaqueTarget, [arg0, arg1, arg2, arg3]); // target: opaqueTarget
-  return t3;
+  dispatchTarget(t3 /* = other(arg0) */); // indirect via: dispatchTarget
 }"#
             .to_string(),
             placeholder_ifs: 0,
@@ -1959,7 +1959,7 @@
 
         let summary = collect_call_fallback_summary(&pseudo);
         assert_eq!(summary.dynamic_call, 1);
-        assert_eq!(summary.dispatch_invoke, 1);
+        assert_eq!(summary.dispatch_invoke, 2);
         assert_eq!(summary.dispatch_target_invoke, 1);
         assert_eq!(summary.generic_invoke, 1);
     }

@@ -81,8 +81,7 @@ pub(super) fn collect_semantic_intent_summary(
             if line.contains("[selector]") {
                 out.selector_tagged += 1;
             }
-            if line.contains("final ")
-                && line.contains(".new(")
+            if extract_callee(line).is_some_and(|callee| callee.ends_with(".new"))
                 && (line.contains("flutter.") || line.contains("dart."))
             {
                 out.constructor_calls += 1;
@@ -150,7 +149,7 @@ pub(super) fn collect_call_fallback_summary(pseudo: &[PseudocodeArtifact]) -> Ca
     let mut out = CallFallbackSummary::default();
     for artifact in pseudo {
         for line in artifact.source.lines() {
-            let callee = extract_assignment_callee(line).unwrap_or("");
+            let callee = extract_callee(line).unwrap_or("");
             if line.contains("dynamicCall(") {
                 out.dynamic_call += 1;
             }
@@ -240,9 +239,8 @@ pub(super) fn collect_bootflow_discovery(hints: &ProgramHints) -> BootflowDiscov
     out
 }
 
-fn extract_assignment_callee(line: &str) -> Option<&str> {
-    let eq_idx = line.find("= ")?;
-    let rhs = line.get(eq_idx + 2..)?.trim();
-    let open_idx = rhs.find('(')?;
-    rhs.get(..open_idx).map(str::trim)
+fn extract_callee(line: &str) -> Option<&str> {
+    let (head, _) = line.split_once('(')?;
+    let callee = head.split_once("= ").map_or(head, |(_, callee)| callee);
+    Some(callee.trim())
 }
