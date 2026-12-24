@@ -107,7 +107,7 @@ struct DecompileCmd {
     #[arg(long, help_heading = "Emitted artifacts")]
     emit_asm: bool,
     /// Prefix asm lines with raw 32-bit opcode words (requires --emit-asm)
-    #[arg(long, help_heading = "Emitted artifacts")]
+    #[arg(long, requires = "emit_asm", help_heading = "Emitted artifacts")]
     emit_asm_opcodes: bool,
     /// Write ghidra_apply_symbols.py to apply recovered symbols in Ghidra
     #[arg(long, help_heading = "Emitted artifacts")]
@@ -153,6 +153,7 @@ struct DecompileCmd {
     focus: Option<String>,
     /// Select one function: id:<N>, va:0x<ADDR>, 0x<ADDR>, or <N>
     #[arg(
+        value_parser = parse_function_target,
         long,
         value_name = "SELECTOR",
         help_heading = "Function selection",
@@ -169,7 +170,7 @@ If the match falls outside the current --function-scope filter, target mode
 overrides the scope to keep the explicit match. Selection diagnostics are
 written to report.json under target_selection."
     )]
-    target: Option<String>,
+    target: Option<FunctionTarget>,
     /// Stop after this many functions
     #[arg(long, value_name = "N", help_heading = "Function selection")]
     max_functions: Option<usize>,
@@ -893,14 +894,6 @@ fn handle_diff(layout: &Layout, cmd: DiffCmd) -> Result<()> {
 }
 
 fn build_decompile_options(cmd: DecompileCmd) -> Result<DecompileOptions> {
-    if cmd.emit_asm_opcodes && !cmd.emit_asm {
-        bail!("--emit-asm-opcodes requires --emit-asm");
-    }
-    let function_target = cmd
-        .target
-        .as_deref()
-        .map(parse_function_target)
-        .transpose()?;
     let profile = cmd.analysis_profile.to_core();
     let overrides = resolve_decompile_overrides(&cmd)?;
     let engine_options = DecompileEngineOptions::for_profile(profile).with_overrides(&overrides);
@@ -917,7 +910,7 @@ fn build_decompile_options(cmd: DecompileCmd) -> Result<DecompileOptions> {
         extra_symbol_map_targets: cmd.extra_symbol_map_targets,
         include_nearest_symbol_map: cmd.include_nearest_symbol_map,
         focus: cmd.focus,
-        function_target,
+        function_target: cmd.target,
         max_functions: cmd.max_functions,
         max_placeholder_ifs: cmd.max_placeholder_ifs,
         max_unresolved_cf: cmd.max_unresolved_cf,
@@ -1306,7 +1299,7 @@ mod tests {
 
     #[test]
     fn decompile_rejects_emit_asm_opcodes_without_emit_asm() {
-        let cli = Cli::try_parse_from([
+        let err = Cli::try_parse_from([
             "flutterdec",
             "decompile",
             "sample.apk",
@@ -1314,14 +1307,13 @@ mod tests {
             "out",
             "--emit-asm-opcodes",
         ])
-        .expect("parse");
-        let Command::Decompile(cmd) = cli.command else {
-            panic!("expected decompile command");
-        };
-        let err = build_decompile_options(cmd).expect_err("requires --emit-asm");
-        assert!(err
-            .to_string()
-            .contains("--emit-asm-opcodes requires --emit-asm"));
+        .expect_err("must fail");
+        assert_eq!(
+            err.kind(),
+            clap::error::ErrorKind::MissingRequiredArgument,
+            "{err}"
+        );
+        assert!(err.to_string().contains("--emit-asm"), "{err}");
     }
 
     #[test]

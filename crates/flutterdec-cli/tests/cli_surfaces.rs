@@ -838,5 +838,11 @@ fn an_unreadable_input_has_its_own_category_in_text_and_json() {
 #[test]
 fn invalid_arguments_do_not_share_an_exit_status_with_any_outcome() {
     let prefix = Prefix::new();
-    assert_eq!(code(&prefix.run(&["adapter", "list", "--bogus"])), 2);
+    for args in [
+        vec!["adapter", "list", "--bogus"],
+        vec!["decompile", "x", "-o", "out", "--target", "bogus"],
+        vec!["decompile", "x", "-o", "out", "--emit-asm-opcodes"],
+    ] {
+        assert_eq!(code(&prefix.run(&args)), 2, "{args:?}");
+    }
 }

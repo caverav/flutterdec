@@ -385,15 +385,15 @@
             [
                 "--max-placeholder-ifs 3",
                 "--max-unresolved-cf 7",
-                "--max-indirect-call-ratio 0.667",
-                "--min-disassembly-ratio 0.666",
+                "--max-indirect-call-ratio 0.6666666666666666",
+                "--min-disassembly-ratio 0.6666666666666666",
             ]
         );
         let accepted = DecompileOptions {
             max_placeholder_ifs: 3,
             max_unresolved_cf: 7,
-            max_indirect_call_ratio: 0.667,
-            ..ratio_gated_options(0.666)
+            max_indirect_call_ratio: 0.6666666666666666,
+            ..ratio_gated_options(0.6666666666666666)
         };
         assert!(tripped_gates(&report, &accepted).is_empty());
     }
