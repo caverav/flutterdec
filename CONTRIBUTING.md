@@ -30,6 +30,26 @@ For decompiler behavior changes, validate with real binaries using:
 - `scripts/real-golden-matrix.sh`
 - CI's Real Snapshot job diffs `quality.json` for the pinned LocalSend fixture against `testdata/quality/localsend-1.17.0.json`; regenerate it as described in `docs/development.md`
 
+## Comments
+
+The code is the only source of truth. Express intent with names and types first, then with a test, and use a comment
+only for what neither can say.
+
+Do not write comments that:
+
+- say what the code does; rename or extract a function instead
+- record history ("changed from X", "fix for review"); git has it
+- keep commented-out code
+
+Comments are fine for:
+
+- why a decision was made, or why the obvious approach fails
+- external facts the code depends on, such as Dart VM layouts, version differences, and AOT compiler behavior
+- `// SAFETY:` on `unsafe`
+- `///` docs on public API whose contract is not obvious from its types, and `///` text that `clap` prints as `--help`
+
+When a comment and the code disagree, the code wins: fix or delete the comment in the same PR.
+
 ## Commit Style
 
 Use atomic commits with format:
