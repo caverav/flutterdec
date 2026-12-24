@@ -222,10 +222,8 @@ fn parse_non_negative_i64_token(token: &str) -> Option<u64> {
 /// could not follow. It has no pool geometry, so it can only report the
 /// displacement, never an entry index.
 ///
-/// A shifted-immediate page address used to reach here as
-/// `((pool + <page> /* lsl #<shift> */)).f<offset>`, needing the shift parsed out
-/// of a comment. `simplify_bin_expr` folds a literal shift now, so the page
-/// arrives already added in and there is one shape rather than three.
+/// `simplify_bin_expr` folds a literal shift, so a shifted-immediate page
+/// address arrives here already added in.
 fn try_parse_pool_page_field(bytes: &[u8], start: usize) -> Option<(usize, u64)> {
     let mut i = start;
     let mut opens = 0usize;

@@ -150,10 +150,9 @@ fn keeps_parentheses_for_non_member_field_base() {
     let got = FuncEmitter::clean_expr(line);
     assert_eq!(got, "((arg0 + 1)).f7");
 }
-/// Recovered pool strings are program data and routinely contain the punctuation the
-/// expression rewrites look for. A real one from a Flutter engine build reads
-/// "... has been collected (nullptr). This is ...", which the member-access
-/// simplifier used to shorten to "collected nullptr." inside the quotes.
+/// Recovered pool strings are program data and routinely contain the
+/// punctuation the expression rewrites look for. This one is from a real
+/// Flutter engine build.
 #[test]
 fn clean_expr_does_not_rewrite_inside_string_literals() {
     let line =

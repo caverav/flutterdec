@@ -3,16 +3,13 @@
 //
 // Every literal has three consumers - the emitter that renders it, the strip
 // parser that hides it from the quality counters, and the code-span accessor
-// that hides it from later analysis - and a consumer hand-rolling its own copy
-// of a shared fact is this branch's most repeated defect. The emitter used to
-// write the non-exhaustive label with no delimiters while the strip parser
-// matched a byte string carrying them: two independent spellings of one literal,
-// with nothing tying them together. (The old spellings are not quoted here, on
-// purpose - the drift check counts occurrences, and a comment quoting a literal
-// is a second copy of it.)
+// that hides it from later analysis - and a consumer with its own copy can
+// drift from the others unnoticed. (No literal is quoted here, on purpose: the
+// drift check counts occurrences, and a comment quoting a literal is a second
+// copy of it.)
 //
-// A constant holding only the label would not have fixed that, because both
-// sides would still hand-roll ` /* ` and ` */`. So each literal owns *every*
+// A constant holding only the label would not be enough, because both sides
+// would still hand-roll ` /* ` and ` */`. So each literal owns *every*
 // delimiter, and the separator and terminator - identical across all four - are
 // defined once for all of them.
 

@@ -961,11 +961,10 @@ impl<'a> FuncEmitter<'a> {
     /// cross an earlier one. `WINDOW` bounds the resync, so a run of changes
     /// longer than it costs one rendered line rather than a guess across it.
     ///
-    /// Matching on content alone was the previous design and it was wrong. One
-    /// `if (reg2 <= 0) {` looks like every other, so an anchor rendered late in
-    /// a duplicated body matched the first such line in the function and
-    /// annotated a read whose register was dropped by a merge, not by the call
-    /// the record named. The value was genuine and the site was not.
+    /// Matching on content alone would be wrong. One `if (reg2 <= 0) {` looks
+    /// like every other, so an anchor rendered late in a duplicated body would
+    /// match the first such line in the function and annotate a site the record
+    /// did not name.
     fn align_rendered_lines(rendered: &[String], finished: &[String]) -> Vec<Option<usize>> {
         const WINDOW: usize = 64;
         let render_signatures: Vec<String> =

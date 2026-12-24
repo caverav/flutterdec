@@ -426,8 +426,8 @@ mod expr_cleanup_utf8_tests {
 
     #[test]
     fn clean_expr_normalizes_shifted_pool_field_access() {
-        // The shift folds in the simplifier now, so this is the shape the emitter
-        // produces: `add rD, pool, #0x8, lsl #12` reaches here already added.
+        // The simplifier folds the shift, so `add rD, pool, #0x8, lsl #12`
+        // reaches here already added.
         let input = "((pool + 0x8000)).f3640".to_string();
         let out = FuncEmitter::clean_expr(input);
         // (8 << 12) + 3640 == 36408 bytes from PP. Converting that to an entry index

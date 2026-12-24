@@ -203,9 +203,7 @@ fn collapses_stack_pointer_offset_base_into_indexed_slot() {
 
 /// A pre-indexed store writes its base back, and that base is SPREG on every
 /// function, so an access after the frame push has to keep naming the slot it
-/// reaches. Before this the writeback dropped x15's binding, so every later
-/// access through it read `reg15` - 17,815 tokens on the LocalSend 1.17.0
-/// sample.
+/// reaches.
 #[test]
 fn a_pre_indexed_writeback_keeps_the_stack_pointer_named() {
     let ir = FunctionIr {
@@ -1321,11 +1319,10 @@ fn loop_header_stack_pointer_ir(taken: &str, not_taken: &str) -> FunctionIr {
     }
 }
 
-/// A value loaded from a stack slot is that slot's contents, not an address.
-/// Both used to print `sp[N]`, so the next dereference folded the loaded value
-/// as an address: `ldr x0, [x15]; ldur x4, [x0, #-1]` printed `sp[-0x29]`, a
-/// slot no store reaches. The machine reads the tag word of whatever object
-/// SP-0x28 holds.
+/// A value loaded from a stack slot is that slot's contents, not an address. In
+/// `ldr x0, [x15]; ldur x4, [x0, #-1]` the machine reads the tag word of
+/// whatever object the slot holds; folding the loaded value as an address would
+/// print `sp[-0x29]`, a slot no store reaches.
 #[test]
 fn a_loaded_stack_slot_is_not_folded_as_an_address() {
     let ir = FunctionIr {
