@@ -2203,7 +2203,7 @@ mod tests {
     }
 
     /// The payload is Latin-1, so bytes above 0x7F are ordinary characters.
-    /// Decoding them as UTF-8 would panic the whole parse.
+    /// Decoding as UTF-8 used to panic the whole parse here.
     #[test]
     fn one_byte_strings_carry_latin1_payloads() {
         let input = [("caf\u{e9}", false), ("\u{ff}\u{80}", false)];
