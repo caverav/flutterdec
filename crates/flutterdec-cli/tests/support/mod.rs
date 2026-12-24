@@ -4,9 +4,9 @@
 //! *package prefix* (`bin/flutterdec` plus `share/flutterdec/...`), with a
 //! cleared environment, an isolated `HOME`, and a current directory that is not
 //! a checkout and contains nothing at all. That is deliberate: install,
-//! listing, and discovery all used to depend on the current directory sitting
-//! inside a source tree, so a test that runs from the repository root cannot
-//! tell a fix from the old behavior.
+//! listing, and discovery must not depend on the current directory sitting
+//! inside a source tree, and a test that runs from the repository root cannot
+//! detect that they do.
 //!
 //! The fixture registry and profile are written here as fresh JSON rather than
 //! built from the crate's own types, and the fixture producer is a real
