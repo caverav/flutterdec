@@ -321,10 +321,14 @@
             exact: 0,
         };
 
+        let opt = DecompileOptions {
+            max_placeholder_ifs: 0,
+            ..ratio_gated_options(0.80)
+        };
+
         let msg = format_quality_gate_failure_message(
             &report,
-            std::path::Path::new("./out/quality.json"),
-            std::path::Path::new("./out/report.json"),
+            &opt,
             std::path::Path::new("libapp.so"),
             Some(AdapterBackend::Internal),
             None,
@@ -332,14 +336,66 @@
         );
 
         assert!(msg.contains("quality gate failed after artifact generation"));
-        assert!(msg.contains("./out/quality.json"));
-        assert!(msg.contains("./out/report.json"));
+        assert!(msg.contains("out/quality.json"));
+        assert!(msg.contains("out/report.json"));
         assert!(msg.contains("placeholder if-count exceeded threshold"));
         assert!(msg.contains("input is not an APK"));
         assert!(msg.contains("resolved backend is internal"));
         assert!(msg.contains("all recovered function names are still placeholders"));
-        assert!(msg.contains("--max-placeholder-ifs 999999"));
+        assert!(msg.contains("--max-placeholder-ifs 1691"));
         assert!(msg.contains("artifacts were still written"));
+        assert!(
+            !msg.contains("--max-unresolved-cf"),
+            "a gate that passed was offered a new limit: {msg}"
+        );
+    }
+
+    #[test]
+    fn the_limits_offered_after_a_gate_failure_let_the_same_run_pass() {
+        let functions = (0..7u32)
+            .map(|index| {
+                fun(
+                    index,
+                    named(&format!("fn_{index}")),
+                    None,
+                    0x1000 * (u64::from(index) + 1),
+                    4,
+                )
+            })
+            .collect();
+        let model = test_model(Vec::new(), Vec::new(), functions, ordinal_pool(Vec::new()));
+        let mut report = quality_from_artifacts(&model, &[], &ratio_gated_options(1.0), 2, 3);
+        report.placeholder_ifs = 3;
+        report.unresolved_cf = 7;
+        report.indirect_call_ratio = 2.0 / 3.0;
+        let strict = DecompileOptions {
+            max_placeholder_ifs: 0,
+            max_unresolved_cf: 0,
+            max_indirect_call_ratio: 0.3,
+            ..ratio_gated_options(1.0)
+        };
+
+        let offered: Vec<String> = tripped_gates(&report, &strict)
+            .into_iter()
+            .map(|gate| gate.measured_limit)
+            .collect();
+
+        assert_eq!(
+            offered,
+            [
+                "--max-placeholder-ifs 3",
+                "--max-unresolved-cf 7",
+                "--max-indirect-call-ratio 0.667",
+                "--min-disassembly-ratio 0.666",
+            ]
+        );
+        let accepted = DecompileOptions {
+            max_placeholder_ifs: 3,
+            max_unresolved_cf: 7,
+            max_indirect_call_ratio: 0.667,
+            ..ratio_gated_options(0.666)
+        };
+        assert!(tripped_gates(&report, &accepted).is_empty());
     }
 
     #[test]
@@ -408,7 +464,12 @@
 
     #[test]
     fn a_quality_gate_failure_keeps_its_own_error_category() {
-        let err = quality_gate_failed("quality gate failed after artifact generation".to_string());
+        let model = test_model(Vec::new(), Vec::new(), Vec::new(), ordinal_pool(Vec::new()));
+        let report = quality_from_artifacts(&model, &[], &ratio_gated_options(1.0), 0, 0);
+        let err = quality_gate_failed(
+            report,
+            "quality gate failed after artifact generation".to_string(),
+        );
 
         assert_eq!(err.to_string(), "quality gate failed after artifact generation");
         assert_eq!(error_category(&err), "quality_gate_failed", "{err:#}");
