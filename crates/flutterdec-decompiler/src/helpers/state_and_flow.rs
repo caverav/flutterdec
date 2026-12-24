@@ -119,21 +119,27 @@ pub(super) fn init_state() -> LiftState {
     s
 }
 
-pub(super) fn cond_from_cmp(branch: &str, cmp: &(String, String)) -> Option<String> {
-    let op = match branch {
-        "b.eq" => "==",
-        "b.ne" => "!=",
-        "b.lt" => "<",
-        "b.le" => "<=",
-        "b.gt" => ">",
-        "b.ge" => ">=",
-        "b.hi" => ">",
-        "b.ls" => "<=",
-        "b.lo" => "<",
-        "b.hs" => ">=",
+pub(super) fn cond_from_cmp(branch: &str, cmp: &Comparison) -> Option<String> {
+    let (op, unsigned) = match branch {
+        "b.eq" => ("==", None),
+        "b.ne" => ("!=", None),
+        "b.lt" => ("<", None),
+        "b.le" => ("<=", None),
+        "b.gt" => (">", None),
+        "b.ge" => (">=", None),
+        "b.hi" => (">", Some("unsignedGreater")),
+        "b.ls" => ("<=", Some("unsignedLessOrEqual")),
+        "b.lo" => ("<", Some("unsignedLess")),
+        "b.hs" => (">=", Some("unsignedGreaterOrEqual")),
         _ => return None,
     };
-    Some(format!("{} {} {}", cmp.0, op, cmp.1))
+    let Comparison { lhs, rhs, kind } = cmp;
+    match (unsigned, kind) {
+        (Some(name), ComparisonKind::Integers) => Some(format!("{name}({lhs}, {rhs})")),
+        // These codes read the carry, which here does not order the result and zero.
+        (Some(_), ComparisonKind::ResultWithZero) => None,
+        _ => Some(format!("{lhs} {op} {rhs}")),
+    }
 }
 
 /// The condition that holds exactly when `cond` does not, for reading a

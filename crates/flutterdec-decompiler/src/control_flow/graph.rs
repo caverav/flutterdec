@@ -5,7 +5,7 @@ impl<'a> FuncEmitter<'a> {
                 if let Some(condition) = cond_from_cmp(mnemonic, cmp) {
                     return Some(condition);
                 }
-                // `cond_from_cmp` only maps codes that read as `lhs <op> rhs`. `vs`, `vc`,
+                // `cond_from_cmp` only maps codes that relate the two operands. `vs`, `vc`,
                 // `mi` and `pl` test V or N alone (after `fcmp`, `vs` is the unordered
                 // check), so a relation built from the compare's operands would state a
                 // test the branch never made. The flag it reads is named instead.

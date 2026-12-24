@@ -762,7 +762,8 @@ The decompiler has two layers:
 
 1. lifting while walking blocks:
 - register value tracking
-- comparison tracking for condition reconstruction
+- comparison tracking for condition reconstruction:
+  - `<`, `<=`, `>` and `>=` between integers are signed, as in Dart; an unsigned comparison is written `unsignedLess(a, b)`, `unsignedLessOrEqual(a, b)`, `unsignedGreater(a, b)` or `unsignedGreaterOrEqual(a, b)`, because a range check such as `x - 0x3b <= 1`, read as signed, would also hold for every `x` below `0x3b`
 - basic memory and local handling
 - call emission for direct and indirect targets
 

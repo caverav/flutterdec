@@ -1,4 +1,4 @@
-use super::LiftState;
+use super::{Comparison, ComparisonKind, LiftState};
 use flutterdec_ir::FunctionIr;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
