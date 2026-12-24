@@ -295,12 +295,11 @@ impl<'a> FuncEmitter<'a> {
         for arg in &arg_ids {
             let stats = Self::collect_ident_stats(&code, arg);
             let idx = arg.trim_start_matches("arg").parse::<usize>().unwrap_or(0);
-            // `slot{idx}` and nothing more. The previous spelling named a
-            // parameter from usage counts - index 0 became `receiver`, one field
-            // access became `obj{idx}`, two arithmetic ops became `value{idx}` -
-            // which reads like a recovered source name while resting on evidence
-            // that cannot support it. One field access does not make a receiver
-            // an object, and no analysis here recovers a parameter's role.
+            // `slot{idx}` and nothing more. A name guessed from usage counts,
+            // such as `receiver` or `obj{idx}`, reads like a recovered source
+            // name while resting on evidence that cannot support it. One field
+            // access does not make a receiver an object, and no analysis here
+            // recovers a parameter's role.
             //
             // The index is the one earned fact: it is the position in
             // `DART_ARGUMENT_REGISTERS`. It must survive verbatim, because a

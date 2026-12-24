@@ -307,11 +307,10 @@ fn contains_uninformative_token(value: &str) -> bool {
 
 /// Replay the body's identifier renames onto a candidate captured before them.
 ///
-/// `arg0` becomes `slot0`, which is live in the signature line, so `slot0.f8` stays
-/// a field access on an identifier the reader can find - the annotation was only
-/// ever wrong about the spelling. `local_m32` usually becomes `tmpN`, which
-/// `candidate_form` then rejects as one gap decorating another; that rejection is
-/// correct and was previously hidden by the stale spelling.
+/// `arg0` becomes `slot0`, which is live in the signature line, so `slot0.f8`
+/// stays a field access on an identifier the reader can find. `local_m32`
+/// usually becomes `tmpN`, which `candidate_form` then rejects as one gap
+/// decorating another.
 ///
 /// Applied longest-key-first by `sort_rename_pairs`, so `local_m8` cannot corrupt
 /// `local_m88`, and token-anchored by `replace_identifier_token`, so it cannot
@@ -378,10 +377,10 @@ fn live_identifier_tokens(body: &[String]) -> HashSet<String> {
 /// text the filter would refuse would break that contract and fail an independent
 /// scan of the emitted output.
 ///
-/// The rule is **structural, not a spelling list**. A list of naming families is
-/// fail-open: it passes silently the next time the naming pass gains a family, which
-/// is how this defect and a stale provenance fixture both got here. So every
-/// identifier must be present in the body unless its position proves it is not a
+/// The rule is **structural, not a spelling list**. A list of naming families
+/// is fail-open: it passes silently the next time the naming pass gains a
+/// family. So every identifier must be present in the body unless its position
+/// proves it is not a
 /// local: followed by `(` it is a callee (`smiTag`, `bitField`, `classId`), preceded
 /// by `.` it is a field (`f8`, `_tag`), and `RESERVED_EMITTER_IDENTIFIERS` covers the
 /// globals the emitter renders without ever renaming. Numeric literals name nothing.
@@ -416,9 +415,9 @@ fn candidate_names_only_live_locals(value: &str, live: &HashSet<String>) -> bool
     true
 }
 
-/// Every unrecovered-value spelling of x0..x30, mapped to its canonical register.
-/// Built once from `unrecovered_value_spellings`; the recognisers below used to
-/// rebuild it for every token they were asked about.
+/// Every unrecovered-value spelling of x0..x30, mapped to its canonical
+/// register. Built once, because the recognisers below consult it for every
+/// token.
 fn register_spelling_table() -> &'static HashMap<String, String> {
     static TABLE: OnceLock<HashMap<String, String>> = OnceLock::new();
     TABLE.get_or_init(|| {
@@ -438,10 +437,6 @@ fn is_unrecovered_value_spelling(token: &str) -> bool {
 }
 
 /// Prefixes for a value whose name states nothing about where it came from.
-/// `objTmp` and `intTmp` were listed here until the naming pass stopped
-/// asserting a type from usage counts; both now render as `tmp`, which this
-/// already matches, so dropping them changed no candidate's verdict - verified
-/// by annotation counts unmoved at 4,369 and 7,246.
 ///
 /// **This is not "every prefix the naming pass emits", and must not become
 /// that.** `slotN` and `poolValN` are deliberately absent. A parameter was
@@ -1552,10 +1547,10 @@ impl<'a> FuncEmitter<'a> {
     /// Remember the values the join's merge is about to drop, one attribution per
     /// predecessor that carried a usable one.
     ///
-    /// The predecessor set is the join's own, not the branch's two arms. A join
-    /// with a third incoming path used to be skipped whole, and an arm root is not
-    /// the block whose end state produced the value: the arm's last block is, and
-    /// it is that block a candidate is attributed to.
+    /// The predecessor set is the join's own, not the branch's two arms: a join
+    /// can have a third incoming path. An arm root is not the block whose end
+    /// state produced the value either: the arm's last block is, and it is that
+    /// block a candidate is attributed to.
     ///
     /// Completeness is coverage of that predecessor set, not rendered arity:
     /// dedup can collapse three covered predecessors into one rendered value and

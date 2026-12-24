@@ -44,9 +44,7 @@ fn emits_callable_style_for_generic_indirect_targets() {
 #[test]
 fn keeps_recovered_name_at_every_site_when_the_selector_is_an_argument() {
     // Both sites pass the same string and neither says anything about the
-    // callee: an argument register carries what this call passes. Naming from it
-    // used to rename the first site and, in an earlier pass, every site that
-    // resolved to the same address.
+    // callee: an argument register carries what this call passes.
     let ir = vec![
         FunctionIr {
             function_id: 511,
@@ -1052,11 +1050,8 @@ fn keeps_dispatch_target_slot_alias_with_a_library_uri_argument() {
 /// A selector-shaped string in an argument register is reported as an unverified
 /// candidate, never used as the callee's name.
 ///
-/// Every value below is a selector-shaped string, and every one of them used to
-/// rename the indirect call it was passed to (`dart.core.List.removeAt`,
-/// `flutter.widgets.Navigator.pushNamed`, `flutter.widgets.KeyedSubtree.new`)
-/// and tag it `[selector]`. A selector that arrives in an argument is a value the
-/// callee receives.
+/// Every value below is a selector-shaped string passed to an indirect call. A
+/// selector that arrives in an argument is a value the callee receives.
 #[test]
 fn reports_selector_like_arguments_as_unverified_candidates() {
     let cases: &[(u64, &str, &str)] = &[
@@ -1627,7 +1622,7 @@ fn does_not_name_a_call_from_a_bare_pool_selector_without_a_target_va() {
 ///
 /// The three tests below cover metadata shapes whose owner class says nothing:
 /// two owners that sanitize to the empty token, and an owner dropped for length
-/// while its library was kept. Each used to be read as a callee name anyway.
+/// while its library was kept. None of them is a callee name.
 fn emitter_for_pool_metadata_hint(hint: PoolSemanticHint) -> PseudocodeArtifact {
     let ir = FunctionIr {
         function_id: 566,
@@ -1703,9 +1698,8 @@ fn does_not_name_a_call_from_a_table_selector_under_an_owner_that_sanitizes_away
 
 /// `build_pool_semantic_hints` keeps a library URI up to 256 bytes but drops an
 /// owner class over 128, so a long class name leaves metadata with a library
-/// and no owner. That shape used to print `app.main.invoke() [library]`, a
-/// method name nothing in the binary said: the URI says which library a value
-/// came from, not which method the call reaches.
+/// and no owner. The URI says which library a value came from, not which method
+/// the call reaches.
 #[test]
 fn does_not_name_a_call_from_a_library_uri_without_an_owner_class() {
     let artifact = emitter_for_pool_metadata_hint(PoolSemanticHint {

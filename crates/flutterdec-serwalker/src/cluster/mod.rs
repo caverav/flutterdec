@@ -622,7 +622,6 @@ DECLARE_FIXED_LENGTH_CLUSTER!(UnhandledException, UnhandledExceptionCluster);
 DECLARE_FIXED_LENGTH_CLUSTER!(LibraryPrefix, LibraryPrefixCluster);
 DECLARE_FIXED_LENGTH_CLUSTER!(Type, TypeCluster);
 DECLARE_FIXED_LENGTH_CLUSTER!(FunctionType, FunctionTypeCluster);
-// obj.shape = stream.read_ref_id()?; as i32;
 DECLARE_FIXED_LENGTH_CLUSTER!(RecordType, RecordTypeCluster);
 DECLARE_FIXED_LENGTH_CLUSTER!(TypeParameter, TypeParameterCluster);
 DECLARE_FIXED_LENGTH_CLUSTER!(Closure, ClosureCluster);

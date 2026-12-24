@@ -1297,11 +1297,8 @@ fn every_store_failure_reports_its_own_category() {
 /// A record `adapter list` and `info` both have to read reports the same
 /// category through both.
 ///
-/// The two commands take different routes to the same registry, and the
-/// listing route used to flatten its typed error into a string, so the same
-/// traversing record answered `registry_invalid_record` through `info` and
-/// `unclassified` through the listing. The category is what a script keys on;
-/// two answers for one condition means there is no key.
+/// The two commands take different routes to the same registry. The category is
+/// what a script keys on; two answers for one condition means there is no key.
 #[test]
 fn adapter_list_and_info_report_one_category_for_a_record_that_fails_validation() {
     let prefix = Prefix::new();

@@ -69,9 +69,9 @@ impl SymbolQualityCounts {
 
 /// Map a v5 name's provenance onto the symbol-quality lattice.
 ///
-/// v3 carried a free-text `name_kind` that a producer could set to `"exact"`
-/// for a guess. Provenance is a closed enum the model's own validation checks,
-/// so the quality a name gets is now a consequence of how it was recovered.
+/// The producer reports the provenance. Validation only rejects a confidence
+/// that does not fit it, so `Exact` is the producer's claim, not a verified
+/// fact.
 pub(super) fn symbol_name_quality_from_provenance(provenance: Provenance) -> SymbolNameQuality {
     match provenance {
         Provenance::Exact => SymbolNameQuality::Exact,
@@ -549,9 +549,8 @@ pub(super) fn build_pool_target_symbols(
 
 /// Per-entry-address `(name, owner, library)`, each independently optional.
 ///
-/// v3 required all three and skipped a function whose owner was empty, which
-/// dropped every top-level function. Here a function with a name and no owner
-/// still contributes its name.
+/// A function with a name and no owner still contributes its name; requiring an
+/// owner would drop every top-level function.
 type FunctionMetadata = (Option<String>, Option<String>, Option<String>);
 
 fn build_function_metadata_lookup(

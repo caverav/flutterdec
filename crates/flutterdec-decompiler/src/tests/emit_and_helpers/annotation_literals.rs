@@ -156,9 +156,6 @@ fn no_annotation_consumer_hand_rolls_a_delimiter() {
 /// expected line is built by the constant, so a divergent opener, separator or
 /// terminator on either the emitting or the parsing side fails here; running
 /// arities one, two and three fails a fixed slot count as well.
-///
-/// The loop-entry literal has its own case below, now that its emitter exists.
-/// The pre-call literal has one too, for the same reason.
 #[test]
 fn join_annotation_literals_round_trip_through_emitter_and_parsers() {
     let candidates = ["arg0.f8", "arg1.f16()", "7"];

@@ -349,7 +349,6 @@ pub fn class_name_txlate(class_name: &str) -> ClassKind {
         DYNAMIC => ClassKind::Dynamic,
         VOID => ClassKind::Void,
         NEVER => ClassKind::Never,
-        //NUM_PREDEFINED_CIDS => ClassKind::NumPredefinedKinds,
         _ => ClassKind::Illegal,
     }
 }

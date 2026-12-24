@@ -398,9 +398,8 @@ fn a_full_aot_snapshot_reaches_selection_and_execution() {
 /// A pinned backend the selected record does not serve is a compatibility fact,
 /// decided before anything is resolved, loaded or spawned.
 ///
-/// The spy record serves only `r2flutter`. Pinning `serwalker` or `blutter`
-/// used to reach the adapter, which could only refuse, and the refusal came back
-/// as an adapter failure instead of naming the record that does not serve it.
+/// The spy record serves only `r2flutter`. The error must name the record that
+/// does not serve the backend, not report an adapter failure.
 #[test]
 fn a_pinned_backend_the_record_does_not_serve_is_refused_before_execution() {
     let repo = valid_registry_repo();

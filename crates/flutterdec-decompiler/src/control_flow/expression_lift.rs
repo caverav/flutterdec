@@ -254,9 +254,8 @@ impl<'a> FuncEmitter<'a> {
     /// which is exactly what an `add`/`sub` on that register would have left, so
     /// it is bound in the same value form: after `stp x29, x30, [x15, #-0x10]!`
     /// x15 reads `(sp - 0x10)`, the same value `sub x15, x15, #0x10` binds.
-    /// Dropping the binding instead, as this did, left 17,815 `reg15` reads on
-    /// the LocalSend 1.17.0 sample: x15 is SPREG, so every later access through a
-    /// written-back base lost its slot name.
+    /// x15 is SPREG, so dropping the binding instead would lose the slot name
+    /// of every later access through a written-back base.
     ///
     /// Which address the access itself reads differs by form - pre-indexed reads
     /// `base + displacement`, post-indexed the old base - and that is already in
@@ -357,10 +356,9 @@ impl<'a> FuncEmitter<'a> {
             // the lane is already zero, and after `mov rd, #-1` it is not. A
             // wrong constant renders as a resolved literal.
             //
-            // Every one of the 21,649 sites across both samples follows a
-            // `mov rd, #literal`, and 21,621 shift by 16, so this is the second
-            // half of a constant materialisation and the merge is exact. The
-            // largest remaining unmodelled mnemonic before this.
+            // In the sampled binaries every site follows a `mov rd, #literal`,
+            // so this is the second half of a constant materialisation and the
+            // merge is exact.
             "movk" if ops.len() >= 2 => {
                 if let Some(dst) = canonical_reg(&ops[0]) {
                     let shift = match ops.get(2) {
@@ -488,8 +486,7 @@ impl<'a> FuncEmitter<'a> {
             // `kTrueOffsetFromNull` and `kFalseOffsetFromNull`
             // (`runtime/vm/pointer_tagging.h`): the two canonical bools sit at
             // fixed offsets from null, so Dart materialises them by adding to
-            // NULL_REG. 11,736 and 21,165 sites on the two samples, and every
-            // one of them used to render as `null + 0x20`.
+            // NULL_REG.
             // Only these two offsets are defined bools. Any other displacement
             // off NULL_REG falls through to the arithmetic arm, where
             // `null + N` is a true statement about a canonical object near
@@ -724,12 +721,9 @@ impl<'a> FuncEmitter<'a> {
                 self.emit_store(&ops[0], &ops[1], 0, indent);
                 self.apply_index_writeback(&ops);
             }
-            // A store pair is two stores: `stp x1, x2, [x15, #0x10]` writes x1 to
-            // `sp[0x10]` and x2 to the next register width along, which is what
-            // two `str` lines over the same base say. Unmodelled before this, so
-            // both stores were missing: on the LocalSend 1.17.0 sample 46,826
-            // `stp` sites reach the emitter, 29,045 of them the frame record
-            // below, which leaves 35,562 store lines that were not there before.
+            // A store pair is two stores: `stp x1, x2, [x15, #0x10]` writes x1
+            // to `sp[0x10]` and x2 to the next register width along, which is
+            // what two `str` lines over the same base say.
             //
             // The frame record is exempt. `stp x29, x30, [x15, #-0x10]!` saves
             // the caller's frame pointer and link register as prologue
@@ -744,13 +738,10 @@ impl<'a> FuncEmitter<'a> {
                 }
                 self.apply_index_writeback(&ops);
             }
-            // Every instruction that sets NZCV has to land here. `last_cmp` was
-            // written only by `cmp` and cleared only at joins, so a `b.<cc>` or
-            // `csel` after any other flag writer rendered the *previous*
-            // comparison as its condition. 33,705 conditions across the two
-            // samples take their flags from something other than `cmp`, `tst`
-            // alone accounting for 22,141, and conditions are what the
-            // structurer branches on.
+            // Every instruction that sets NZCV has to land here. Otherwise a
+            // `b.<cc>` or `csel` after it renders the *previous* comparison as
+            // its condition, and conditions are what the structurer branches
+            // on.
             // `fcmp` shares this arm, with one imprecision worth naming: a NaN
             // operand leaves the comparison unordered, so `b.gt` and `b.le`
             // after it are not exact negations of each other. Everything else
@@ -783,9 +774,7 @@ impl<'a> FuncEmitter<'a> {
                 // half is the write-barrier mask. HEAP_BITS is reserved, so a
                 // test against that half is the barrier check by construction
                 // and nothing else produces it. Naming the predicate leaves the
-                // operand visible while saying what the condition decides:
-                // 8,846 and 12,355 sites, previously reading as tag arithmetic
-                // against an unnamed register.
+                // operand visible while saying what the condition decides.
                 let barrier = mnemonic == "tst"
                     && canonical_reg(&ops[1]).as_deref() == Some("x28")
                     && ops
@@ -820,11 +809,9 @@ impl<'a> FuncEmitter<'a> {
                 // An unmodelled instruction still writes its destination, and
                 // whatever the last modelled instruction left in `reg_values`
                 // would be rendered as that register's value at every later
-                // read. `csel x0, x16, x17, ne` used to leave x0 holding the
-                // entry value, so a function returning `cond ? true : false`
-                // emitted `return receiver;`. Dropping the binding degrades the
-                // read to a named register, which is the honest rendering for a
-                // value this lifter cannot follow.
+                // read. Dropping the binding degrades the read to a named
+                // register, which is the honest rendering for a value this
+                // lifter cannot follow.
                 for reg in written_registers(&mnemonic, &ops) {
                     self.state.reg_values.remove(&reg);
                 }

@@ -341,9 +341,8 @@ fn decode_function(
 
 /// The library URI a function's owning class belongs to, when both are known.
 ///
-/// v3 keyed this on the owner *name* through a string map, so two classes with
-/// the same name in different libraries collided and whichever was seen first
-/// won. Typed ids remove the question.
+/// Resolved through typed ids, because two classes in different libraries can
+/// share a name.
 fn function_library_uri<'a>(model: &'a ProgramModel, func: &Function) -> Option<&'a str> {
     model.owner_library_uri(func)
 }
@@ -453,10 +452,8 @@ fn deep_link_signal_score(text: &str) -> i32 {
 /// How strongly one host-derived hint argues that its address is worth
 /// disassembling first.
 ///
-/// Scored from the hint's typed kind and origin. v3 read the same signal out of
-/// a `decoded_kind` string and a `value` prefix on a synthetic pool entry, which
-/// meant any producer that wrote `"BootMainCandidate"` into a pool slot could
-/// set analysis priority. A hint cannot be produced by an adapter at all.
+/// Reads only the hint. Pool selectors, which an adapter authors, also affect
+/// priority; `pool_selector_signal_score` scores those.
 fn hint_signal_score(hint: &Hint) -> i32 {
     let mut score = match (hint.kind, hint.origin) {
         (HintKind::BootMain, HintOrigin::AndroidManifest) => 5400,
@@ -1002,9 +999,8 @@ fn function_priority(
     };
     let mut score = 0i32;
     let mut components = Vec::new();
-    // An unrecovered name scores as an empty string rather than as a
-    // stand-in: `sub_1000` used to earn a generic-name penalty *and* look like
-    // a name, and neither was true.
+    // An unrecovered name scores as an empty string: a stand-in such as
+    // `sub_1000` would earn a generic-name penalty for a name nobody recovered.
     let name_lower = member_name_lower(func);
     let owner_lower = model.owner_name(func).unwrap_or("").to_ascii_lowercase();
     let mut library_kind = PriorityLibraryKind::Unknown;
@@ -1999,8 +1995,8 @@ mod tests {
         );
     }
 
-    /// Capstone stops at a word it cannot decode unless it is told to skip it.
-    /// Everything after that word used to be missing from the function.
+    /// Capstone stops at a word it cannot decode unless it is told to skip it,
+    /// which would lose the rest of the function.
     #[test]
     fn an_undecodable_word_is_kept_as_data_and_decoding_goes_on() {
         let out = annotations_for_words(

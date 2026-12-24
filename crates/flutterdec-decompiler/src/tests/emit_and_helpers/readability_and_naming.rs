@@ -1218,9 +1218,8 @@ fn preserves_flutter_class_and_method_tokens_with_underscores() {
 }
 
 
-/// A resolved pool slot is a known string wherever it is used, not only where it
-/// happens to land in a call argument. Assignments, comparisons and returns used to
-/// print the bare `pool[N]` even with the value in hand.
+/// A resolved pool slot is a known string wherever it is used, not only where
+/// it happens to land in a call argument.
 #[test]
 fn pool_values_render_as_literals_outside_call_arguments() {
     let ir = FunctionIr {
@@ -1434,11 +1433,9 @@ fn preserves_package_owner_and_method_tokens_with_underscores() {
 
 /// A string in an argument register is what the call passes, not what it calls.
 ///
-/// Every value below is a selector-shaped name, and every one of them used to
-/// rename the unnamed direct call it was passed to, printing a
-/// `framework:`/`stdlib:`/`runtime:` path where the instruction stream only
-/// shows `bl #<address>`. The recovered name stays, and nothing claims what the
-/// callee is.
+/// Every value below is a selector-shaped name passed to an unnamed direct
+/// call. The instruction stream only shows `bl #<address>`, so the recovered
+/// name stays and nothing claims what the callee is.
 #[test]
 fn does_not_name_a_direct_call_from_a_selector_like_pool_string() {
     let cases: &[(u64, &str, u64, &str)] = &[
@@ -1532,10 +1529,8 @@ fn rename_order_is_total_regardless_of_map_iteration_order() {
 /// `resultTmpN` claims the local was assigned from a call result, so a `t`-prefixed
 /// value that is not a numbered call temporary must not earn that name.
 ///
-/// The selector used to be a `"{id} = t"` prefix test, which matched
-/// `thread.f104.f1968` and `true` - both ubiquitous in real output - so the one name
-/// kept on the grounds that it states an observed source was not enforcing it. Both
-/// negative cases here are drawn from a real corpus.
+/// `thread.f104.f1968` and `true` both start with `t` and are ubiquitous in
+/// real output, so a prefix test is not enough.
 #[test]
 fn a_t_prefixed_value_that_is_not_a_call_result_is_not_named_result_tmp() {
     let ir = FunctionIr {

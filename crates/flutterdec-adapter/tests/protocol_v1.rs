@@ -184,9 +184,9 @@ fn unsupported_majors_are_rejected_on_both_documents() {
     );
 }
 
-/// The old adapter interface was a pile of CLI flags: `--vm-data`, `--out`, and
-/// a bare JSON blob with no version, no digests, and no identity. Feeding that
-/// shape in has to fail, or "the adapter ran" would keep meaning "some process
+/// The legacy adapter interface is a pile of CLI flags: `--vm-data`, `--out`,
+/// and a bare JSON blob with no version, no digests, and no identity. Feeding
+/// that shape in has to fail, or "the adapter ran" would mean "some process
 /// wrote some JSON".
 #[test]
 fn the_legacy_cli_shape_cannot_satisfy_the_protocol() {

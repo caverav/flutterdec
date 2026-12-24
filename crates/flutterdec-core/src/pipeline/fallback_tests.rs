@@ -158,8 +158,8 @@ fn only_a_dart_frame_push_after_terminating_code_starts_a_candidate() {
         "the push rule admitted or dropped a start"
     );
 
-    // The three `bl` words that satisfied the old register-only matcher on
-    // LocalSend 1.17.0 are calls, not frame pushes.
+    // These `bl` words from LocalSend 1.17.0 are calls, not frame pushes, but a
+    // matcher that checks only the register fields accepts them.
     for word in [0x941b_7bfd, 0x9405_fbfd, 0x97f2_fbfd] {
         assert!(
             !is_frame_prologue(word),

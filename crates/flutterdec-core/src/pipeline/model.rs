@@ -423,11 +423,10 @@ fn load_program(
         Ok(selection) => selection,
         Err(error) => return recover_or_refuse(bundle, backend, error, None),
     };
-    // A pinned backend is part of what the record must authorize, and it is
-    // checked here rather than left to the adapter. Handing `serwalker` to the
-    // reference producer, or `r2flutter` to Serwalker, used to spawn a process
-    // whose only possible answer was a refusal, reported as an adapter failure
-    // rather than as the compatibility fact it is.
+    // A pinned backend is part of what the record must authorize. It is checked
+    // here rather than left to the adapter, whose only possible answer is a
+    // refusal, reported as an adapter failure rather than as the compatibility
+    // fact it is.
     if pins_external_backend(backend) && !record_serves(selection.record(), backend) {
         let record = selection.record();
         return Err(pinned_backend_refused(

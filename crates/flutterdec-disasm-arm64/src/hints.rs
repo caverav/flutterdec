@@ -6,12 +6,11 @@
 //! for deciding what to disassemble first, and none of it is a fact about the
 //! snapshot's `ObjectPool`.
 //!
-//! The previous design wrote these into `ProgramModel::object_pool` with
-//! `index = object_pool.len()`, which put derived guesses in the same index
-//! space as hardware pool slots and grew that space on every enrichment pass.
-//! A hint lives here instead: it has its own record type, it always names where
-//! it came from and how strongly, and it cannot collide with, overwrite, or be
-//! mistaken for anything the adapter authored.
+//! Storing them in `ProgramModel::object_pool` would put derived guesses in the
+//! same index space as hardware pool slots. A hint lives here instead: it has
+//! its own record type, it always names where it came from and how strongly,
+//! and it cannot collide with, overwrite, or be mistaken for anything the
+//! adapter authored.
 
 use std::collections::BTreeSet;
 

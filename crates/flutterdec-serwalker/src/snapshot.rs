@@ -302,15 +302,6 @@ impl DataSnapshot {
             None => select_data_profile(&self.version_hash, &features)?,
         };
         self.data_profile = data_profile;
-        /*
-        if !self
-            .features
-            .split_ascii_whitespace()
-            .any(|feature| feature == "compressed-pointers")
-        {
-            anyhow::bail!("Serwalker currently requires a compressed-pointers snapshot");
-        }
-        */
 
         self.num_base_objects = stream.read_unsigned()?;
         self.num_objects = stream.read_unsigned()?;
@@ -360,7 +351,8 @@ impl DataSnapshot {
             cluster.set_snapshot_scope(self.scope);
             cluster.read_alloc(&mut curr_ref_id, stream, &self.data_profile)?;
 
-            // Composite key exactly as suggested to PR reviewer
+            // One CID can have separate canonical and immutable clusters, so
+            // the CID alone is not a unique key.
             let key = read_cid << 2
                 | ((decoded_tags.is_canonical() as u32) << 1)
                 | (decoded_tags.is_immutable() as u32);

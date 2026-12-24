@@ -609,9 +609,8 @@ fn declines_irreducible_control_flow_and_still_emits() {
     );
 }
 
-/// A value defined in an arm that returns must not be referenced after it.
-/// Emitting each block once removes the per-path duplication that used to hide
-/// this, so each arm has to start from the state at the branch.
+/// A value defined in an arm that returns must not be referenced after it, so
+/// each arm has to start from the state at the branch.
 #[test]
 fn an_arm_that_returns_does_not_leak_its_values() {
     let call = |va: u64, target: u64| LlirInstr {
@@ -779,9 +778,6 @@ fn declines_to_repeat_a_shared_region_over_budget() {
     );
 }
 
-/// A ten-block shared tail used to exceed the old eight-block ceiling. The
-/// expanded limit must structure it, while the separate over-budget test keeps
-/// the ceiling real.
 #[test]
 fn repeats_a_shared_region_within_expanded_budget() {
     let mut blocks = vec![

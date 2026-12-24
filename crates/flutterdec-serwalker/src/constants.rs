@@ -256,19 +256,3 @@ macro_rules! FFI_TYPES_LIST {
         }
     };
 }
-
-/*
-
-
-pub const NUM_BASE_OBJECTS_SZ: usize = size_of::<u64>();
-pub const NUM_OBJECTS_SZ: usize = size_of::<u64>();
-pub const NUM_CLUSTERS_SZ: usize = size_of::<u64>();
-
-pub const INSTR_TABLE_LEN_SZ: usize = size_of::<u64>();
-pub const INSTR_TABLE_OFFSET_SZ: usize = size_of::<u64>();
-
-pub const CLUSTER_TAGS_SZ: usize = size_of::<u32>();
-pub const CLUSTER_OBJ_COUNT_SZ: usize = size_of::<u64>();
-
-pub const OBJECT_STORE_ENTRY_SIZE: usize = size_of::<u64>();
-*/

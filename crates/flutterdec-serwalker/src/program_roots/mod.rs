@@ -26,8 +26,6 @@ pub fn parse_field_table(stream: &mut Stream) -> anyhow::Result<FieldTable> {
         )
     })?;
 
-    // field_table.field_refs = Vec::with_capacity(table_length as usize); // passed the try_into above, safe to raw cast
-
     for _ in 0..table_length {
         let refid = stream.read_ref_id()?;
         field_table.field_refs.push(refid);

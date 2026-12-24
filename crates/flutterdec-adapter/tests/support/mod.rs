@@ -159,8 +159,7 @@ pub fn maximal_model() -> ProgramModel {
                 owner: Some(ClassId(2)),
                 code_id: CodeId(1),
             },
-            // A code range with no name: exactly the case v3 could not express
-            // without inventing one.
+            // A code range with no name, which must not need an invented one.
             Function {
                 id: FunctionId(2),
                 name: None,
@@ -247,9 +246,6 @@ pub fn maximal_model() -> ProgramModel {
 }
 
 /// The model a producer must emit when it recovered nothing.
-///
-/// This is the shape v3 had no way to write: no libraries, no classes, no
-/// functions, no pool, and a stated reason for each.
 pub fn unavailable_model() -> ProgramModel {
     let mut model = maximal_model();
     model.capabilities = Capabilities::all_unavailable();

@@ -44,9 +44,8 @@ pub struct HostSelectedContext {
 /// Values no recovered name, library URI or selector can take, so a model that
 /// writes one has filled in a field it did not recover.
 ///
-/// A model must leave an unknown name absent. Writing a sentinel into a required
-/// field is how v3 turned "no name" into a name, and every consumer downstream
-/// then treated it as one.
+/// A model must leave an unknown name absent. A sentinel in the field is a name
+/// to every consumer downstream.
 ///
 /// The list holds only what no Dart program produces. Words such as `unknown`,
 /// `none`, `TODO` or `unnamed` are valid identifiers, and the AOT obfuscator

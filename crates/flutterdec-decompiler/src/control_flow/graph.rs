@@ -301,12 +301,12 @@ impl<'a> FuncEmitter<'a> {
                         // predecessor that left it unbound counts against that:
                         // its address is unknown, so no address can be shown to
                         // be the one every path holds. Picking one
-                        // predecessor's value, as the first binding found used to,
-                        // is a claim no path supports when they differ: an arm
-                        // that pushed call arguments leaves x15 a frame lower, and
-                        // naming a slot from the wrong one is a wrong address,
-                        // not a missing one. Withholding the name degrades to
-                        // `reg15`, which is honest.
+                        // predecessor's value is a claim no path supports when
+                        // they differ: an arm that pushed call arguments leaves
+                        // x15 a frame lower, and naming a slot from the wrong
+                        // one is a wrong address, not a missing one.
+                        // Withholding the name degrades to `reg15`, which is
+                        // honest.
                         let all_listed =
                             block_predecessors.iter().all(|p| reachable.contains(p));
                         let mut known = block_predecessors
