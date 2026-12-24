@@ -5,11 +5,12 @@ use flutterdec_core::{
     available_adapters, error_category, run_decompile, run_diff, run_engine_fingerprint, run_info,
     run_symbol_map, AdapterBackend, DecompileAnalysisProfile, DecompileEngineOptionOverrides,
     DecompileEngineOptions, DecompileOptions, DiffOptions, EngineFingerprintOptions, FunctionScope,
-    FunctionTarget, OutputLayout, ProviderReport, SymbolMapOptions,
+    FunctionTarget, OutputLayout, ProviderReport, QualityGateFailed, QualityReport,
+    SymbolMapOptions,
 };
 use flutterdec_loader::layout::Layout;
 use flutterdec_loader::registry::CompatibilityRegistry;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Parser, Debug)]
@@ -34,6 +35,13 @@ Examples:
   flutterdec decompile ./sample.apk -o ./out
   flutterdec decompile ./sample.apk -o ./out --emit-asm --emit-ir
   flutterdec diff --old ./old.apk --new ./new.apk -o ./out-diff --json
+
+Exit status:
+  0  success
+  1  the command failed
+  2  invalid arguments
+  3  decompile wrote every artifact, but a quality gate failed
+  4  adapter list found an installed adapter that is missing or corrupt
 
 Full reference: https://github.com/caverav/flutterdec/blob/main/docs/cli-reference.md")]
 struct Cli {
@@ -81,6 +89,9 @@ struct DecompileCmd {
     /// Directory to write pseudocode, reports, and artifacts into
     #[arg(short = 'o', long = "out", value_name = "DIR")]
     out_dir: PathBuf,
+    /// Print the quality report as JSON instead of a plain-text summary
+    #[arg(long)]
+    json: bool,
 
     /// Source tree shape: one file per library, or one file per function
     #[arg(
@@ -521,26 +532,60 @@ struct AdapterCmd {
     subcommand: AdapterSubcommand,
 }
 
+impl Command {
+    fn prints_json(&self) -> bool {
+        match self {
+            Self::Info(cmd) => cmd.json,
+            Self::Decompile(cmd) => cmd.json,
+            Self::Diff(cmd) => cmd.json,
+            Self::EngineFingerprint(cmd) => cmd.json,
+            Self::MapSymbols(cmd) => cmd.json,
+            Self::Adapter(cmd) => match &cmd.subcommand {
+                AdapterSubcommand::Install(cmd) => cmd.json,
+                AdapterSubcommand::List(cmd) => cmd.json,
+            },
+        }
+    }
+}
+
+// `clap` exits 2 on invalid arguments, so no outcome of a command may use it.
+
+/// Exit status for a finished decompile whose measurements missed a gate.
+const QUALITY_GATE_FAILURE: u8 = 3;
 /// Exit status for a store whose content is broken rather than merely absent.
-const STORE_STATE_FAILURE: u8 = 2;
+const STORE_STATE_FAILURE: u8 = 4;
 
 fn main() -> ExitCode {
-    match run() {
+    let cli = Cli::parse();
+    let json = cli.command.prints_json();
+    match run(cli) {
         Ok(code) => code,
-        // Every failure carries a stable category alongside the message. The
-        // message is for a human and may be reworded; the category is what a
-        // script matches on to tell a timeout from a corrupt store.
         Err(err) if err.downcast_ref::<AlreadyReported>().is_some() => ExitCode::FAILURE,
         Err(err) => {
-            eprintln!("error: {err:#}");
-            eprintln!("error category: {}", error_category(&err));
+            print_failure(&err);
+            if json {
+                let failure = serde_json::json!({
+                    "error": {
+                        "category": error_category(&err),
+                        "message": format!("{err:#}"),
+                    }
+                });
+                println!("{failure:#}");
+            }
             ExitCode::FAILURE
         }
     }
 }
 
-fn run() -> Result<ExitCode> {
-    let cli = Cli::parse();
+/// Every failure carries a stable category alongside the message. The message
+/// is for a human and may be reworded; the category is what a script matches on
+/// to tell a timeout from a corrupt store.
+fn print_failure(err: &anyhow::Error) {
+    eprintln!("error: {err:#}");
+    eprintln!("error category: {}", error_category(err));
+}
+
+fn run(cli: Cli) -> Result<ExitCode> {
     // Resolved once, from the executable and the environment. Nothing below
     // this line may consult the current directory for a repository root: that
     // is what made a packaged binary behave differently per working directory.
@@ -548,7 +593,7 @@ fn run() -> Result<ExitCode> {
 
     match cli.command {
         Command::Info(cmd) => handle_info(&layout, cmd)?,
-        Command::Decompile(cmd) => handle_decompile(&layout, cmd)?,
+        Command::Decompile(cmd) => return handle_decompile(&layout, cmd),
         Command::Diff(cmd) => handle_diff(&layout, cmd)?,
         Command::EngineFingerprint(cmd) => handle_engine_fingerprint(cmd)?,
         Command::MapSymbols(cmd) => handle_map_symbols(&layout, cmd)?,
@@ -733,11 +778,47 @@ impl std::fmt::Display for AlreadyReported {
 
 impl std::error::Error for AlreadyReported {}
 
-fn handle_decompile(layout: &Layout, cmd: DecompileCmd) -> Result<()> {
+fn handle_decompile(layout: &Layout, cmd: DecompileCmd) -> Result<ExitCode> {
     let input = cmd.input.clone();
+    let json = cmd.json;
     let opt = build_decompile_options(cmd)?;
-    let quality = run_decompile(layout, &input, &opt)?;
-    println!("{}", serde_json::to_string_pretty(&quality)?);
+    match run_decompile(layout, &input, &opt) {
+        Ok(quality) => {
+            print_quality(&quality, &opt.out_dir, json)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => {
+            let Some(failed) = err.downcast_ref::<QualityGateFailed>() else {
+                return Err(err);
+            };
+            print_quality(&failed.report, &opt.out_dir, json)?;
+            print_failure(&err);
+            Ok(ExitCode::from(QUALITY_GATE_FAILURE))
+        }
+    }
+}
+
+fn print_quality(quality: &QualityReport, out_dir: &Path, json: bool) -> Result<()> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(quality)?);
+        return Ok(());
+    }
+    println!(
+        "quality gates: {}",
+        if quality.passed { "passed" } else { "failed" }
+    );
+    println!("functions: {}", quality.function_count);
+    println!(
+        "disassembled functions: {}",
+        quality.disassembled_function_count
+    );
+    println!("disassembly ratio: {:.3}", quality.disassembly_ratio);
+    println!("indirect call ratio: {:.3}", quality.indirect_call_ratio);
+    println!("placeholder ifs: {}", quality.placeholder_ifs);
+    println!("unresolved control flow: {}", quality.unresolved_cf);
+    println!("index: {}", out_dir.join("index.json").display());
+    println!("report: {}", out_dir.join("report.json").display());
+    println!("quality: {}", out_dir.join("quality.json").display());
     Ok(())
 }
 

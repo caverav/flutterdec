@@ -168,7 +168,7 @@ failed install leaves nothing behind.
 | `incompatible` | no artifact variant, or no supported protocol/model major, for this host |
 | `unavailable` | authorized by a record, not installed |
 
-`adapter list` exits 2 when any entry is `missing` or `corrupt`, so a broken store is an error rather
+`adapter list` exits 4 when any entry is `missing` or `corrupt`, so a broken store is an error rather
 than a line of output. Both commands take `--json`.
 
 ## First Use
@@ -394,15 +394,12 @@ Decompile quality checks are controlled by:
 - `--max-indirect-call-ratio`
 - `--min-disassembly-ratio`
 
-Example for exploratory runs:
+A run that misses a gate still writes every artifact, prints its summary, and exits 3. The failure
+lists the limits that run measured. Pass those back to accept the current output while still failing
+if a later run gets worse:
 
 ```bash
-flutterdec decompile ./sample.apk -o ./out \
-  --max-functions 250 \
-  --max-placeholder-ifs 999999 \
-  --max-unresolved-cf 999999 \
-  --max-indirect-call-ratio 1.0 \
-  --min-disassembly-ratio 0.0
+flutterdec decompile ./sample.apk -o ./out --max-unresolved-cf 7
 ```
 
 ## Name Recovery With Symbols Of The App
