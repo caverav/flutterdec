@@ -223,7 +223,7 @@ fn format_quality_gate_failure_message(
     }
 
     out.push_str(
-        "artifacts were still written. to accept what this run measured, repeat the same command with these limits, which still fail if the output gets worse:\n",
+        "artifacts were still written. to accept what this run measured, repeat the same command with these limits in place of any it already sets, which still fail if the output gets worse:\n",
     );
     for gate in tripped_gates(report, opt) {
         let _ = writeln!(out, "  {}", gate.measured_limit);

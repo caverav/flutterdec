@@ -100,17 +100,15 @@ fn tripped_gates(report: &QualityReport, opt: &DecompileOptions) -> Vec<TrippedG
         });
     }
     if report.indirect_call_ratio > opt.max_indirect_call_ratio {
-        let limit = (report.indirect_call_ratio * 1000.0).ceil() / 1000.0;
         tripped.push(TrippedGate {
             reason: "indirect call ratio exceeded threshold",
-            measured_limit: format!("--max-indirect-call-ratio {limit:.3}"),
+            measured_limit: format!("--max-indirect-call-ratio {}", report.indirect_call_ratio),
         });
     }
     if report.disassembly_ratio < opt.min_disassembly_ratio {
-        let limit = (report.disassembly_ratio * 1000.0).floor() / 1000.0;
         tripped.push(TrippedGate {
             reason: "disassembly ratio below threshold",
-            measured_limit: format!("--min-disassembly-ratio {limit:.3}"),
+            measured_limit: format!("--min-disassembly-ratio {}", report.disassembly_ratio),
         });
     }
     tripped
