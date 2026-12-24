@@ -120,6 +120,13 @@ pub(super) fn init_state() -> LiftState {
 }
 
 pub(super) fn cond_from_cmp(branch: &str, cmp: &Comparison) -> Option<String> {
+    // After an `fcmp` with a NaN operand these hold, and no Dart operator but `!=` does.
+    if matches!(cmp.kind, ComparisonKind::Floats)
+        && matches!(branch, "b.lt" | "b.le" | "b.hi" | "b.hs")
+    {
+        let opposite = invert_cond(branch.strip_prefix("b.")?)?;
+        return cond_from_cmp(&format!("b.{opposite}"), cmp).map(|cond| format!("!({cond})"));
+    }
     let (op, unsigned) = match branch {
         "b.eq" => ("==", None),
         "b.ne" => ("!=", None),

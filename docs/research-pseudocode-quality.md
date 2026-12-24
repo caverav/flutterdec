@@ -856,10 +856,7 @@ Conditions are what the structurer branches on, so this fed the region analysis
 as well as the text. `tst`, `cmn`, `ands`, `adds`, `subs` and `fcmp` are now
 modelled, and any unmodelled flag writer clears `last_cmp` so the condition
 degrades to `flags.b_<cc>`. `placeholder_ifs` therefore rises, 278 to 612 and
-297 to 442: a plausible fabrication became an honest placeholder. `fcmp` carries
-one imprecision worth naming, since everything else here is exact: a NaN operand
-leaves the comparison unordered, so `b.gt` and `b.le` after it are not exact
-negations.
+297 to 442: a plausible fabrication became an honest placeholder.
 
 ### What the bools are
 

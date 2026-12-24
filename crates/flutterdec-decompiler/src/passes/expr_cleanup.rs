@@ -324,7 +324,7 @@ impl<'a> FuncEmitter<'a> {
         String::from_utf8(out).unwrap_or_else(|_| input.to_string())
     }
 
-    /// The negation of a parenthesised `==`, `!=` or unsigned comparison. `None`
+    /// The negation of a parenthesised `==`, `!=`, unsigned comparison or `!(...)`. `None`
     /// when the comparison is only part of an operand, since flipping it there
     /// negates something else, and for `<`, `<=`, `>` and `>=`: their operands may
     /// be doubles, and `!(a < b)` holds for a NaN where `a >= b` does not.
@@ -332,6 +332,11 @@ impl<'a> FuncEmitter<'a> {
         let inner = Self::strip_outer_parens_once(wrapped)?;
         if let Some(opposite) = Self::opposite_comparison(inner) {
             return Some(format!("({opposite})"));
+        }
+        if let Some(negated) = inner.strip_prefix('!') {
+            if Self::strip_outer_parens_once(negated).is_some() {
+                return Some(negated.to_string());
+            }
         }
         if let Some(name_len) = inner.find('(') {
             let (name, operands) = inner.split_at(name_len);
