@@ -815,13 +815,12 @@ fn write_relative(root: &Path, relative: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Run `write` over `items` on every core. Creating tens of thousands of small
-/// files is mostly time spent waiting in `open`, one file at a time.
+/// Parallel because creating tens of thousands of small files one at a time is
+/// mostly time spent waiting in `open`.
 ///
 /// Items must not share an output path, which `plan_layout` guarantees by keeping
 /// entry paths unique ignoring case. Chunks are joined in order, so the error
-/// returned is the one for the earliest failing item. A chunk whose thread cannot
-/// be created is written on the calling thread.
+/// returned is the one for the earliest failing item.
 fn write_in_parallel<T: Sync>(
     items: &[T],
     write: impl Fn(&T) -> Result<()> + Sync,
