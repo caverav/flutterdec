@@ -134,6 +134,7 @@ Readability wins over low level fidelity when there is a tradeoff. For example:
 - normalize raw tokens into stable placeholders
 - simplify noisy arithmetic forms into cleaner constants and offsets when safe
 - write unsigned comparisons as calls such as `unsignedLess(a, b)`, because Dart's operators are signed
+- write double comparisons that a NaN also satisfies as the negated opposite, such as `!(a > b)`
 - render functions the structurer declines as a flat listing of every reachable block, once each, with L<n>: labels and gotos, instead of summarizing paths or inventing fallback returns
 - avoid synthetic "alternative path" branches that duplicate control flow noise
 - label indirect call targets with semantic placeholders instead of raw register names

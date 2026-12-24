@@ -742,8 +742,6 @@ impl<'a> FuncEmitter<'a> {
             // `b.<cc>` or `csel` after it renders the *previous* comparison as
             // its condition, and conditions are what the structurer branches
             // on.
-            // After an `fcmp` with a NaN operand, `lt`, `le`, `hi` and `hs`
-            // hold, and the Dart operators they are written as do not.
             "cmp" | "fcmp" if ops.len() >= 2 => {
                 let lhs = self.operand_expr(&ops[0]);
                 let rhs = self.shifted_operand_expr(&ops, 1);

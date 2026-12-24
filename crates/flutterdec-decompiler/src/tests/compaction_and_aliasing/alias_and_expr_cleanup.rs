@@ -163,6 +163,11 @@ fn a_negated_comparison_becomes_its_opposite() {
             "if (!(unsignedGreaterOrEqual(t1, t2))) {",
             "if (unsignedLess(t1, t2)) {",
         ),
+        ("if (!(!(d0 > d1))) {", "if (d0 > d1) {"),
+        (
+            "if ((t1) && (!((!(d0 > d1))))) {",
+            "if ((t1) && (((d0 > d1)))) {",
+        ),
         (
             "if (!(unsignedLess(t1, t2) == t3)) {",
             "if (unsignedLess(t1, t2) != t3) {",
@@ -183,6 +188,7 @@ fn a_negation_without_an_exact_opposite_is_kept() {
         "if (!(d0 < d1)) {",
         "if (!(t1 >= t2)) {",
         "if (!(flags.b_vs)) {",
+        "if (!(!(d0 > d1) || !(d2 > d3))) {",
         "if (!(unsignedLess(t1, t2) || unsignedLess(t3, t4))) {",
         r#"t1 = "!((a) == b)";"#,
     ] {

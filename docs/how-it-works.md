@@ -765,6 +765,7 @@ The decompiler has two layers:
 - comparison tracking for condition reconstruction:
   - `cmn x, #n` is how a comparison with a negative constant is encoded, so it is written as one: `x == -1`
   - `<`, `<=`, `>` and `>=` between integers are signed, as in Dart; an unsigned comparison is written `unsignedLess(a, b)`, `unsignedLessOrEqual(a, b)`, `unsignedGreater(a, b)` or `unsignedGreaterOrEqual(a, b)`, because a range check such as `x - 0x3b <= 1`, read as signed, would also hold for every `x` below `0x3b`
+  - after `fcmp`, `lt`, `le`, `hi` and `hs` also hold when an operand is a NaN, and `<`, `<=`, `>` and `>=` do not, so they are written as the negated opposite: `b.le` is `!(a > b)`
 - basic memory and local handling
 - call emission for direct and indirect targets
 
@@ -829,7 +830,7 @@ Recent readability features include:
 - terminal tail pruning:
   - statements after `return`, `continue`, or `break` in the same block are removed until block close
 - negated comparison normalization:
-  - `!(a != b)` to `(a == b)`, `!(a == b)` to `(a != b)`, and `!(unsignedLess(a, b))` to `unsignedGreaterOrEqual(a, b)` and the like, only when the comparison is the whole negated expression
+  - `!(a != b)` to `(a == b)`, `!(a == b)` to `(a != b)`, and `!(unsignedLess(a, b))` to `unsignedGreaterOrEqual(a, b)` and the like, and `!(!(a > b))` to `(a > b)`, only when the comparison is the whole negated expression
   - `!(a < b)` stays: for doubles it also holds when one of them is a NaN, and `a >= b` does not
 - condition wrapper cleanup:
   - `if (((x == y))) {` to `if (x == y) {`
