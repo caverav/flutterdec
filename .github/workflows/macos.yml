@@ -1,0 +1,52 @@
+name: macOS
+
+# Not on pull requests or pushes: GitHub often assigns no macOS runner, and that
+# fails the run even with `continue-on-error`.
+on:
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  macos:
+    name: macOS Checks
+    runs-on: macos-latest
+    env:
+      FLUTTERDEC_PROFILES_DIR: ${{ github.workspace }}/data/serwalker_profiles
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v32
+
+      - name: Enable Nix cache
+        uses: DeterminateSystems/magic-nix-cache-action@v15
+
+      - name: Validate flake
+        run: nix flake check
+
+      - name: Format
+        run: nix develop -c cargo fmt --all --check
+
+      - name: Lint shell scripts
+        run: nix develop -c ./scripts/lint-shell.sh
+
+      - name: Clippy
+        run: nix develop -c cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run full test suite
+        run: ./scripts/test-suite.sh
+
+      - name: Build release CLI and bundled Serwalker
+        run: nix develop -c cargo build -p flutterdec-cli -p flutterdec-serwalker --release --bins --example bundle_registry
+
+      - name: Release layout smoke
+        run: nix develop -c ./scripts/release-layout-smoke.sh target/release/flutterdec

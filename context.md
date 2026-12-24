@@ -316,7 +316,7 @@ Python remains useful at the adapter boundary for faster version specific parser
 - use `nix develop` for a reproducible toolchain
 - run `cargo test` before and after changes
 - use `README.md` for user-facing quick usage and command flow, and `docs/development.md` for contributor/development workflows
-- CI now runs formatting, clippy, full workspace tests, and a release CLI build on both Linux and Darwin runners for PRs and on `main` pushes (`.github/workflows/ci.yml`)
+- CI now runs formatting, clippy, full workspace tests, and a release CLI build on Linux for PRs and on `main` pushes (`.github/workflows/ci.yml`); macOS runs the same checks weekly and on demand (`.github/workflows/macos.yml`)
 - CI also lint-checks repository shell scripts via `scripts/lint-shell.sh` to keep automation scripts maintainable
 - CI validates Nix project configuration with `nix flake check` before Rust checks
 - tag pushes (`v*`) trigger cross-platform release artifact builds and GitHub release publishing in `.github/workflows/release.yml`
