@@ -7,9 +7,9 @@
 //
 // Everything a snapshot parser would supply -- libraries, classes, the class
 // hierarchy, function names, the original entry function, and the ObjectPool
-// index space -- stays `unavailable` with a diagnostic naming why. The
-// alternative is what v3 did: emit `package:app/main.dart`, `Global`, `main` and
-// an ordinal pool, and let every consumer downstream treat them as recovered.
+// index space -- stays `unavailable` with a diagnostic naming why. Filling
+// those in with stand-ins such as `Global` or `main` would let every consumer
+// downstream treat them as recovered.
 
 /// Why core recovered the program itself instead of running an adapter.
 ///

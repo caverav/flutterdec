@@ -29,8 +29,8 @@ pub(super) struct SelectorFallbackEntry {
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct CallFallbackSummary {
     pub(super) dynamic_call: usize,
-    /// Kept key name: counts `dispatchTarget(...)` calls whose target the lifter
-    /// never recorded, which is what `dispatch.invoke(...)` used to print.
+    /// Counts `dispatchTarget(...)` calls whose target the lifter never
+    /// recorded. The key name is part of the report format.
     pub(super) dispatch_invoke: usize,
     pub(super) dispatch_target_invoke: usize,
     pub(super) generic_invoke: usize,
@@ -194,9 +194,8 @@ fn normalize_bootflow_entries(entries: &mut Vec<BootflowDiscoveryEntry>) {
 
 /// Report the boot-flow hints the host derived, grouped by category.
 ///
-/// Reads [`ProgramHints`] and nothing else. v3 read this back out of the model's
-/// object pool, which meant the report could only describe what enrichment had
-/// already written into the adapter's own records.
+/// Reads [`ProgramHints`] and nothing else: the model's object pool holds only
+/// what the adapter authored.
 pub(super) fn collect_bootflow_discovery(hints: &ProgramHints) -> BootflowDiscoverySummary {
     let mut out = BootflowDiscoverySummary::default();
     // Two hint kinds can share a category: `EntryPoint` and `BootMain` both mean

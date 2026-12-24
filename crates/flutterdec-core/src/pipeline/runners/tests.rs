@@ -703,9 +703,8 @@
         );
     }
 
-    /// A function with no name is counted as unnamed, not as a placeholder-named
-    /// one. v3 could not express the difference, because every function had to
-    /// carry a name string.
+    /// A function with no name is counted as unnamed, not as a
+    /// placeholder-named one.
     #[test]
     fn counts_function_name_provenance_including_unnamed() {
         let functions = vec![
@@ -1492,8 +1491,7 @@
                 fun(5, named("fromEnvironment"), Some(1), 0x1800, 4),
                 fun(2, named("setState"), Some(2), 0x2000, 4),
                 fun(3, named("layout"), Some(3), 0x3000, 4),
-                // No name at all: there is nothing to canonicalize, which is the
-                // case v3 expressed as the fabricated name `sub_1234`.
+                // No name at all: there is nothing to canonicalize.
                 fun(4, None, Some(2), 0x4000, 4),
             ],
             ordinal_pool(Vec::new()),
@@ -2220,9 +2218,9 @@
         assert_enrichment_preserves(&model, &host);
     }
 
-    /// Manifest enrichment produces hints and leaves the model alone. In v3 this
-    /// pushed synthetic `ObjectPoolEntry` records at `index = object_pool.len()`,
-    /// which both invented pool slots and grew the pool index space.
+    /// Manifest enrichment produces hints and leaves the model alone: pushing
+    /// records into the object pool would invent slots and grow its index
+    /// space.
     #[test]
     fn manifest_enrichment_produces_hints_and_leaves_the_model_untouched() {
         let model = test_model(
@@ -2311,9 +2309,9 @@
         assert!(!cfg.apk_startup_analysis);
     }
 
-    /// Pool semantic metadata now comes from the function an entry points at,
-    /// plus host hints. v3 read `owner_class`/`library_uri` off the pool entry
-    /// itself, which let a producer attach any class to any slot.
+    /// Pool semantic metadata comes from the function an entry points at, plus
+    /// host hints. Reading an owner off the pool entry itself would let a
+    /// producer attach any class to any slot.
     #[test]
     fn builds_pool_semantic_hints_from_the_function_an_entry_points_at() {
         let model = test_model(

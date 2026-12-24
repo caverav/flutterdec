@@ -3,9 +3,8 @@
 // These predicates say what a selector *looks* like. They do not say what it
 // is, and nothing here writes into the adapter's model: the callers turn a
 // match into a [`Hint`], which lives in its own record space with its own
-// provenance. The previous version of this file appended synthetic
-// `ObjectPoolEntry` records at `index = object_pool.len()`, which is how
-// derived guesses ended up sharing an index space with hardware pool slots.
+// provenance, so a derived guess never shares an index space with hardware pool
+// slots.
 use flutterdec_disasm_arm64::Hint;
 
 fn normalize_method_selector(name: &str) -> String {

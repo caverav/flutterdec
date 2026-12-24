@@ -280,9 +280,7 @@ pub struct InfoOutput {
     /// Which containment controls were established for the adapter child, as
     /// the child itself reported them. Absent when no adapter ran.
     pub adapter_containment: Option<ContainmentReport>,
-    /// Whether the snapshot identity came out of a real header. Replaces the v3
-    /// "does the adapter agree about the hash" check, which compared a host fact
-    /// against a string the adapter chose.
+    /// Whether the snapshot identity came out of a real header.
     pub snapshot_identity_is_exact: Option<bool>,
     /// Why no adapter was selected, when the identity gate refused the snapshot.
     ///
@@ -290,8 +288,7 @@ pub struct InfoOutput {
     /// resolved, and no adapter ran.
     pub identity_rejection: Option<String>,
     /// An adapter that was authorized, ran, and failed. Reported rather than
-    /// swallowed: `info` used to drop this on the floor and print a report that
-    /// looked like a snapshot with nothing in it.
+    /// swallowed, so the report cannot pass for a snapshot with nothing in it.
     pub adapter_error: Option<String>,
     /// The stable category of `adapter_error`.
     pub adapter_error_category: Option<String>,
@@ -318,10 +315,9 @@ pub struct PackageCount {
 /// Everything an operator needs to know about who produced a model.
 ///
 /// One struct rather than one set of fields per command, because `info`,
-/// `decompile` and each side of a `diff` all have to answer the same questions
-/// and used to answer them in three different shapes. Every field here is a
-/// host fact or a protocol fact; none of it is read out of a filename or a
-/// substring of adapter output.
+/// `decompile` and each side of a `diff` all have to answer the same questions.
+/// Every field here is a host fact or a protocol fact; none of it is read out
+/// of a filename or a substring of adapter output.
 #[derive(Debug, Clone, Serialize)]
 pub struct ProviderReport {
     /// What the operator asked for.

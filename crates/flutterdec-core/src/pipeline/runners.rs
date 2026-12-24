@@ -86,9 +86,8 @@ impl FunctionScopeStats {
 
 /// How the model's function names were recovered, counted.
 ///
-/// `unnamed` replaces v3's `placeholder`: a function with no name is now a
-/// distinct, countable state instead of one carrying `sub_1234` and a
-/// `name_kind` claiming that was a placeholder.
+/// `unnamed` is its own state: a function with no name is not one with a
+/// placeholder name.
 #[derive(Debug, Default, Clone, Copy)]
 struct FunctionNameProvenanceStats {
     exact: usize,
@@ -1393,8 +1392,8 @@ pub fn run_decompile(
     };
 
     // Target architecture is a header fact the loader owns, and the model was
-    // already checked against it. v3 read `arch` off the adapter's own output,
-    // which meant an adapter could declare itself arm64.
+    // already checked against it. It is not read from the adapter's output,
+    // which would let an adapter declare itself arm64.
     if !matches!(
         bundle.identity.target_arch,
         flutterdec_loader::identity::TargetArch::Arm64
