@@ -845,6 +845,7 @@ IMPLEMENT_CUSTOM_PROFILED_CLUSTER!(
     |cluster, stream, profile, recipe| {
         cluster.non_deferred_obj_count = stream.read_unsigned()?;
         for _ in 0..cluster.non_deferred_obj_count {
+            // for normal code objects
             let mut code = Box::<Code>::default();
             execute_object_recipe(
                 code.as_mut(),
@@ -856,8 +857,9 @@ IMPLEMENT_CUSTOM_PROFILED_CLUSTER!(
             cluster.objs.push(code);
         }
 
-        cluster.deferred_obj_count = stream.read_unsigned()?;
+        cluster.deferred_obj_count = stream.read_unsigned()?; // number of deferred objs
         for _ in 0..cluster.deferred_obj_count {
+            // for deferred code objects
             let mut code = Box::<Code>::default();
             execute_object_recipe(
                 code.as_mut(),
@@ -872,7 +874,14 @@ IMPLEMENT_CUSTOM_PROFILED_CLUSTER!(
         cluster.obj_count = cluster.non_deferred_obj_count + cluster.deferred_obj_count;
     },
     |cluster, stream, profile, recipe| {
-        for idx in 0..cluster.non_deferred_obj_count {
+        // this is the ARM-64-specific offsets, in the future we must add the other architecture's offsets if we want to support them
+        // const MONOMORPHIC_ENTRY_OFFSET: usize = 8;
+        // const POLYMORPHIC_ENTRY_OFFSET: usize = 24;
+
+        for idx in 0..cluster.non_deferred_obj_count
+        // normal code objects
+        {
+            // --- ReadInstructions ---
             let payload_info = stream.read_unsigned()?;
             let has_monomorphic_entrypoint = (payload_info & 1) == 1;
             let unchecked_offset = payload_info >> 1;
@@ -884,21 +893,25 @@ IMPLEMENT_CUSTOM_PROFILED_CLUSTER!(
                 })?)
                 .ok_or_else(|| anyhow::anyhow!("Code cluster is missing object {idx}"))?;
 
-            // `u64::MAX` marks an entry `resolve_entrypoints` has not resolved
-            // yet. No non-deferred Code may keep it.
-            obj.entry_point = u64::MAX;
-            obj.monomorphic_entry_point = u64::MAX;
+            // unresolved before resolve_entrypoints
+            obj.entry_point = u64::MAX; // [[IMPORTANT]] WE USE u64::MAX to indicate an unresolved entry
+            obj.monomorphic_entry_point = u64::MAX; // so u64::MAX should NEVER be the final state for non-deferred Code objects
             obj.unchecked_entry_point = unchecked_offset;
             obj.monomorphic_unchecked_entry_point = unchecked_offset;
-            obj.has_monomorphic_entrypoint = has_monomorphic_entrypoint;
+            obj.has_monomorphic_entrypoint = has_monomorphic_entrypoint; // used to resolve monomorphic_unchecked_entry_pint
+                                                                         // --- ReadInstructions ---
 
-            // In FullAOT every Code uses the global object pool, so the
-            // snapshot stores no ObjectPool reference per Code.
+            // really important, in FullAOT all code objects use the
+            // global object pool, and DO NOT store a refid to any particular ObjectPool
+            // even though there are multiple other cases like this if we compare
+            // AOT vs JIT, this one is important enough to leave a piece of code
+            // reminding us of it
 
             obj.object_pool = 0;
 
-            // AOT snapshots keep stackmaps in the instruction table, not in the
-            // clustered stream.
+            // again, for AOT snapshots the stackmaps aren't written to the clustered
+            // stream, they are in the instruction tables along with the pc offset
+            // into the instruction image
             obj.compressed_stackmaps = 0;
             execute_object_recipe(
                 obj.as_mut(),
@@ -909,7 +922,10 @@ IMPLEMENT_CUSTOM_PROFILED_CLUSTER!(
             )?;
         }
 
-        for idx in cluster.non_deferred_obj_count..cluster.obj_count {
+        for idx in cluster.non_deferred_obj_count..cluster.obj_count
+        // deferred code objects
+        {
+            // No read instructions equivalent
             let obj = cluster
                 .objs
                 .get_mut(usize::try_from(idx).map_err(|_| {
@@ -917,8 +933,10 @@ IMPLEMENT_CUSTOM_PROFILED_CLUSTER!(
                 })?)
                 .ok_or_else(|| anyhow::anyhow!("Code cluster is missing object {idx}"))?;
 
-            // Deferred code is resolved at runtime by `ReadUnitSnapshot`, which
-            // is not supported here.
+            // always unresolved inside the current snapshot, these
+            // are resolved during runtime, at some point we would have to emulate the behavior of
+            // the Unit serialization/deserialization process, i.e ReadUnitSnapshot
+            // so for now, we do NOT support this
             obj.entry_point = u64::MAX;
             obj.monomorphic_entry_point = u64::MAX;
             obj.unchecked_entry_point = u64::MAX;
@@ -1055,6 +1073,10 @@ pub fn resolve_entrypoints(
                 0
             };
 
+            // these ok_or_else checks were added
+            // for robust error checking
+            // but really this should never happen in normal snapshots, as with many other checks
+
             let entry_point = payload_start
                 .checked_add(entry_offset)
                 .ok_or_else(|| anyhow::anyhow!("Code entry-point offset overflow"))?;
@@ -1082,6 +1104,7 @@ pub fn resolve_entrypoints(
             .map(|code| (code.entry_point, code.unchecked_entry_point))
             .collect::<Vec<_>>()
     } else {
+        // this should never happen in a normal Flutter-generated snapshot
         anyhow::ensure!(
             expected_non_deferred_code_count == 0,
             "snapshot declares non-deferred Code objects but has no Code cluster"
@@ -1424,10 +1447,11 @@ DECLARE_VARIABLE_LENGTH_CLUSTER!(CompressedStackMaps, CompressedStackMapsCluster
 IMPLEMENT_PROFILED_CLUSTER!(CompressedStackMaps, CompressedStackMapsCluster, false);
 
 DECLARE_VARIABLE_LENGTH_CLUSTER!(PcDescriptors, PcDescriptorsCluster);
+// its saved twice
 IMPLEMENT_PROFILED_CLUSTER!(PcDescriptors, PcDescriptorsCluster, false);
 
-// OneByteString and TwoByteString have their own clusters only without
-// compressed pointers.
+//DECLARE_VARIABLE_LENGTH_CLUSTER!(OneByteString, OneByteStringCluster); These only exist when NO COMPRESSED_POINTERS
+//DECLARE_VARIABLE_LENGTH_CLUSTER!(TwoByteString, TwoByteStringCluster);
 DECLARE_VARIABLE_LENGTH_CLUSTER!(_String, _StringCluster);
 IMPLEMENT_CUSTOM_PROFILED_CLUSTER!(
     // The String cluster does NOT use a recipe. I assume the String reading remains stable across snapshot versions.
@@ -1458,7 +1482,7 @@ IMPLEMENT_CUSTOM_PROFILED_CLUSTER!(
     },
     |cluster, stream, _profile, _recipe| {
         for obj in &mut cluster.objs {
-            let _encoded = stream.read_unsigned()?; // the fill section repeats the length from the alloc section
+            let _encoded = stream.read_unsigned()?; // why is this here twice? Huh?
             let mut code_units = Vec::with_capacity(obj.length as usize);
             match obj.string_type {
                 StrType::OneByte => {
@@ -1469,7 +1493,9 @@ IMPLEMENT_CUSTOM_PROFILED_CLUSTER!(
                     }
                 }
                 StrType::TwoByte => {
+                    // a TwoByteString has exactly `length` 16-bit code units
                     for _ in 0..obj.length {
+                        // read 2 bytes (little-endian)
                         let b1 = stream.read_byte()? as u16;
                         let b2 = stream.read_byte()? as u16;
                         let code_unit = b1 | (b2 << 8);
@@ -2176,8 +2202,8 @@ mod tests {
         );
     }
 
-    /// The payload is Latin-1, so bytes above 0x7F are ordinary characters and
-    /// not invalid UTF-8.
+    /// The payload is Latin-1, so bytes above 0x7F are ordinary characters.
+    /// Decoding them as UTF-8 would panic the whole parse.
     #[test]
     fn one_byte_strings_carry_latin1_payloads() {
         let input = [("caf\u{e9}", false), ("\u{ff}\u{80}", false)];

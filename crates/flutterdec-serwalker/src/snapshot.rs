@@ -395,6 +395,7 @@ impl DataSnapshot {
             for (index, class) in class_cluster.objs.iter().enumerate() {
                 if class.id == ClassKind::Illegal as i32 {
                     anyhow::bail!("class at cluster index {index} has an illegal CID");
+                    // should never happen
                 }
 
                 if let Some(previous_index) = class_table.insert(class.id, index) {

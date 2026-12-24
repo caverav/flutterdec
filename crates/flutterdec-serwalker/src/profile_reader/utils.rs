@@ -16,6 +16,7 @@ pub fn features_suffix(features: &[SnapshotFeatures]) -> String {
     for (idx, feature) in features.iter().enumerate() {
         match feature {
             SnapshotFeatures::CompressedPointers => feature_string += "compr",
+            // maybe add more in the future, for now, its just this
         }
 
         if idx == features.len() - 1 {
@@ -63,6 +64,7 @@ type ProfileFileData = (
     ClassTagKind,
 );
 
+// read the data_profile file and return an (ops, cid map, num predefined cids, inverse cid map) tuple
 pub(super) fn read_profile_file(file_name: &str) -> anyhow::Result<ProfileFileData> {
     let profile_file: Vec<u8>;
 
@@ -90,6 +92,7 @@ pub(super) fn read_profile_file(file_name: &str) -> anyhow::Result<ProfileFileDa
         }
         #[cfg(not(test))]
         {
+            // fallback #1 try reading the working directory
             profile_file = fs::read(file_name).with_context(|| {
                 format!("read data profile from current working directory: {file_name}")
             })?;

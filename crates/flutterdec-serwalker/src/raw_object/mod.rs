@@ -199,6 +199,7 @@ pub struct CompressedStackMaps {
 
 #[derive(Default)]
 pub struct PcDescriptors {
+    // not really
     pub length: u32,
     pub data: Vec<u8>,
     pub extra_properties: HashMap<String, PropType>,
@@ -341,6 +342,22 @@ pub struct TypeParameters {
     pub defaults: u32, // TypeArgumentsPtr
     pub extra_properties: HashMap<String, PropType>,
 }
+
+/*
+    No need to make two separate structs here. Better to just
+    have the _String class and add an enum field to determine
+    the number of bytes "StrType".
+
+#[derive(Default)]
+pub struct OneByteString {
+    // Fieldless class
+}
+
+#[derive(Default)]
+pub struct TwoByteString {
+    // Fieldless class
+}
+*/
 
 #[derive(Default)]
 pub enum StrType {

@@ -137,6 +137,7 @@ impl FromPropType for Vec<u8> {
 }
 
 impl FromPropType for Option<u64> {
+    // this is probably not needed
     fn from_prop_type(value: PropType) -> Result<Self> {
         Ok(Some(u64::from_prop_type(value)?))
     }

@@ -59,7 +59,9 @@ impl ObjectStore {
 }
 
 #[allow(dead_code)]
-pub(super) struct IsolateObjectStore {
+pub(super) struct IsolateObjectStore
+// small one, not too important, skip for now
+{
     dart_args_1: u32,         // ArrayPtr
     dart_args_2: u32,         // ArrayPtr
     resume_capabilities: u32, // GrowableObjectArrayPtr
