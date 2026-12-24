@@ -14,5 +14,5 @@ Describe what changed and why.
 - [ ] Atomic commits (`type(scope): description`)
 - [ ] Docs updated (`README.md`, `docs/*`, `context.md`) when behavior changed
 - [ ] No unrelated refactors mixed in
-- [ ] New comments explain why, not what (see `CONTRIBUTING.md`)
+- [ ] New comments follow the Comments section of `CONTRIBUTING.md`
 
