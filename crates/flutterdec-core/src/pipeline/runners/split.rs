@@ -155,7 +155,15 @@ fn branch_targets(ir: &flutterdec_ir::FunctionIr) -> HashSet<u64> {
     ir.blocks
         .iter()
         .flat_map(|b| b.instrs.iter())
-        .filter(|ins| matches!(ins.op, flutterdec_ir::IROp::Branch | flutterdec_ir::IROp::Jump))
+        .filter(|ins| {
+            matches!(
+                ins.op,
+                // The branch of a stack-overflow check is part of the check.
+                flutterdec_ir::IROp::Branch
+                    | flutterdec_ir::IROp::Jump
+                    | flutterdec_ir::IROp::RuntimeCheck
+            )
+        })
         .filter_map(|ins| parse_hex_suffix(&ins.target))
         .collect()
 }
@@ -329,6 +337,25 @@ mod tests {
         assert_eq!(out.len(), 1, "no split: {out:?}");
         assert_eq!(stats.rejected_branch_target, 1);
         assert_eq!(stats.functions_recovered, 0);
+    }
+
+    /// A function with no frame opens one to call the overflow handler.
+    #[test]
+    fn a_stack_overflow_path_is_not_a_function_entry() {
+        let mut record = two_functions();
+        record.entry_va = 0x0ffc;
+        record.size = 28;
+        record.instructions.splice(
+            0..2,
+            [
+                ins(0x0ffc, "ldr", "x16, [x26, #0x38]"),
+                ins(0x1000, "cmp", "x15, x16"),
+                ins(0x1004, "b.ls", "#0x100c"),
+            ],
+        );
+        let (out, stats) = split_inflated_records(vec![record]);
+        assert_eq!(out.len(), 1, "no split: {out:?}");
+        assert_eq!(stats.rejected_branch_target, 1);
     }
 
     /// Cutting above code the preceding piece still reaches would amputate a
