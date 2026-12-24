@@ -933,9 +933,9 @@ impl<'a> FuncEmitter<'a> {
             return Flow::Ends;
         };
 
-        for ins in &block.instrs {
+        for (at, ins) in block.instrs.iter().enumerate() {
             match ins.op {
-                IROp::Call => self.emit_call(&ins.target, ins.va, indent),
+                IROp::Call => self.emit_call(block, at, indent),
                 IROp::LoadPool => {
                     let ops = split_operands(&ins.src);
                     if let Some(dst) = ops.first().and_then(|o| canonical_reg(o)) {

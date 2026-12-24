@@ -1900,7 +1900,7 @@ fn a_block_with_no_successor_does_not_fall_into_the_next() {
     };
     let out = emit_pseudocode(&ir, &HashMap::new()).source;
     let lines: Vec<&str> = out.lines().map(str::trim).collect();
-    let at_call = lines.iter().position(|l| l.contains("fn_0x9005")).expect("call rendered");
+    let at_call = lines.iter().position(|l| *l == "fn_0x9005();").expect("call rendered");
     let at_label = lines.iter().position(|l| *l == "L4:").expect("block 4 labelled");
     assert!(
         lines[at_call + 1..at_label].iter().any(|l| l.starts_with("// no successor")),
@@ -1939,6 +1939,51 @@ fn a_structured_block_with_no_successor_says_so() {
     assert!(lines.contains(&"while (true) {"), "the function is structured:\n{out}");
     let at_call = lines.iter().position(|l| l.contains("fn_0x9005")).expect("call rendered");
     assert_eq!(lines[at_call + 1..at_call + 3], [NO_SUCCESSOR, "}"], "{out}");
+}
+
+/// Nothing receives the result of a call the path ends at, so no name is declared
+/// for it.
+#[test]
+fn a_call_that_never_returns_binds_no_result() {
+    let call = |va: u64, target: &str| LlirInstr {
+        va,
+        op: IROp::Call,
+        src: format!("bl {target}"),
+        target: target.to_string(),
+    };
+    let trap = LlirInstr {
+        va: 0x1008,
+        op: IROp::Trap,
+        src: "brk #0".to_string(),
+        target: String::new(),
+    };
+    let last_call = |tail: Vec<LlirInstr>, succs: Vec<usize>| {
+        let mut instrs = vec![call(0x1000, "#0x9001")];
+        instrs.extend(tail);
+        let ir = FunctionIr {
+            function_id: 1021,
+            name: "neverReturns".to_string(),
+            entry_va: 0x1000,
+            blocks: vec![
+                blk(0, 0x1000, instrs, succs),
+                blk(1, 0x2000, vec![ret(0x2000)], Vec::new()),
+            ],
+        };
+        let out = emit_pseudocode(&ir, &HashMap::new()).source;
+        assert!(out.contains("final t1 = fn_0x9001();"), "the first call returns:\n{out}");
+        let line = out.lines().find(|l| l.contains("0x9002") || l.contains("thread.f520"));
+        line.expect("call rendered").trim().to_string()
+    };
+    let thrown = || call(0x1004, "#0x9002");
+
+    assert_eq!(last_call(vec![thrown()], vec![]), "fn_0x9002();");
+    assert_eq!(last_call(vec![thrown(), trap.clone()], vec![]), "fn_0x9002();");
+    let indirect = vec![stmt(0x1004, "ldr x30, [x26, #0x208]"), call(0x1006, "x30"), trap];
+    assert_eq!(last_call(indirect, vec![]), "thread.f520(); // indirect via: dispatchTarget");
+    // Code after the call, in the next block or in this one, means it returns.
+    assert_eq!(last_call(vec![thrown()], vec![1]), "final t2 = fn_0x9002();");
+    let cut_short = vec![thrown(), stmt(0x1008, "str x5, [x15]")];
+    assert_eq!(last_call(cut_short, vec![]), "final t2 = fn_0x9002();");
 }
 
 /// The last block of a function cut short has no successor either, but the code

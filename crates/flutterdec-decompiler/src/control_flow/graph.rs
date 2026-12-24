@@ -348,9 +348,9 @@ impl<'a> FuncEmitter<'a> {
                 );
             }
             let mut terminated = false;
-            for ins in &block.instrs {
+            for (at, ins) in block.instrs.iter().enumerate() {
                 match ins.op {
-                    IROp::Call => self.emit_call(&ins.target, ins.va, 1),
+                    IROp::Call => self.emit_call(block, at, 1),
                     IROp::LoadPool => {
                         let ops = split_operands(&ins.src);
                         if let Some(dst) = ops.first().and_then(|o| canonical_reg(o)) {
