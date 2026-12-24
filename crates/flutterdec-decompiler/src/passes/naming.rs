@@ -287,8 +287,13 @@ impl<'a> FuncEmitter<'a> {
         typed_ids.extend(local_ids.clone());
         let inferred_types = Self::infer_declared_types_from_context(&self.lines, &typed_ids);
 
+        let code: Vec<&str> = self
+            .lines
+            .iter()
+            .map(|line| crate::code_before_annotation(line).trim())
+            .collect();
         for arg in &arg_ids {
-            let stats = Self::collect_ident_stats(&self.lines, arg);
+            let stats = Self::collect_ident_stats(&code, arg);
             let idx = arg.trim_start_matches("arg").parse::<usize>().unwrap_or(0);
             // `slot{idx}` and nothing more. The previous spelling named a
             // parameter from usage counts - index 0 became `receiver`, one field
@@ -327,7 +332,7 @@ impl<'a> FuncEmitter<'a> {
         let mut pool_i = 1usize;
         let mut tmp_i = 1usize;
         for local in &local_ids {
-            let stats = Self::collect_ident_stats(&self.lines, local);
+            let stats = Self::collect_ident_stats(&code, local);
             // A name may describe where a value came from. It may not assert
             // what the value *is*.
             //

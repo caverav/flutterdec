@@ -610,6 +610,26 @@ fn strip_join_annotation_span_removes_only_join_annotation() {
 }
 
 #[test]
+fn ident_stats_read_every_pattern_off_the_text_after_the_identifier() {
+    let code = [
+        "arg1.f8 = arg1.f16 + arg10.f8;",
+        "x = arg1 + arg1 << 2;",
+        "if (arg1 < 3 && arg1 == null) {",
+        "arg1 = pool[4];",
+        "if (y) arg1 = pool[4];",
+        "arg1 = (pool[1] + arg1 = ((pool[2]));",
+        "arg1 = t8;",
+        "arg1 = t8.f12;",
+        "arg1 = true;",
+    ];
+    let stats = FuncEmitter::collect_ident_stats(&code, "arg1");
+    assert_eq!(stats.field_access, 2);
+    assert_eq!(stats.arith_ops, 2);
+    assert_eq!(stats.pool_assign, 2, "counted once per line");
+    assert_eq!(stats.call_assign, 1);
+}
+
+#[test]
 fn code_before_annotation_hides_annotation_from_analysis_but_not_rewrites() {
     let line = "  sink(reg0 /* = arg3 | sp[-16] | (reg1 - 1) */);";
     assert_eq!(
