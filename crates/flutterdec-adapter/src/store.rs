@@ -1449,7 +1449,6 @@ mod tests {
         }
     }
 
-    /// A file with the right name is not an install.
     #[test]
     fn inspect_never_treats_existence_as_installation() {
         let fixture = default_fixture();

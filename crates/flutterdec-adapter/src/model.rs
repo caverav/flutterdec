@@ -754,10 +754,9 @@ impl ProgramModel {
         Some(self.library(class.library?)?.uri.as_str())
     }
 
-    /// The owning class's name, or `None` when no owner was recovered.
-    ///
-    /// `None` rather than a stand-in such as `"Global"`, which could not tell
-    /// "top level" from "we did not find out".
+    /// The owning class's name, or `None` when the function has no owner or the
+    /// owner was not recovered. The model does not tell those two apart, and a
+    /// stand-in such as `"Global"` would claim the first.
     pub fn owner_name(&self, function: &Function) -> Option<&str> {
         Some(self.class(function.owner?)?.name.as_str())
     }

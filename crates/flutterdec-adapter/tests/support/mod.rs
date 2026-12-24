@@ -246,9 +246,6 @@ pub fn maximal_model() -> ProgramModel {
 }
 
 /// The model a producer must emit when it recovered nothing.
-///
-/// No libraries, no classes, no functions, no pool, and a stated reason for
-/// each.
 pub fn unavailable_model() -> ProgramModel {
     let mut model = maximal_model();
     model.capabilities = Capabilities::all_unavailable();
