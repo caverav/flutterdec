@@ -769,12 +769,34 @@ impl<'a> FuncEmitter<'a> {
                     kind: ComparisonKind::Integers,
                 });
             }
+            // `cmp` takes no negative immediate: `cmp x0, #-1` is encoded as
+            // `cmn x0, #1`. Adding zero is not a comparison with zero, because
+            // it leaves the carry clear.
+            "cmn" if ops.len() >= 2 => {
+                let lhs = self.operand_expr(&ops[0]);
+                let added = self.shifted_operand_expr(&ops, 1);
+                let compared = parse_expr_int(&added)
+                    .filter(|n| *n != 0)
+                    .and_then(i64::checked_neg);
+                self.state.last_cmp = Some(match compared {
+                    Some(n) => Comparison {
+                        lhs,
+                        rhs: fmt_int(n),
+                        kind: ComparisonKind::Integers,
+                    },
+                    None => Comparison {
+                        lhs: format!("({lhs} + {added})"),
+                        rhs: "0".to_string(),
+                        kind: ComparisonKind::ResultWithZero,
+                    },
+                });
+            }
             // Mask tests. `tst` discards the result, `ands` keeps it, and both
             // compare it against zero: `tst x0, #1` is the Smi tag check. The
             // three-operand forms write a destination as well, so they must not
             // be flags-only: that would leave the stale value the fallback arm
             // exists to drop.
-            "tst" | "cmn" if ops.len() >= 2 => {
+            "tst" if ops.len() >= 2 => {
                 let a = self.operand_expr(&ops[0]);
                 // `StoreBarrier` (`compiler/assembler/assembler_arm64.cc`) ends
                 // its check with `tst(scratch, HEAP_BITS LSR #32)`, whose high
@@ -782,8 +804,7 @@ impl<'a> FuncEmitter<'a> {
                 // test against that half is the barrier check by construction
                 // and nothing else produces it. Naming the predicate leaves the
                 // operand visible while saying what the condition decides.
-                let barrier = mnemonic == "tst"
-                    && canonical_reg(&ops[1]).as_deref() == Some("x28")
+                let barrier = canonical_reg(&ops[1]).as_deref() == Some("x28")
                     && ops
                         .get(2)
                         .is_some_and(|m| m.trim().eq_ignore_ascii_case("lsr #32"));
@@ -791,8 +812,7 @@ impl<'a> FuncEmitter<'a> {
                     format!("needsWriteBarrier({a})")
                 } else {
                     let b = self.shifted_operand_expr(&ops, 1);
-                    let op = if mnemonic == "tst" { "&" } else { "+" };
-                    format!("({a} {op} {b})")
+                    format!("({a} & {b})")
                 };
                 self.state.last_cmp = Some(Comparison {
                     lhs,
