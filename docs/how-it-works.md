@@ -816,7 +816,7 @@ Recent readability features include:
 - terminating-branch else hoisting:
   - `if (cond) { return x; } else { body }` to `if (cond) { return x; } body`
 - nested guard merge:
-  - `if (a) { if (b) { body } }` to `if ((a) && (b)) { body }`
+  - `if (a) { if (b) { body } }` to `if ((a) && (b)) { body }`, unless the outer `if` has an `else`
 - continue-guard merge:
   - `if (c1) { continue; } if (c2) { continue; }` to `if ((c1) || (c2)) { continue; }`
 - comparator range compaction:
