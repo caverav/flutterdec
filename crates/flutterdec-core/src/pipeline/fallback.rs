@@ -94,6 +94,20 @@ fn decode_bl_target(pc: u64, word: u32) -> Option<u64> {
     pc.checked_add_signed(signed)
 }
 
+/// `b.<cond>`, `cbz`, `cbnz`, `tbz` or `tbnz`: where it goes when taken.
+fn decode_conditional_branch_target(pc: u64, word: u32) -> Option<u64> {
+    let width = if word >> 24 == 0x54 || word & 0x7E00_0000 == 0x3400_0000 {
+        19
+    } else if word & 0x7E00_0000 == 0x3600_0000 {
+        14
+    } else {
+        return None;
+    };
+    let unused = 32 - width;
+    let words = ((word >> 5) << unused) as i32 >> unused;
+    pc.checked_add_signed(i64::from(words) * 4)
+}
+
 /// `stp x29, x30, [x15, #imm]!`: the frame-record push every Dart function with
 /// a frame opens with. Dart AOT keeps its stack pointer in x15, not `sp`.
 ///
@@ -103,6 +117,10 @@ fn decode_bl_target(pc: u64, word: u32) -> Option<u64> {
 fn is_frame_prologue(word: u32) -> bool {
     word & 0xFFC0_7FFF == 0xA980_79FD
 }
+
+/// `ldr x30, [x15], #8`: what follows a call made without a frame, so that call
+/// returns and the code before it goes on.
+const POP_LINK_REGISTER: u32 = 0xF840_85FE;
 
 /// Whether control cannot fall through `word` into the next instruction, or it
 /// is a call. A real frame push follows one of these; a push elsewhere is a
@@ -125,33 +143,50 @@ fn recover_code_candidates(instr: &[u8], base_va: u64) -> Vec<Code> {
         return Vec::new();
     };
     let in_region = |va: u64| va >= base_va && va < end_va && (va - base_va).is_multiple_of(4);
+    let words = || {
+        let chunks = instr.as_chunks::<4>().0.iter();
+        chunks.zip(0u64..).map(|(chunk, index)| (base_va + index * 4, u32::from_le_bytes(*chunk)))
+    };
 
     let mut starts: BTreeSet<u64> = BTreeSet::new();
-    let mut call_targets: BTreeSet<u64> = BTreeSet::new();
-    let mut previous: Option<u32> = None;
-    for (index, chunk) in instr.as_chunks::<4>().0.iter().enumerate() {
-        let word = u32::from_le_bytes(*chunk);
-        let pc = base_va + (index as u64 * 4);
-        if let Some(target) = decode_bl_target(pc, word) {
-            if in_region(target) {
-                call_targets.insert(target);
-            }
-        }
-        // A push opens a function only where the previous instruction cannot
-        // fall into it. The first word of the region has no predecessor here
-        // and counts.
-        if is_frame_prologue(word) && previous.is_none_or(ends_previous_code) {
-            starts.insert(pc);
-        }
-        previous = Some(word);
-    }
-
     // The region's own base is a start: whatever is at offset zero begins there
     // whether or not it opens with a frame record.
     if !instr.is_empty() {
         starts.insert(base_va);
     }
-    starts.extend(call_targets);
+    starts.extend(
+        words()
+            .filter_map(|(pc, word)| decode_bl_target(pc, word))
+            .filter(|target| in_region(*target)),
+    );
+
+    // A function that needs a frame only on its slow path pushes it there, after
+    // the fast path returned. The conditional branch to that push stays inside
+    // the function, so the function starts where the code with the branch does.
+    let mut entry = base_va;
+    let mut entry_by_target: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut previous: Option<u32> = None;
+    for (pc, word) in words() {
+        if starts.contains(&pc) {
+            entry = pc;
+            entry_by_target.clear();
+        } else if previous.is_some_and(ends_previous_code) && word != POP_LINK_REGISTER {
+            entry = entry_by_target.get(&pc).copied().unwrap_or(pc);
+            if is_frame_prologue(word) {
+                starts.insert(entry);
+            }
+        }
+        if let Some(target) = decode_conditional_branch_target(pc, word) {
+            if target < entry {
+                // The class check of a monomorphic entry, which branches back to
+                // the miss handler. The entry other callers use follows it.
+                entry = pc + 4;
+            } else {
+                entry_by_target.entry(target).or_insert(entry);
+            }
+        }
+        previous = Some(word);
+    }
 
     let ordered = starts.into_iter().collect::<Vec<_>>();
     let mut out = Vec::with_capacity(ordered.len());

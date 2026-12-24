@@ -374,8 +374,10 @@ of them is a reason to stop.
 Core recovers what instruction bytes can support: code ranges from Dart frame
 pushes (`stp x29, x30, [x15, #imm]!` right after a return, branch, trap or call)
 and from every `bl` target, each range bounded by the next start and capped at
-32 KiB. Every one is `heuristic` and carries no name and no owner, because a
-prologue is evidence of a boundary and of nothing else. `libraries`, `classes`,
+32 KiB. A push that an earlier conditional branch reaches opens the frame of a
+slow path, so the function starts where the code with that branch does. Every
+one is `heuristic` and carries no name and no owner, because a prologue is
+evidence of a boundary and of nothing else. `libraries`, `classes`,
 `class_relationships`, `function_names`, `object_pool` and `pool_index_space`
 stay `unavailable`, each with a diagnostic naming why, so nothing downstream can
 mistake a scan for a parse. The model has no compatibility binding at all

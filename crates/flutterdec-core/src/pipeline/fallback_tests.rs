@@ -168,6 +168,117 @@ fn only_a_dart_frame_push_after_terminating_code_starts_a_candidate() {
     }
 }
 
+/// A function that needs no frame on its fast path opens one on its slow path,
+/// after the fast path's `ret`. The conditional branch to it says whose it is.
+#[test]
+fn a_frame_push_reached_by_an_earlier_conditional_branch_starts_nothing() {
+    // LocalSend 1.17.0, 0xbe9904: `b.eq` four words ahead.
+    let branches = [
+        0x5400_0080, // b.eq
+        0x3400_0080, // cbz w0
+        0xB500_0080, // cbnz x0
+        0x3600_0080, // tbz w0, #0
+        0xB7F8_0080, // tbnz x0, #63
+    ];
+    for branch in branches {
+        let words = [branch, NOP, NOP, RET, PROLOGUE, NOP, RET, PROLOGUE, RET];
+        assert_eq!(
+            starts(&recover_code_candidates(&stream(&words), 0x1000)),
+            vec![0x1000, 0x101c],
+            "{branch:#010x} did not keep its slow path"
+        );
+    }
+
+    let called = [0x5400_0080, NOP, bl(2, 4), RET, PROLOGUE, RET];
+    assert_eq!(
+        starts(&recover_code_candidates(&stream(&called), 0x1000)),
+        vec![0x1000, 0x1010],
+        "a call target is a start whatever else reaches it"
+    );
+
+    let backward = [NOP, RET, PROLOGUE, NOP, 0x54FF_FFC0, RET]; // b.eq two words back
+    assert_eq!(
+        starts(&recover_code_candidates(&stream(&backward), 0x1000)),
+        vec![0x1000, 0x1008],
+        "a function that branches back to its own entry lost it"
+    );
+
+    let jumped_to = [0x1400_0004, NOP, NOP, RET, PROLOGUE, RET]; // b four words ahead
+    assert_eq!(
+        starts(&recover_code_candidates(&stream(&jumped_to), 0x1000)),
+        vec![0x1000, 0x1010],
+        "an unconditional branch may be a tail call, so its target stays a start"
+    );
+
+    // b.eq to word 5, over the function `bl` calls at word 3.
+    let crossing = [NOP, 0x5400_0080, RET, NOP, RET, PROLOGUE, RET, bl(7, 3)];
+    assert_eq!(
+        starts(&recover_code_candidates(&stream(&crossing), 0x1000)),
+        vec![0x1000, 0x100c, 0x1014],
+        "a branch from before a known start took a push after it"
+    );
+}
+
+/// Nothing calls these functions directly, so the push on the slow path is the
+/// only sign of them, and it is not where they start.
+#[test]
+fn a_slow_path_starts_the_function_that_branches_to_it() {
+    const B_EQ_3: u32 = 0x5400_0060; // b.eq three words ahead
+    const B_EQ_7: u32 = 0x5400_00E0;
+    let cases: [(&str, &[u32], u64); 8] = [
+        ("after a return", &[RET, NOP, B_EQ_3, NOP, RET, PROLOGUE, RET], 1),
+        (
+            "after a call that does not return",
+            &[NOP, bl(1, 0), NOP, B_EQ_3, NOP, RET, PROLOGUE, RET],
+            2,
+        ),
+        (
+            "with a second return on its fast path",
+            // b.eq to word 5, which branches on to the push.
+            &[RET, NOP, B_EQ_3, NOP, RET, B_EQ_3, NOP, RET, PROLOGUE, RET],
+            1,
+        ),
+        (
+            "with two branches to it",
+            // Only a jump table, say, reaches word 5, so nothing ties it to word 1.
+            &[RET, NOP, B_EQ_7, NOP, RET, NOP, B_EQ_3, NOP, RET, PROLOGUE, RET],
+            1,
+        ),
+        (
+            "after a loop back to its start",
+            &[RET, NOP, 0x54FF_FFE0, B_EQ_3, NOP, RET, PROLOGUE, RET],
+            1,
+        ),
+        (
+            "at a call target the code before it runs into",
+            &[bl(0, 2), NOP, B_EQ_3, NOP, RET, PROLOGUE, RET],
+            2,
+        ),
+        (
+            "with a call made without a frame",
+            &[RET, NOP, bl(2, 0), POP_LINK_REGISTER, B_EQ_3, NOP, RET, PROLOGUE, RET],
+            1,
+        ),
+        (
+            "behind a monomorphic entry",
+            // LocalSend 1.17.0, 0x609a74: `br x16` to the miss handler, then the
+            // class check whose `b.ne` goes back to it.
+            &[
+                RET, NOP, 0xD61F_0200, NOP, NOP, NOP, 0x54FF_FF61, NOP, B_EQ_3, NOP, RET, PROLOGUE,
+                RET,
+            ],
+            7,
+        ),
+    ];
+    for (what, words, entry) in cases {
+        assert_eq!(
+            starts(&recover_code_candidates(&stream(words), 0x1000)),
+            vec![0x1000, 0x1000 + entry * 4],
+            "{what}"
+        );
+    }
+}
+
 /// A branch that leaves the region is not a start inside it, and a backwards
 /// displacement has to decode as one.
 #[test]
