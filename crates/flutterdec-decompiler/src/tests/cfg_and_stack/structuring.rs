@@ -1841,6 +1841,90 @@ fn a_block_with_no_successor_does_not_fall_into_the_next() {
     );
 }
 
+/// Nesting reads as control going on after the `if`, or around the loop again. An
+/// arm that ends in a call that never returns does neither.
+#[test]
+fn a_structured_block_with_no_successor_says_so() {
+    let ir = FunctionIr {
+        function_id: 1018,
+        name: "loopNoSuccessor".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(0, 0x1000, vec![stmt(0x1000, "str x5, [x15]")], vec![1]),
+            blk(1, 0x1004, vec![cbz(0x1004, "x1", 0x2000)], vec![2, 3]),
+            blk(
+                2,
+                0x1008,
+                vec![LlirInstr {
+                    va: 0x1008,
+                    op: IROp::Call,
+                    src: "bl #0x9005".to_string(),
+                    target: "#0x9005".to_string(),
+                }],
+                Vec::new(),
+            ),
+            blk(3, 0x2000, vec![cbz(0x2000, "x2", 0x1004)], vec![1, 4]),
+            blk(4, 0x2004, vec![ret(0x2004)], Vec::new()),
+        ],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    let lines: Vec<&str> = out.lines().map(str::trim).collect();
+    assert!(lines.contains(&"while (true) {"), "the function is structured:\n{out}");
+    let at_call = lines.iter().position(|l| l.contains("fn_0x9005")).expect("call rendered");
+    assert_eq!(lines[at_call + 1..at_call + 3], [NO_SUCCESSOR, "}"], "{out}");
+}
+
+/// The last block of a function cut short has no successor either, but the code
+/// goes on past what was decoded, so the output does not say the path ends.
+#[test]
+fn a_function_cut_short_does_not_claim_its_path_ends() {
+    let ir = FunctionIr {
+        function_id: 1020,
+        name: "cutShort".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![blk(0, 0x1000, vec![stmt(0x1000, "str x5, [x15]")], Vec::new())],
+    };
+    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    assert!(out.contains("sp[0] = "), "the store is shown:\n{out}");
+    assert!(!out.contains(NO_SUCCESSOR), "{out}");
+}
+
+/// An arm that is only a `brk` prints no statement, but it is not an empty arm:
+/// the path ends there. What the lifter does not model is still reported.
+#[test]
+fn an_arm_that_only_traps_is_not_elided() {
+    let trap = LlirInstr {
+        va: 0x2004,
+        op: IROp::Trap,
+        src: "brk #0".to_string(),
+        target: String::new(),
+    };
+    let arm_lines = |arm: Vec<LlirInstr>| {
+        let ir = FunctionIr {
+            function_id: 1019,
+            name: "trapArm".to_string(),
+            entry_va: 0x1000,
+            blocks: vec![
+                blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x2000)], vec![1, 2]),
+                blk(1, 0x1004, vec![ret(0x1004)], Vec::new()),
+                blk(2, 0x2000, arm, Vec::new()),
+            ],
+        };
+        let out = emit_pseudocode(&ir, &HashMap::new());
+        let lines: Vec<String> = out.source.lines().map(|l| l.trim().to_string()).collect();
+        let open = lines.iter().position(|l| l.starts_with("if (")).expect("the test is shown");
+        let close = open + lines[open..].iter().position(|l| l == "}").expect("closed");
+        (lines[open + 1..close].to_vec(), out.unlifted_instructions)
+    };
+
+    assert_eq!(arm_lines(vec![trap.clone()]), (vec![NO_SUCCESSOR.to_string()], 0));
+    let unmodelled = stmt(0x2000, "UNMODELLED x9, x9");
+    assert_eq!(
+        arm_lines(vec![unmodelled, trap]),
+        (vec!["// 1 instructions not lifted".to_string(), NO_SUCCESSOR.to_string()], 1)
+    );
+}
+
 /// Dart has no `goto`, so the flat listing is not source. It is a true statement
 /// about the IR all the same: a back edge is rendered as the jump it is, not as
 /// a per-function summary comment naming the block.
