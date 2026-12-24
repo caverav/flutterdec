@@ -236,6 +236,14 @@ flutterdec functions ./out --package my_app --name login
 flutterdec show ./out id:42
 ```
 
+### Use it from a coding agent
+
+The [flutterdec skill](skills/flutterdec/SKILL.md) teaches a coding agent this workflow:
+
+```bash
+npx skills add caverav/flutterdec
+```
+
 ### About exit code 3
 
 > [!IMPORTANT]
