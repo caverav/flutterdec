@@ -206,7 +206,7 @@ publishes the Serwalker executable bundled with flutterdec.
   declares. Installs are atomic, safe to run concurrently, and report `already-installed` when the
   store is already correct.
 - `adapter list` reports a verified state per record: `verified`, `missing`, `corrupt`,
-  `incompatible`, or `unavailable`. It exits `2` when the store holds an install it cannot back.
+  `incompatible`, or `unavailable`. It exits `4` when the store holds an install it cannot back.
 
 If no record covers your hash, skip this step. `decompile` still runs using core recovery and says
 so in `report.json`; see [Fallbacks and core recovery](#fallbacks-and-core-recovery).
@@ -229,22 +229,20 @@ Start with these files, in this order:
 3. `out/report.json` - what was analyzed and what was recovered
 4. `out/quality.json` - how complete the recovery was
 
-### About exit code 1
+### About exit code 3
 
 > [!IMPORTANT]
-> **If `decompile` exits 1 with a `reasons:` line, a quality gate tripped and your artifacts are
-> still written.** Nothing is missing; the gate is reporting a quality measurement, not a failure
-> to decompile.
+> **If `decompile` exits 3, a quality gate tripped and your artifacts are still written.** Nothing
+> is missing; the gate is reporting a quality measurement, not a failure to decompile.
 
-Each gate compares one number in `out/quality.json` with a threshold. Read your own numbers rather
-than guessing. Setting a threshold from that measurement is the point: a huge round number silences
-the gate permanently, whereas a real one still fails when the count **rises**, which is the only
-thing the gate is useful for. Keep the strict defaults in CI.
+Each gate compares one number in `out/quality.json` with a threshold. The failure prints the limits
+your own run measured, ready to pass back. Setting a threshold from that measurement is the point: a
+huge round number silences the gate permanently, whereas a real one still fails when the count
+**rises**, which is the only thing the gate is useful for. Keep the strict defaults in CI.
 
 ```bash
-flutterdec decompile ./app.apk -o ./out            # exits 1 if a gate trips, writes everything either way
-python3 -c "import json;q=json.load(open('out/quality.json'));print({k:q[k] for k in ('placeholder_ifs','unresolved_cf','indirect_call_ratio','disassembly_ratio')})"
-flutterdec decompile ./app.apk -o ./out --max-placeholder-ifs <your number>
+flutterdec decompile ./app.apk -o ./out            # exits 3 if a gate trips, writes everything either way
+flutterdec decompile ./app.apk -o ./out --max-unresolved-cf <the number it printed>
 ```
 
 The gates are `--max-placeholder-ifs`, `--max-unresolved-cf`, `--max-indirect-call-ratio`, and
@@ -538,10 +536,10 @@ Not sure where to start? Pick a file by question:
 ## Troubleshooting
 
 <details>
-<summary><strong><code>decompile</code> exited 1. Did it fail?</strong></summary>
+<summary><strong><code>decompile</code> exited 3. Did it fail?</strong></summary>
 
-Not if it printed a `reasons:` line. That is the quality gate reporting a measurement, and all
-artifacts were written. See [About exit code 1](#about-exit-code-1) for how to read your own numbers
+No. That is the quality gate reporting a measurement, and all artifacts were written. See
+[About exit code 3](#about-exit-code-3) for how to read your own numbers
 and set honest thresholds.
 
 </details>
@@ -586,7 +584,7 @@ stage a prefix as described in [Serwalker adapter](docs/serwalker-adapter.md#shi
 </details>
 
 <details>
-<summary><strong><code>adapter list</code> exits 2.</strong></summary>
+<summary><strong><code>adapter list</code> exits 4.</strong></summary>
 
 The store holds an entry that is `missing` or `corrupt`, so the store is treated as an error rather
 than silently ignored. Reinstall the affected record with

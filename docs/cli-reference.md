@@ -4,6 +4,16 @@ This reference describes the CLI at the current commit. `flutterdec --help` is
 the quickest overview, `flutterdec <COMMAND> --help` covers a single command,
 and `flutterdec --version` reports the build you are running.
 
+## Exit status
+
+| status | meaning |
+| --- | --- |
+| `0` | success |
+| `1` | the command failed; see [Error categories](#error-categories) |
+| `2` | invalid arguments, reported by the argument parser before any command runs |
+| `3` | `decompile` wrote every artifact and a quality gate failed |
+| `4` | `adapter list` found an entry that is `missing` or `corrupt` |
+
 ## `flutterdec info`
 
 Usage:
@@ -55,8 +65,12 @@ Required:
 - `<INPUT>`: APK or `libapp.so`
 - `-o, --out <OUT_DIR>`
 
+Prints a plain-text summary with the quality measurements and the paths of the main artifacts, whether
+or not the quality gates passed.
+
 General options:
 
+- `--json`: print the contents of `quality.json` instead of the summary
 - `--emit-asm`
 - `--emit-asm-opcodes` (requires `--emit-asm`; prepends raw 32-bit opcode words in `artifacts/asm/**/*.s`)
 - `--emit-ghidra-script` (writes `ghidra_apply_symbols.py` with function/label symbol application helpers)
@@ -97,6 +111,9 @@ Quality-gate options:
 - `--max-unresolved-cf <N>` (default `0`)
 - `--max-indirect-call-ratio <R>` (default `0.30`)
 - `--min-disassembly-ratio <R>` (default `0.80`)
+
+A failed gate exits 3 after every artifact is written, and stderr lists the measured value of each
+failed gate as the flag that would accept it.
 
 Analysis-engine profile:
 
@@ -241,7 +258,7 @@ flutterdec adapter list [--json]
 ```
 
 Reports one row per compatibility record, with a state that is verified rather than inferred from file
-existence: `verified`, `missing`, `corrupt`, `incompatible`, or `unavailable`. Exit status is 2 when any
+existence: `verified`, `missing`, `corrupt`, `incompatible`, or `unavailable`. Exit status is 4 when any
 entry is `missing` or `corrupt`, 0 otherwise, and nonzero with a message when the store's own state file
 cannot be read.
 
@@ -311,6 +328,21 @@ failure is not an unsupported-identity fallback.
 Every failure prints `error category: <token>` on stderr alongside its message.
 The message is for a human and may be reworded; the token is stable.
 
+With `--json`, a command that fails before it has a report to print also writes the failure to stdout:
+
+```json
+{
+  "error": {
+    "category": "input_unreadable",
+    "message": "read input file: ./absent.so: No such file or directory (os error 2)"
+  }
+}
+```
+
+A command that has a report prints that report instead: `info` with `adapter_error_category`,
+`decompile` with `passed: false`, and `adapter list` with the state of each entry. Invalid arguments
+are reported as text on stderr only.
+
 - identity and registry: `identity_rejected`, `registry_no_record`,
   `registry_target_mismatch`, `registry_feature_mismatch`, `registry_ambiguous`,
   `registry_malformed`, `registry_unsupported_version`, `registry_invalid_record`,
@@ -342,6 +374,7 @@ The message is for a human and may be reworded; the token is stable.
   command runs: `layout_executable_unknown`,
   `layout_data_dir_override_invalid`, `layout_no_data_directory`,
   `layout_no_data_home`
+- a file named on the command line could not be read: `input_unreadable`
 - the run finished and a quality gate failed: `quality_gate_failed`
 - `unclassified` for anything else
 

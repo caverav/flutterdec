@@ -1046,7 +1046,7 @@ Symptom: `info` reports `adapter installed: false`
 - run `flutterdec adapter install --dart-hash <hash>`
 - verify with `flutterdec adapter list`; the row must read `state=verified`
 - `state=missing` or `state=corrupt` means the store holds an install it cannot back, and
-  `adapter list` exits 2; reinstall
+  `adapter list` exits 4; reinstall
 - `state=incompatible` means no artifact variant in the record serves this host
 
 Symptom: `no packaged data directory holds adapters/registry.json`

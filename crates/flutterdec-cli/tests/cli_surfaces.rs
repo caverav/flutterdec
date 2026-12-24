@@ -271,9 +271,15 @@ fn a_failed_quality_gate_reports_its_own_error_category() {
         "1.0",
         "--min-disassembly-ratio",
         "2.0",
+        "--json",
     ]);
 
-    assert_eq!(code(&decompile), 1, "{}", stderr(&decompile));
+    assert_eq!(code(&decompile), 3, "{}", stderr(&decompile));
+    assert_eq!(
+        json(&decompile),
+        read_json(&out.join("quality.json")),
+        "a gate failure kept its measurements off stdout"
+    );
     assert_eq!(
         category(&decompile),
         "quality_gate_failed",
@@ -759,4 +765,78 @@ fn a_diff_that_fails_on_one_side_says_which_side() {
         2,
         "the unknown side spawned an adapter, or a failing side spawned twice"
     );
+}
+
+#[test]
+fn decompile_prints_a_summary_unless_json_is_requested() {
+    let prefix = Prefix::answering();
+    let input = write_libapp(&prefix, "unknown.so", UNKNOWN_HASH);
+    let out = out_dir(&prefix, "out");
+    let out_arg = out.to_str().expect("path").to_string();
+
+    let plain = prefix.run(&decompile_args(&input, &out_arg));
+    assert_eq!(code(&plain), 0, "{}", stderr(&plain));
+    let summary = stdout(&plain);
+    assert!(summary.contains("quality gates: passed"), "{summary}");
+    assert!(
+        summary.contains(&format!("index: {}", out.join("index.json").display())),
+        "{summary}"
+    );
+
+    let mut args = decompile_args(&input, &out_arg);
+    args.push("--json");
+    let machine = prefix.run(&args);
+    assert_eq!(code(&machine), 0, "{}", stderr(&machine));
+    assert_eq!(json(&machine), read_json(&out.join("quality.json")));
+}
+
+#[test]
+fn an_unreadable_input_has_its_own_category_in_text_and_json() {
+    let prefix = Prefix::new();
+    for name in ["absent.so", "absent.apk"] {
+        let missing = prefix.root().join(name);
+        let input = missing.to_str().expect("path");
+        let out = out_dir(&prefix, "out");
+        let out_arg = out.to_str().expect("path");
+        for args in [
+            vec!["info", input],
+            vec!["decompile", input, "-o", out_arg],
+            vec!["diff", "--old", input, "--new", input, "-o", out_arg],
+            vec!["engine-fingerprint", input],
+            vec![
+                "map-symbols",
+                "--stripped",
+                input,
+                "--unstripped",
+                input,
+                "-o",
+                out_arg,
+            ],
+        ] {
+            let plain = prefix.run(&args);
+            assert_eq!(code(&plain), 1, "{args:?}: {}", stderr(&plain));
+            assert_eq!(category(&plain), "input_unreadable", "{args:?}");
+            assert_eq!(stdout(&plain), "", "{args:?}");
+
+            let mut json_args = args.clone();
+            json_args.push("--json");
+            let machine = prefix.run(&json_args);
+            assert_eq!(code(&machine), 1, "{json_args:?}");
+            assert_eq!(category(&machine), "input_unreadable", "{json_args:?}");
+            let failure = &json(&machine)["error"];
+            assert_eq!(failure["category"], text("input_unreadable"));
+            assert!(
+                failure["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains(name)),
+                "the failure does not name the input: {failure}"
+            );
+        }
+    }
+}
+
+#[test]
+fn invalid_arguments_do_not_share_an_exit_status_with_any_outcome() {
+    let prefix = Prefix::new();
+    assert_eq!(code(&prefix.run(&["adapter", "list", "--bogus"])), 2);
 }

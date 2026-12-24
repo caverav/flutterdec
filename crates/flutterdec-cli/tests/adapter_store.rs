@@ -510,7 +510,7 @@ fn list_reports_missing_corrupt_and_unavailable_states() {
     let list = prefix.list();
     assert_eq!(
         code(&list),
-        2,
+        4,
         "a corrupt store exited 0: {}",
         stdout(&list)
     );
@@ -523,12 +523,12 @@ fn list_reports_missing_corrupt_and_unavailable_states() {
 
     fs::remove_file(prefix.artifact()).expect("remove artifact");
     let list = prefix.list();
-    assert_eq!(code(&list), 2, "a missing artifact exited 0");
+    assert_eq!(code(&list), 4, "a missing artifact exited 0");
     assert_eq!(json(&list)[0]["state"], text("missing"));
 
     // Text output carries the same states, and a broken store is still an error.
     let plain = prefix.run(&["adapter", "list"]);
-    assert_eq!(code(&plain), 2);
+    assert_eq!(code(&plain), 4);
     assert!(
         stdout(&plain).contains("state=missing"),
         "{}",
