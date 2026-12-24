@@ -221,7 +221,6 @@ struct IdentStats {
     field_access: usize,
     arith_ops: usize,
     pool_assign: usize,
-    null_cmp: usize,
     call_assign: usize,
 }
 

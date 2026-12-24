@@ -38,35 +38,32 @@ impl<'a> FuncEmitter<'a> {
         String::from_utf8(out).unwrap_or_else(|_| line.to_string())
     }
 
-    pub(super) fn collect_ident_stats(lines: &[String], id: &str) -> IdentStats {
+    /// Usage counts for `id` over `code`, one entry per line, each already cut at
+    /// its annotation and trimmed. The caller prepares `code` once because it asks
+    /// about many identifiers.
+    ///
+    /// Each line is searched for `id` once and every pattern is read off the text
+    /// after the match. There is no left boundary check, so `xarg1.` counts for
+    /// `arg1`.
+    pub(super) fn collect_ident_stats(code: &[&str], id: &str) -> IdentStats {
+        const ARITH_OPS: [&str; 7] = [" +", " -", " <<", " >>", " &", " |", " ^"];
         let mut s = IdentStats::default();
-        let field_pat = format!("{id}.");
-        let null_eq_1 = format!("{id} == null");
-        let null_eq_2 = format!("null == {id}");
-        let null_ne_1 = format!("{id} != null");
-        let null_ne_2 = format!("null != {id}");
-        let call_assign = format!("{id} = t");
 
-        for line in lines {
-                    let code = crate::code_before_annotation(line);
-                    let t = code.trim();
-                    s.field_access += t.matches(&field_pat).count();
-                    s.arith_ops += t.matches(&format!("{id} +")).count();
-                    s.arith_ops += t.matches(&format!("{id} -")).count();
-                    s.arith_ops += t.matches(&format!("{id} <<")).count();
-                    s.arith_ops += t.matches(&format!("{id} >>")).count();
-                    s.arith_ops += t.matches(&format!("{id} &")).count();
-                    s.arith_ops += t.matches(&format!("{id} |")).count();
-                    s.arith_ops += t.matches(&format!("{id} ^")).count();
-                    s.null_cmp += t.matches(&null_eq_1).count();
-                    s.null_cmp += t.matches(&null_eq_2).count();
-                    s.null_cmp += t.matches(&null_ne_1).count();
-                    s.null_cmp += t.matches(&null_ne_2).count();
-        
-                    if t.starts_with(&format!("{id} = pool["))
-                        || t.contains(&format!("{id} = (pool["))
-                        || t.contains(&format!("{id} = ((pool["))
-                    {
+        for t in code {
+                    let mut pool_assign = false;
+                    for (at, _) in t.match_indices(id) {
+                        let after = &t[at + id.len()..];
+                        if after.starts_with('.') {
+                            s.field_access += 1;
+                        } else if ARITH_OPS.iter().any(|op| after.starts_with(op)) {
+                            s.arith_ops += 1;
+                        } else if let Some(value) = after.strip_prefix(" = ") {
+                            pool_assign |= (at == 0 && value.starts_with("pool["))
+                                || value.starts_with("(pool[")
+                                || value.starts_with("((pool[");
+                        }
+                    }
+                    if pool_assign {
                         s.pool_assign += 1;
                     }
                     // The whole call temporary, `tN`, and nothing appended to it.
@@ -82,7 +79,7 @@ impl<'a> FuncEmitter<'a> {
                     //
                     // `pool_assign` above never had this shape: it requires a literal
                     // `pool[`. Same digits-only discipline as `is_opaque_temporary`.
-                    if t.strip_prefix(&call_assign).is_some_and(|rest| {
+                    if t.strip_prefix(id).and_then(|rest| rest.strip_prefix(" = t")).is_some_and(|rest| {
                         let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
                         digits.len() < rest.len() && (digits.is_empty() || digits.starts_with(';'))
                     }) {
