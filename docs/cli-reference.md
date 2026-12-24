@@ -88,7 +88,7 @@ General options:
   emitted on its own**. Before core recovery started a record at every Dart frame push and every `bl`
   target, that hid roughly three quarters of the decoded blocks on the two research samples, which is why
   every figure in `docs/research-pseudocode-quality.md` is measured with this on (5,800 and 8,329 records
-  became 22,102 and 28,753 functions). On LocalSend 1.17.0 it now adds 14 functions to 32,340 records.
+  became 22,102 and 28,753 functions). On LocalSend 1.17.0 it now adds 12 functions to 32,154 records.
 
   Off by default, and the reasons matter: it changes the emitted function count, which **moves every
   absolute quality counter**, and it
