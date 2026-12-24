@@ -742,14 +742,17 @@ impl<'a> FuncEmitter<'a> {
             // `b.<cc>` or `csel` after it renders the *previous* comparison as
             // its condition, and conditions are what the structurer branches
             // on.
-            // `fcmp` shares this arm, with one imprecision worth naming: a NaN
-            // operand leaves the comparison unordered, so `b.gt` and `b.le`
-            // after it are not exact negations of each other. Everything else
-            // in this arm is exact.
+            // After an `fcmp` with a NaN operand, `lt`, `le`, `hi` and `hs`
+            // hold, and the Dart operators they are written as do not.
             "cmp" | "fcmp" if ops.len() >= 2 => {
                 let lhs = self.operand_expr(&ops[0]);
                 let rhs = self.shifted_operand_expr(&ops, 1);
-                self.state.last_cmp = Some((lhs, rhs));
+                let kind = if mnemonic == "fcmp" {
+                    ComparisonKind::Floats
+                } else {
+                    ComparisonKind::Integers
+                };
+                self.state.last_cmp = Some(Comparison { lhs, rhs, kind });
             }
             // `subs` sets the same flags as `cmp` on the same operands, and
             // also keeps the difference.
@@ -760,7 +763,11 @@ impl<'a> FuncEmitter<'a> {
                     let value = simplify_bin_expr(lhs.clone(), "-", rhs.clone());
                     self.state.reg_values.insert(dst, value);
                 }
-                self.state.last_cmp = Some((lhs, rhs));
+                self.state.last_cmp = Some(Comparison {
+                    lhs,
+                    rhs,
+                    kind: ComparisonKind::Integers,
+                });
             }
             // Mask tests. `tst` discards the result, `ands` keeps it, and both
             // compare it against zero: `tst x0, #1` is the Smi tag check. The
@@ -780,14 +787,18 @@ impl<'a> FuncEmitter<'a> {
                     && ops
                         .get(2)
                         .is_some_and(|m| m.trim().eq_ignore_ascii_case("lsr #32"));
-                if barrier {
-                    self.state.last_cmp =
-                        Some((format!("needsWriteBarrier({a})"), "0".to_string()));
+                let lhs = if barrier {
+                    format!("needsWriteBarrier({a})")
                 } else {
                     let b = self.shifted_operand_expr(&ops, 1);
                     let op = if mnemonic == "tst" { "&" } else { "+" };
-                    self.state.last_cmp = Some((format!("({a} {op} {b})"), "0".to_string()));
-                }
+                    format!("({a} {op} {b})")
+                };
+                self.state.last_cmp = Some(Comparison {
+                    lhs,
+                    rhs: "0".to_string(),
+                    kind: ComparisonKind::ResultWithZero,
+                });
             }
             "ands" | "adds" if ops.len() >= 3 => {
                 let a = self.operand_expr(&ops[1]);
@@ -802,7 +813,11 @@ impl<'a> FuncEmitter<'a> {
                 if let Some(dst) = canonical_reg(&ops[0]) {
                     self.state.reg_values.insert(dst, combined.clone());
                 }
-                self.state.last_cmp = Some((combined, "0".to_string()));
+                self.state.last_cmp = Some(Comparison {
+                    lhs: combined,
+                    rhs: "0".to_string(),
+                    kind: ComparisonKind::ResultWithZero,
+                });
             }
             "ret" => {}
             _ => {

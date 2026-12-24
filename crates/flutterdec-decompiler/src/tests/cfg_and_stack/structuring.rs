@@ -1690,6 +1690,62 @@ fn an_unmapped_condition_code_names_the_flag() {
     );
 }
 
+#[test]
+fn a_condition_says_how_its_operands_are_compared() {
+    let render = |flags: &str, code: &str| {
+        let ir = FunctionIr {
+            function_id: 1012,
+            name: "conditionKind".to_string(),
+            entry_va: 0x1000,
+            blocks: vec![
+                blk(
+                    0,
+                    0x1000,
+                    vec![
+                        stmt(0x1000, flags),
+                        LlirInstr {
+                            va: 0x1004,
+                            op: IROp::Branch,
+                            src: format!("b.{code} #0x100c"),
+                            target: "#0x100c".to_string(),
+                        },
+                    ],
+                    vec![1, 2],
+                ),
+                blk(1, 0x1008, vec![ret(0x1008)], vec![]),
+                blk(
+                    2,
+                    0x100c,
+                    vec![stmt(0x100c, "stur x1, [x3, #7]"), ret(0x1010)],
+                    vec![],
+                ),
+            ],
+        };
+        emit_pseudocode(&ir, &HashMap::new()).source
+    };
+    for (flags, code, expected) in [
+        ("cmp x1, #1", "hi", "if (unsignedGreater(slot0, 1)) {"),
+        ("cmp x1, #1", "ls", "if (unsignedLessOrEqual(slot0, 1)) {"),
+        ("cmp x1, #1", "lo", "if (unsignedLess(slot0, 1)) {"),
+        ("cmp x1, #1", "hs", "if (unsignedGreaterOrEqual(slot0, 1)) {"),
+        ("subs x9, x1, x2", "hs", "if (unsignedGreaterOrEqual(slot0, slot1)) {"),
+        ("cmp x1, #1", "le", "if (slot0 <= 1) {"),
+        ("cmp x1, #1", "gt", "if (slot0 > 1) {"),
+        ("fcmp d0, d1", "ls", "if (d0 <= d1) {"),
+        ("tst x1, #1", "ne", "if ((slot0 & 1) != 0) {"),
+        ("tst x1, #1", "hs", "if (flags.b_hs) {"),
+        ("cmn x1, #1", "hs", "if (flags.b_hs) {"),
+        ("ands x9, x1, x2", "ls", "if (flags.b_ls) {"),
+        ("adds x9, x1, x2", "hs", "if (flags.b_hs) {"),
+    ] {
+        let out = render(flags, code);
+        assert!(
+            out.contains(expected),
+            "`{flags}` then `b.{code}` should render `{expected}`:\n{out}"
+        );
+    }
+}
+
 /// An untracked x0 at `ret` is unknown. Printing `null` stated a value the
 /// decompiler never saw.
 #[test]

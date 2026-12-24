@@ -49,7 +49,7 @@ pub struct PoolSemanticHint {
 struct LiftState {
     reg_values: HashMap<String, String>,
     selector_hints: HashMap<String, String>,
-    last_cmp: Option<(String, String)>,
+    last_cmp: Option<Comparison>,
     /// Per register, the value the most recent call dropped from it, and the
     /// snapshot that value was read out of.
     ///
@@ -58,6 +58,21 @@ struct LiftState {
     /// side table would keep an arm's clobber after the arm was rolled back and
     /// annotate the fall-through path with a value that path never held.
     call_clobbers: HashMap<String, CallClobber>,
+}
+
+#[derive(Debug, Clone)]
+struct Comparison {
+    lhs: String,
+    rhs: String,
+    kind: ComparisonKind,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum ComparisonKind {
+    Integers,
+    Floats,
+    /// The flags of an addition or a mask test, whose result is compared with zero.
+    ResultWithZero,
 }
 
 /// What one call took from one register.
