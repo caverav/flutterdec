@@ -69,9 +69,9 @@ impl SymbolQualityCounts {
 
 /// Map a v5 name's provenance onto the symbol-quality lattice.
 ///
-/// Provenance is a closed enum the model's own validation checks, so the
-/// quality a name gets is a consequence of how it was recovered and not of what
-/// a producer claims.
+/// The producer reports the provenance. Validation only rejects a confidence
+/// that does not fit it, so `Exact` is the producer's claim, not a verified
+/// fact.
 pub(super) fn symbol_name_quality_from_provenance(provenance: Provenance) -> SymbolNameQuality {
     match provenance {
         Provenance::Exact => SymbolNameQuality::Exact,
