@@ -308,10 +308,10 @@ impl<'a> FuncEmitter<'a> {
                 i += len;
                 continue;
             }
-            if bytes[i..].starts_with(b"!((") {
+            if bytes[i..].starts_with(b"!(") {
                 if let Some(end) = Self::match_paren(input, i + 1) {
-                    if let Some(flipped) = Self::flip_equality(&input[i + 1..=end]) {
-                        out.extend_from_slice(flipped.as_bytes());
+                    if let Some(opposite) = Self::opposite_comparison(&input[i + 1..=end]) {
+                        out.extend_from_slice(opposite.as_bytes());
                         i = end + 1;
                         continue;
                     }
@@ -324,12 +324,29 @@ impl<'a> FuncEmitter<'a> {
         String::from_utf8(out).unwrap_or_else(|_| input.to_string())
     }
 
-    /// The negation of a parenthesised `==` or `!=`. `None` when the equality is
-    /// only part of an operand, since flipping it there negates something else.
-    fn flip_equality(wrapped: &str) -> Option<String> {
+    /// The negation of a parenthesised `==`, `!=` or unsigned comparison. `None`
+    /// when the comparison is only part of an operand, since flipping it there
+    /// negates something else, and for `<`, `<=`, `>` and `>=`: their operands may
+    /// be doubles, and `!(a < b)` holds for a NaN where `a >= b` does not.
+    fn opposite_comparison(wrapped: &str) -> Option<String> {
         let inner = Self::strip_outer_parens_once(wrapped)?;
-        if let Some(flipped) = Self::flip_equality(inner) {
-            return Some(format!("({flipped})"));
+        if let Some(opposite) = Self::opposite_comparison(inner) {
+            return Some(format!("({opposite})"));
+        }
+        if let Some(name_len) = inner.find('(') {
+            let (name, operands) = inner.split_at(name_len);
+            let opposite = match name {
+                "unsignedLess" => Some("unsignedGreaterOrEqual"),
+                "unsignedLessOrEqual" => Some("unsignedGreater"),
+                "unsignedGreater" => Some("unsignedLessOrEqual"),
+                "unsignedGreaterOrEqual" => Some("unsignedLess"),
+                _ => None,
+            };
+            if let Some(opposite) = opposite {
+                if Self::match_paren(inner, name_len)? + 1 == inner.len() {
+                    return Some(format!("{opposite}{operands}"));
+                }
+            }
         }
 
         let bytes = inner.as_bytes();

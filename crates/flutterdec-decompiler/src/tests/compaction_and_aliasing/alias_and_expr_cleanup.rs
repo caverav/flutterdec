@@ -131,7 +131,7 @@ fn rewrites_negated_not_equal_comparisons() {
 }
 
 #[test]
-fn negation_flips_only_the_outermost_comparison() {
+fn a_negated_comparison_becomes_its_opposite() {
     for (line, want) in [
         (
             "if (!((x + ((t1 != 0) ? 1 : 0)) == (y >> 1))) {",
@@ -141,19 +141,49 @@ fn negation_flips_only_the_outermost_comparison() {
             r#"if (!((t1 == ") != ") != t2)) {"#,
             r#"if ((t1 == ") != ") == t2) {"#,
         ),
+        ("if (!(t1 == null)) {", "if (t1 != null) {"),
+        ("if (!(d0 != d1)) {", "if (d0 == d1) {"),
+        (
+            "if ((t1) && (!(t2.f8 != t3))) {",
+            "if ((t1) && ((t2.f8 == t3))) {",
+        ),
+        (
+            "if (!(unsignedLess((t1 - 1), t2))) {",
+            "if (unsignedGreaterOrEqual((t1 - 1), t2)) {",
+        ),
+        (
+            "if ((t1) && (!(unsignedLessOrEqual(t2, t3)))) {",
+            "if ((t1) && (unsignedGreater(t2, t3))) {",
+        ),
+        (
+            "if (!(unsignedGreater(t1, t2))) {",
+            "if (unsignedLessOrEqual(t1, t2)) {",
+        ),
+        (
+            "if (!(unsignedGreaterOrEqual(t1, t2))) {",
+            "if (unsignedLess(t1, t2)) {",
+        ),
+        (
+            "if (!(unsignedLess(t1, t2) == t3)) {",
+            "if (unsignedLess(t1, t2) != t3) {",
+        ),
     ] {
         assert_eq!(FuncEmitter::clean_expr(line.to_string()), want);
     }
 }
 
 #[test]
-fn negation_of_anything_but_one_comparison_is_kept() {
+fn a_negation_without_an_exact_opposite_is_kept() {
     for line in [
         "if (!(((t1 != null) ? t2 : t3) < 5)) {",
         "if (!((t1) != 0 && t2)) {",
         "if (!((t1) != 0 || t2)) {",
         "if (!((t1) != 0 ? t2 : t3)) {",
         "if (!((t1) != 0 == t2)) {",
+        "if (!(d0 < d1)) {",
+        "if (!(t1 >= t2)) {",
+        "if (!(flags.b_vs)) {",
+        "if (!(unsignedLess(t1, t2) || unsignedLess(t3, t4))) {",
         r#"t1 = "!((a) == b)";"#,
     ] {
         assert_eq!(FuncEmitter::clean_expr(line.to_string()), line);

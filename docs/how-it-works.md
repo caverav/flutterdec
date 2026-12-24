@@ -777,7 +777,7 @@ The decompiler has two layers:
 - rewriting return/continue comparator pairs into bounded continue ranges
 - rewriting multi-continue infinite loops into retry-flag loops
 - arithmetic simplification
-- normalizing negated comparisons (`!((a) != b)` -> `((a) == b)`)
+- normalizing negated comparisons (`!(a != b)` -> `(a == b)`)
 - removing redundant outer parentheses in `if` conditions after expression rewrites
 - naming and type hinting
 - compacting empty or redundant control flow patterns
@@ -828,7 +828,8 @@ Recent readability features include:
 - terminal tail pruning:
   - statements after `return`, `continue`, or `break` in the same block are removed until block close
 - negated comparison normalization:
-  - `!((a) != b)` to `((a) == b)` and `!((a) == b)` to `((a) != b)`, only when the comparison is the whole negated expression
+  - `!(a != b)` to `(a == b)`, `!(a == b)` to `(a != b)`, and `!(unsignedLess(a, b))` to `unsignedGreaterOrEqual(a, b)` and the like, only when the comparison is the whole negated expression
+  - `!(a < b)` stays: for doubles it also holds when one of them is a NaN, and `a >= b` does not
 - condition wrapper cleanup:
   - `if (((x == y))) {` to `if (x == y) {`
 - early loop structuring:
