@@ -329,7 +329,17 @@ impl<'a> FuncEmitter<'a> {
                                 .find(|(_, line)| !line.trim().is_empty())
                                 .map(|(idx, _)| idx);
 
-                            if let Some(inner_start) = inner_start {
+                            // An `else` runs when the outer condition fails. After
+                            // the merge it would also run when only the inner one does.
+                            let has_else = self
+                                .lines
+                                .iter()
+                                .skip(outer_end + 1)
+                                .map(|line| line.trim())
+                                .find(|line| !line.is_empty())
+                                == Some("else {");
+
+                            if let Some(inner_start) = inner_start.filter(|_| !has_else) {
                                 let inner_trim = self.lines[inner_start].trim();
                                 if Self::leading_indent(&self.lines[inner_start])
                                     == Self::leading_indent(cur) + 2

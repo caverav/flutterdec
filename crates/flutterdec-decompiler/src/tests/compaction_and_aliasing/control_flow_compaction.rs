@@ -161,6 +161,34 @@ fn merges_nested_single_if_guards() {
 }
 
 #[test]
+fn a_nested_if_is_not_merged_when_the_outer_one_has_an_else() {
+    let ir = FunctionIr {
+        function_id: 29,
+        name: "nestedIfElse".to_string(),
+        entry_va: 0xfe00,
+        blocks: Vec::new(),
+    };
+    let symbols = HashMap::new();
+    let mut emitter = FuncEmitter::new(&ir, &symbols);
+    let source = [
+        "dynamic nestedIfElse(dynamic arg0, dynamic arg1) {",
+        "  if (arg0 != null) {",
+        "    if (arg1 != null) {",
+        "      fn_0x1();",
+        "    }",
+        "  }",
+        "  else {",
+        "    fn_0x2();",
+        "  }",
+        "}",
+    ];
+    emitter.lines = source.map(str::to_string).to_vec();
+
+    emitter.compact_lines();
+    assert_eq!(emitter.lines, source);
+}
+
+#[test]
 fn unwraps_single_iteration_while_and_drops_its_trailing_break() {
     let ir = FunctionIr {
         function_id: 23,
