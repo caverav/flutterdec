@@ -778,8 +778,6 @@ fn declines_to_repeat_a_shared_region_over_budget() {
     );
 }
 
-/// A ten-block shared tail fits the budget and must be structured. The separate
-/// over-budget test keeps the ceiling real.
 #[test]
 fn repeats_a_shared_region_within_expanded_budget() {
     let mut blocks = vec![
