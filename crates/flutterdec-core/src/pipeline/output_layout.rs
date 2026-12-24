@@ -815,6 +815,35 @@ fn write_relative(root: &Path, relative: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Run `write` over `items` on every core. Creating tens of thousands of small
+/// files is mostly time spent waiting in `open`, one file at a time.
+///
+/// Items must not share an output path, which `plan_layout` guarantees by keeping
+/// entry paths unique ignoring case. Chunks are joined in order, so the error
+/// returned is the one for the earliest failing item.
+fn write_in_parallel<T: Sync>(
+    items: &[T],
+    write: impl Fn(&T) -> Result<()> + Sync,
+) -> Result<()> {
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let chunk_size = items.len().div_ceil(workers).max(1);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = items
+            .chunks(chunk_size)
+            .map(|chunk| scope.spawn(|| chunk.iter().try_for_each(&write)))
+            .collect();
+        let results: Vec<Result<()>> = handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+            })
+            .collect();
+        results.into_iter().collect()
+    })
+}
+
 #[derive(serde::Deserialize)]
 struct PreviousIndex {
     entries: Vec<PreviousIndexEntry>,
@@ -937,7 +966,7 @@ fn write_project_layout(
     // Remove the previous run's sources before writing this run's, so a
     // case-only path change cannot delete the file that was just written.
     cleanup_stale_files(out_dir, &new_paths)?;
-    for entry in &plan.entries {
+    write_in_parallel(&plan.entries, |entry| {
         let artifact = pseudo_by_id.get(&entry.function_id).with_context(|| {
             format!(
                 "layout entry {} has no pseudocode artifact",
@@ -964,7 +993,8 @@ fn write_project_layout(
                 write_relative(out_dir, &path, &body)?;
             }
         }
-    }
+        Ok(())
+    })?;
 
     let pubspec = format!(
         "name: {}\ndescription: Recovered pseudocode written by flutterdec. Not original source.\npublish_to: none\n",
@@ -1328,20 +1358,23 @@ fn write_library_layout(
         write_relative(out_dir, &group.path, terminated(&composed).as_bytes())?;
     }
 
-    for (index, entry) in entries.iter_mut().enumerate() {
-        if composed_indices.contains(&index) {
-            continue;
-        }
+    let standalone: Vec<&LayoutEntry> = entries
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !composed_indices.contains(index))
+        .map(|(_, entry)| entry)
+        .collect();
+    write_in_parallel(&standalone, |entry| {
         let artifact = pseudo_by_id.get(&entry.function_id).with_context(|| {
             format!(
                 "layout entry {} has no pseudocode artifact",
                 entry.function_id
             )
         })?;
-        write_relative(out_dir, &entry.path, terminated(&artifact.source).as_bytes())?;
-    }
+        write_relative(out_dir, &entry.path, terminated(&artifact.source).as_bytes())
+    })?;
 
-    for entry in &entries {
+    write_in_parallel(&entries, |entry| {
         if emit_asm {
             if let Some(function) = disasm_by_id.get(&entry.function_id) {
                 let mut lines = Vec::with_capacity(function.instructions.len());
@@ -1360,7 +1393,8 @@ fn write_library_layout(
                 write_relative(out_dir, &path, &body)?;
             }
         }
-    }
+        Ok(())
+    })?;
 
     let pubspec = format!(
         "name: {}\ndescription: Recovered pseudocode written by flutterdec. Not original source.\npublish_to: none\n",
@@ -1438,6 +1472,28 @@ mod output_layout_tests {
                 Placement::None
             },
         }
+    }
+
+    #[test]
+    fn parallel_writes_visit_every_item_and_report_the_earliest_error() {
+        let items: Vec<usize> = (0..1000).collect();
+        let sum = std::sync::atomic::AtomicUsize::new(0);
+        write_in_parallel(&items, |item| {
+            sum.fetch_add(*item, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        })
+        .expect("no item fails");
+        assert_eq!(sum.into_inner(), 499_500);
+
+        let error = write_in_parallel(&items, |item| {
+            if *item >= 7 {
+                bail!("item {item}");
+            }
+            Ok(())
+        })
+        .expect_err("most items fail");
+        assert_eq!(error.to_string(), "item 7");
+        write_in_parallel(&[] as &[usize], |_| bail!("never called")).expect("no items");
     }
 
     #[test]
