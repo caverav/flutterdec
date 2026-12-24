@@ -172,8 +172,43 @@ fn find_libapp_in_apk_session(apk: &ApkSession) -> Result<(PathBuf, Vec<u8>)> {
     bail!("APK does not contain libapp.so");
 }
 
+/// A file the operator named on the command line could not be read.
+///
+/// Typed so the CLI can report a wrong path under its own error category.
+#[derive(Debug)]
+pub struct InputUnreadable {
+    role: &'static str,
+    path: PathBuf,
+    source: std::io::Error,
+}
+
+impl std::fmt::Display for InputUnreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "read {}: {}", self.role, self.path.display())
+    }
+}
+
+impl std::error::Error for InputUnreadable {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
+/// Read a file the operator named; `role` says which one it was in the error.
+pub fn read_input(role: &'static str, path: &Path) -> Result<Vec<u8>, InputUnreadable> {
+    fs::read(path).map_err(|source| InputUnreadable {
+        role,
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
 fn open_apk_zip(path: &Path) -> Result<ZipArchive<fs::File>> {
-    let file = fs::File::open(path).with_context(|| format!("open apk: {}", path.display()))?;
+    let file = fs::File::open(path).map_err(|source| InputUnreadable {
+        role: "apk",
+        path: path.to_path_buf(),
+        source,
+    })?;
     ZipArchive::new(file).context("parse apk zip")
 }
 
@@ -494,7 +529,7 @@ pub fn load_snapshot_bundle(path: &Path) -> Result<SnapshotBundle> {
         return load_snapshot_bundle_from_apk_session(path, &apk);
     }
 
-    let bytes = fs::read(path).with_context(|| format!("read input file: {}", path.display()))?;
+    let bytes = read_input("input file", path)?;
     from_elf(path, path.to_path_buf(), None, bytes)
 }
 
