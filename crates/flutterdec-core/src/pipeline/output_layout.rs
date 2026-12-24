@@ -820,24 +820,31 @@ fn write_relative(root: &Path, relative: &str, bytes: &[u8]) -> Result<()> {
 ///
 /// Items must not share an output path, which `plan_layout` guarantees by keeping
 /// entry paths unique ignoring case. Chunks are joined in order, so the error
-/// returned is the one for the earliest failing item.
+/// returned is the one for the earliest failing item. A chunk whose thread cannot
+/// be created is written on the calling thread.
 fn write_in_parallel<T: Sync>(
     items: &[T],
     write: impl Fn(&T) -> Result<()> + Sync,
 ) -> Result<()> {
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
     let chunk_size = items.len().div_ceil(workers).max(1);
+    let write_chunk = |chunk: &[T]| chunk.iter().try_for_each(&write);
     std::thread::scope(|scope| {
         let handles: Vec<_> = items
             .chunks(chunk_size)
-            .map(|chunk| scope.spawn(|| chunk.iter().try_for_each(&write)))
+            .map(|chunk| {
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || write_chunk(chunk))
+                    .map_err(|_| write_chunk(chunk))
+            })
             .collect();
         let results: Vec<Result<()>> = handles
             .into_iter()
-            .map(|handle| {
-                handle
+            .map(|handle| match handle {
+                Ok(handle) => handle
                     .join()
-                    .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+                    .unwrap_or_else(|payload| std::panic::resume_unwind(payload)),
+                Err(written_here) => written_here,
             })
             .collect();
         results.into_iter().collect()
@@ -1374,27 +1381,29 @@ fn write_library_layout(
         write_relative(out_dir, &entry.path, terminated(&artifact.source).as_bytes())
     })?;
 
-    write_in_parallel(&entries, |entry| {
-        if emit_asm {
-            if let Some(function) = disasm_by_id.get(&entry.function_id) {
-                let mut lines = Vec::with_capacity(function.instructions.len());
-                for instruction in &function.instructions {
-                    lines.push(format_asm_instruction_line(instruction, emit_asm_opcodes));
+    if emit_asm || emit_ir {
+        write_in_parallel(&entries, |entry| {
+            if emit_asm {
+                if let Some(function) = disasm_by_id.get(&entry.function_id) {
+                    let mut lines = Vec::with_capacity(function.instructions.len());
+                    for instruction in &function.instructions {
+                        lines.push(format_asm_instruction_line(instruction, emit_asm_opcodes));
+                    }
+                    let path = artifact_path("asm", &entry.detail_path, "s");
+                    write_relative(out_dir, &path, terminated(&lines.join("\n")).as_bytes())?;
                 }
-                let path = artifact_path("asm", &entry.detail_path, "s");
-                write_relative(out_dir, &path, terminated(&lines.join("\n")).as_bytes())?;
             }
-        }
-        if emit_ir {
-            if let Some(function) = ir_by_id.get(&entry.function_id) {
-                let mut body = serde_json::to_vec_pretty(function)?;
-                body.push(b'\n');
-                let path = artifact_path("ir", &entry.detail_path, "json");
-                write_relative(out_dir, &path, &body)?;
+            if emit_ir {
+                if let Some(function) = ir_by_id.get(&entry.function_id) {
+                    let mut body = serde_json::to_vec_pretty(function)?;
+                    body.push(b'\n');
+                    let path = artifact_path("ir", &entry.detail_path, "json");
+                    write_relative(out_dir, &path, &body)?;
+                }
             }
-        }
-        Ok(())
-    })?;
+            Ok(())
+        })?;
+    }
 
     let pubspec = format!(
         "name: {}\ndescription: Recovered pseudocode written by flutterdec. Not original source.\npublish_to: none\n",
