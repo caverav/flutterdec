@@ -4,12 +4,13 @@ use flutterdec_adapter::store::{self, EntryState};
 use flutterdec_core::{
     available_adapters, error_category, run_decompile, run_diff, run_engine_fingerprint, run_info,
     run_symbol_map, AdapterBackend, DecompileAnalysisProfile, DecompileEngineOptionOverrides,
-    DecompileEngineOptions, DecompileOptions, DiffOptions, EngineFingerprintOptions, FunctionScope,
-    FunctionTarget, OutputLayout, ProviderReport, QualityGateFailed, QualityReport,
-    SymbolMapOptions,
+    DecompileEngineOptions, DecompileOptions, DecompileOutput, DiffOptions,
+    EngineFingerprintOptions, FunctionFilter, FunctionScope, FunctionTarget, LayoutEntry,
+    OutputLayout, ProviderReport, QualityGateFailed, QualityReport, SymbolMapOptions,
 };
 use flutterdec_loader::layout::Layout;
 use flutterdec_loader::registry::CompatibilityRegistry;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -28,12 +29,16 @@ never executed.
 Typical flow:
   1. flutterdec info <APK>                    inspect the target
   2. flutterdec adapter install --dart-hash <HASH>  install the matching adapter
-  3. flutterdec decompile <APK> -o <DIR>      recover pseudocode")]
+  3. flutterdec decompile <APK> -o <DIR>      recover pseudocode
+  4. flutterdec functions <DIR> --name <TEXT> find a recovered function
+  5. flutterdec show <DIR> id:<N>             read it")]
 #[command(after_help = "\
 Examples:
   flutterdec info ./sample.apk --json
   flutterdec decompile ./sample.apk -o ./out
   flutterdec decompile ./sample.apk -o ./out --emit-asm --emit-ir
+  flutterdec functions ./out --package my_app --name login
+  flutterdec show ./out id:42
   flutterdec diff --old ./old.apk --new ./new.apk -o ./out-diff --json
 
 Exit status:
@@ -55,6 +60,10 @@ enum Command {
     Info(InfoCmd),
     /// Recover Dart pseudocode from a Flutter AOT snapshot
     Decompile(DecompileCmd),
+    /// Search the functions a decompile wrote
+    Functions(FunctionsCmd),
+    /// Print the pseudocode of one function a decompile wrote
+    Show(ShowCmd),
     /// Compare two builds at recovered-function level
     Diff(DiffCmd),
     /// Identify the Flutter engine build from an ELF
@@ -334,6 +343,44 @@ which override whichever profile is selected."
 }
 
 #[derive(Args, Debug)]
+struct FunctionsCmd {
+    /// Directory a previous decompile wrote
+    #[arg(value_name = "DIR")]
+    out_dir: PathBuf,
+    /// Keep functions whose name contains this text, ignoring case
+    #[arg(long, value_name = "TEXT")]
+    name: Option<String>,
+    /// Keep functions whose class contains this text, ignoring case
+    #[arg(long, value_name = "TEXT")]
+    class: Option<String>,
+    /// Keep functions whose library URI contains this text, ignoring case
+    #[arg(long, value_name = "TEXT")]
+    library: Option<String>,
+    /// Keep functions of exactly this Dart package
+    #[arg(long, value_name = "NAME")]
+    package: Option<String>,
+    /// Print at most this many functions; the total is always reported
+    #[arg(long, value_name = "N", default_value_t = 20)]
+    limit: usize,
+    /// Print the matches as JSON instead of a table
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args, Debug)]
+struct ShowCmd {
+    /// Directory a previous decompile wrote
+    #[arg(value_name = "DIR")]
+    out_dir: PathBuf,
+    /// Function to print: id:<N>, va:0x<ADDR>, 0x<ADDR>, or <N>
+    #[arg(value_name = "TARGET", value_parser = parse_function_target)]
+    target: FunctionTarget,
+    /// Print the index entry and the source as JSON
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args, Debug)]
 struct DiffCmd {
     /// Baseline APK or libapp.so
     #[arg(long = "old", value_name = "INPUT")]
@@ -538,6 +585,8 @@ impl Command {
         match self {
             Self::Info(cmd) => cmd.json,
             Self::Decompile(cmd) => cmd.json,
+            Self::Functions(cmd) => cmd.json,
+            Self::Show(cmd) => cmd.json,
             Self::Diff(cmd) => cmd.json,
             Self::EngineFingerprint(cmd) => cmd.json,
             Self::MapSymbols(cmd) => cmd.json,
@@ -587,18 +636,21 @@ fn print_failure(err: &anyhow::Error) {
 }
 
 fn run(cli: Cli) -> Result<ExitCode> {
-    // Resolved once, from the executable and the environment. Nothing below
-    // this line may consult the current directory for a repository root: that
-    // is what made a packaged binary behave differently per working directory.
-    let layout = Layout::resolve().context("resolve flutterdec data and store locations")?;
+    // Resolved from the executable and the environment. Nothing below this line
+    // may consult the current directory for a repository root: that is what made
+    // a packaged binary behave differently per working directory. Commands that
+    // read no packaged data skip it, so they work without that data.
+    let layout = || Layout::resolve().context("resolve flutterdec data and store locations");
 
     match cli.command {
-        Command::Info(cmd) => handle_info(&layout, cmd)?,
-        Command::Decompile(cmd) => return handle_decompile(&layout, cmd),
-        Command::Diff(cmd) => handle_diff(&layout, cmd)?,
+        Command::Info(cmd) => handle_info(&layout()?, cmd)?,
+        Command::Decompile(cmd) => return handle_decompile(&layout()?, cmd),
+        Command::Functions(cmd) => return handle_functions(cmd),
+        Command::Show(cmd) => return handle_show(cmd),
+        Command::Diff(cmd) => handle_diff(&layout()?, cmd)?,
         Command::EngineFingerprint(cmd) => handle_engine_fingerprint(cmd)?,
-        Command::MapSymbols(cmd) => handle_map_symbols(&layout, cmd)?,
-        Command::Adapter(cmd) => return handle_adapter(&layout, cmd),
+        Command::MapSymbols(cmd) => handle_map_symbols(&layout()?, cmd)?,
+        Command::Adapter(cmd) => return handle_adapter(&layout()?, cmd),
     }
 
     Ok(ExitCode::SUCCESS)
@@ -796,6 +848,141 @@ fn handle_decompile(layout: &Layout, cmd: DecompileCmd) -> Result<ExitCode> {
             print_failure(&err);
             Ok(ExitCode::from(QUALITY_GATE_FAILURE))
         }
+    }
+}
+
+fn handle_functions(cmd: FunctionsCmd) -> Result<ExitCode> {
+    let output = DecompileOutput::open(&cmd.out_dir)?;
+    let found = output.find(&FunctionFilter {
+        name: cmd.name,
+        class: cmd.class,
+        library: cmd.library,
+        package: cmd.package,
+    });
+    let shown = &found[..found.len().min(cmd.limit)];
+    if cmd.json {
+        let report = serde_json::json!({
+            "total": output.function_count(),
+            "matched": found.len(),
+            "functions": shown,
+        });
+        return print_text(&format!("{report:#}\n"));
+    }
+
+    let mut text = format!(
+        "{} of {} functions match",
+        found.len(),
+        output.function_count()
+    );
+    if shown.len() < found.len() {
+        text.push_str(&format!(
+            ", showing {}; narrow the filters or pass --limit {}",
+            shown.len(),
+            found.len()
+        ));
+    }
+    text.push('\n');
+    if !shown.is_empty() {
+        text.push_str(&function_table(shown));
+    }
+    print_text(&text)
+}
+
+fn function_table(functions: &[&LayoutEntry]) -> String {
+    let mut rows = vec![["ID", "NAME", "NAME FROM", "CLASS", "LOCATION"].map(str::to_string)];
+    rows.extend(functions.iter().map(|function| {
+        [
+            format!("id:{}", function.function_id),
+            printable(function.model_name.as_deref().unwrap_or(&function.name)),
+            function
+                .name_provenance
+                .map_or("-", |provenance| provenance.as_str())
+                .to_string(),
+            printable(function.class.as_deref().unwrap_or("-")),
+            printable(&function_location(function)),
+        ]
+    }));
+    let mut widths = [0; 5];
+    for row in &rows {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    // The last column is left unpadded so lines carry no trailing spaces.
+    widths[4] = 0;
+    let mut table = String::new();
+    for row in &rows {
+        let cells: Vec<String> = row
+            .iter()
+            .zip(widths)
+            .map(|(cell, width)| format!("{cell:<width$}"))
+            .collect();
+        table.push_str(&cells.join("  "));
+        table.push('\n');
+    }
+    table
+}
+
+fn function_location(function: &LayoutEntry) -> String {
+    match (function.line_start, function.line_end) {
+        (Some(start), Some(end)) => format!("{}:{start}-{end}", function.path),
+        _ => function.path.clone(),
+    }
+}
+
+/// Names come from the analyzed app, so a control character in one could forge
+/// a row or drive the terminal.
+fn printable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn handle_show(cmd: ShowCmd) -> Result<ExitCode> {
+    let output = DecompileOutput::open(&cmd.out_dir)?;
+    let function = output.function(cmd.target)?;
+    let source = output.source(function)?;
+    if cmd.json {
+        let report = serde_json::json!({ "function": function, "source": source });
+        return print_text(&format!("{report:#}\n"));
+    }
+
+    let mut text = format!("// id:{} va:{}\n", function.function_id, function.entry_va);
+    for (label, value, provenance) in [
+        ("name", &function.model_name, function.name_provenance),
+        ("class", &function.class, function.class_provenance),
+        ("library", &function.library, function.library_provenance),
+    ] {
+        if let Some(value) = value {
+            text.push_str(&format!("// {label}: {}", printable(value)));
+            if let Some(provenance) = provenance {
+                text.push_str(&format!(" ({})", provenance.as_str()));
+            }
+            text.push('\n');
+        }
+    }
+    text.push_str(&format!(
+        "// source: {}\n",
+        printable(&function_location(function))
+    ));
+    text.push_str(&source);
+    print_text(&text)
+}
+
+/// `println!` panics when the reader closes the pipe early, which `| head` does
+/// on any long listing.
+fn print_text(text: &str) -> Result<ExitCode> {
+    match std::io::stdout().lock().write_all(text.as_bytes()) {
+        Err(err) if err.kind() != std::io::ErrorKind::BrokenPipe => {
+            Err(err).context("write to stdout")
+        }
+        _ => Ok(ExitCode::SUCCESS),
     }
 }
 

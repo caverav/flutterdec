@@ -400,6 +400,9 @@ pub fn error_category(error: &anyhow::Error) -> &'static str {
         if cause.downcast_ref::<InputUnreadable>().is_some() {
             return "input_unreadable";
         }
+        if let Some(query) = cause.downcast_ref::<OutputQueryError>() {
+            return output_query_error_category(query);
+        }
     }
     "unclassified"
 }
@@ -559,6 +562,7 @@ pub struct DiffReport {
 
 include!("pipeline/helpers.rs");
 include!("pipeline/output_layout.rs");
+include!("pipeline/output_query.rs");
 include!("pipeline/fallback.rs");
 include!("pipeline/model.rs");
 include!("pipeline/quality.rs");

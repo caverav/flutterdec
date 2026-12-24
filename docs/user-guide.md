@@ -234,6 +234,13 @@ Decompile with the default app-focused scope:
 flutterdec decompile ./sample.apk -o ./out
 ```
 
+Find a recovered function and read it, without opening its whole library file:
+
+```bash
+flutterdec functions ./out --package my_app --name login
+flutterdec show ./out id:42
+```
+
 Decompile with extra artifacts:
 
 ```bash
@@ -447,7 +454,7 @@ per function in either layout.
 
 Most users should start by reading:
 
-- `lib/**/*.dart`, then `index.json`
+- `lib/**/*.dart`, or `flutterdec functions` and `flutterdec show` to go straight to one function
 - `report.json.android_startup`
 - `quality.json`
 

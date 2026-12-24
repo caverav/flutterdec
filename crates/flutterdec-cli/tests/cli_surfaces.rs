@@ -846,3 +846,163 @@ fn invalid_arguments_do_not_share_an_exit_status_with_any_outcome() {
         assert_eq!(code(&prefix.run(&args)), 2, "{args:?}");
     }
 }
+
+/// A decompile output with one library file and names chosen by the case.
+fn write_output(prefix: &Prefix, names: &[&str]) -> String {
+    let out = out_dir(prefix, "written");
+    fs::create_dir_all(out.join("lib")).expect("mkdir lib");
+    let mut source = String::new();
+    let mut entries = Vec::new();
+    for (index, name) in names.iter().enumerate() {
+        let id = index + 1;
+        source.push_str(&format!(
+            "// function_id: {id} | class: Page\ndynamic body_{id}() {{}}\n"
+        ));
+        entries.push(serde_json::json!({
+            "function_id": id,
+            "path": "lib/main.dart",
+            "name": name,
+            "model_name": name,
+            "name_provenance": "heuristic",
+            "class": "Page",
+            "library": "package:app/main.dart",
+            "entry_va": "0x10",
+            "function_provenance": "exact",
+            "class_provenance": "exact",
+            "library_provenance": "exact",
+            "placement": "model",
+            "collision": false,
+            "line_start": id * 2,
+            "line_end": id * 2,
+        }));
+    }
+    fs::write(out.join("lib/main.dart"), source).expect("write source");
+    let index = serde_json::json!({ "schema_version": 2, "entries": entries });
+    fs::write(out.join("index.json"), index.to_string()).expect("write index");
+    out.to_str().expect("path").to_string()
+}
+
+#[test]
+fn a_decompiled_function_is_found_and_shown() {
+    let prefix = Prefix::answering();
+    let input = write_libapp(&prefix, "unknown.so", UNKNOWN_HASH);
+    let out = out_dir(&prefix, "out");
+    let out_arg = out.to_str().expect("path").to_string();
+    let decompile = prefix.run(&decompile_args(&input, &out_arg));
+    assert_eq!(code(&decompile), 0, "{}", stderr(&decompile));
+    let index = read_json(&out.join("index.json"));
+    let entry = &index["entries"][0];
+
+    let functions = prefix.run(&["functions", &out_arg, "--json"]);
+    assert_eq!(code(&functions), 0, "{}", stderr(&functions));
+    let functions = json(&functions);
+    assert_eq!(functions["total"], index["counts"]["functions"]);
+    assert_eq!(functions["matched"], functions["total"]);
+    assert_eq!(&functions["functions"][0], entry);
+
+    let target = format!("id:{}", entry["function_id"]);
+    let show = prefix.run(&["show", &out_arg, &target, "--json"]);
+    assert_eq!(code(&show), 0, "{}", stderr(&show));
+    let show = json(&show);
+    assert_eq!(&show["function"], entry);
+    let file = out.join(entry["path"].as_str().expect("path"));
+    let written = fs::read_to_string(file).expect("source");
+    assert_eq!(show["source"], text(&written));
+
+    let plain = prefix.run(&["show", &out_arg, &target]);
+    assert!(stdout(&plain).ends_with(&written), "{}", stdout(&plain));
+}
+
+#[test]
+fn a_function_listing_always_states_how_many_match() {
+    let prefix = Prefix::new();
+    let out = write_output(&prefix, &["send", "resend", "close"]);
+
+    let some = prefix.run(&["functions", &out, "--name", "send", "--limit", "1"]);
+    assert_eq!(code(&some), 0, "{}", stderr(&some));
+    assert_eq!(
+        stdout(&some),
+        "2 of 3 functions match, showing 1; narrow the filters or pass --limit 2\n\
+         ID    NAME  NAME FROM  CLASS  LOCATION\n\
+         id:1  send  heuristic  Page   lib/main.dart:2-2\n"
+    );
+
+    let none = prefix.run(&["functions", &out, "--name", "absent"]);
+    assert_eq!(code(&none), 0, "{}", stderr(&none));
+    assert_eq!(stdout(&none), "0 of 3 functions match\n");
+}
+
+#[test]
+fn a_recovered_name_cannot_forge_a_line_or_reach_the_terminal() {
+    let prefix = Prefix::new();
+    let out = write_output(&prefix, &["a\nid:9  forged\u{1b}[2J"]);
+
+    let functions = prefix.run(&["functions", &out]);
+    assert_eq!(stdout(&functions).lines().count(), 3);
+    let show = prefix.run(&["show", &out, "id:1"]);
+    for output in [functions, show] {
+        assert_eq!(code(&output), 0, "{}", stderr(&output));
+        assert!(!stdout(&output).contains('\u{1b}'), "{}", stdout(&output));
+        assert!(!stdout(&output).contains("\nid:9"), "{}", stdout(&output));
+    }
+}
+
+#[test]
+fn a_query_that_cannot_be_answered_says_why() {
+    let prefix = Prefix::new();
+    let out = write_output(&prefix, &["a", "b"]);
+    let malformed = out_dir(&prefix, "malformed");
+    fs::create_dir_all(&malformed).expect("mkdir");
+    fs::write(malformed.join("index.json"), "{}").expect("write index");
+    let malformed = malformed.to_str().expect("path");
+    let newer = out_dir(&prefix, "newer");
+    fs::create_dir_all(&newer).expect("mkdir");
+    fs::write(
+        newer.join("index.json"),
+        r#"{"schema_version": 3, "entries": []}"#,
+    )
+    .expect("write index");
+    let newer = newer.to_str().expect("path");
+
+    for (args, expected) in [
+        (vec!["show", &out, "id:9"], "function_not_found"),
+        (vec!["show", &out, "0x10"], "function_ambiguous"),
+        (vec!["functions", malformed], "output_index_invalid"),
+        (vec!["functions", newer], "output_index_invalid"),
+        (vec!["functions", "/nonexistent"], "input_unreadable"),
+    ] {
+        let output = prefix.run(&args);
+        assert_eq!(code(&output), 1, "{args:?}: {}", stderr(&output));
+        assert_eq!(category(&output), expected, "{args:?}");
+    }
+    let ambiguous = prefix.run(&["show", &out, "0x10"]);
+    assert!(
+        stderr(&ambiguous).contains("id:1 id:2"),
+        "{}",
+        stderr(&ambiguous)
+    );
+    assert_eq!(code(&prefix.run(&["show", &out, "send"])), 2);
+}
+
+#[test]
+fn a_query_needs_no_packaged_data_and_survives_a_closed_pipe() {
+    let prefix = Prefix::new();
+    let names = vec!["a_function_with_a_long_name"; 5_000];
+    let out = write_output(&prefix, &names);
+    let empty = out_dir(&prefix, "empty");
+    fs::create_dir_all(&empty).expect("mkdir");
+
+    let mut child = prefix
+        .cmd()
+        .env("FLUTTERDEC_DATA_DIR", &empty)
+        .args(["functions", &out, "--limit", "5000"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    drop(child.stdout.take());
+    let output = child.wait_with_output().expect("wait");
+
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    assert_eq!(stderr(&output), "");
+}

@@ -153,6 +153,48 @@ Adapter backend environment:
 - `FLUTTERDEC_BLUTTER_CMD`: full command to execute Blutter bridge backend
 - `FLUTTERDEC_BLUTTER_PY`: path to `blutter.py` (uses current Python interpreter)
 
+## `flutterdec functions`
+
+Usage:
+
+```bash
+flutterdec functions <DIR> [--name <TEXT>] [--class <TEXT>] [--library <TEXT>] [--package <NAME>] [--limit <N>] [--json]
+```
+
+Searches `index.json` in a directory `decompile` wrote. It needs neither the input nor an adapter.
+
+- `<DIR>`: the `-o` directory of a previous `decompile`
+- `--name <TEXT>`, `--class <TEXT>`, `--library <TEXT>`: keep functions where the value contains the
+  text, ignoring case. `--name` looks at `name`, `model_name` and `declared_name`
+- `--package <NAME>`: keep functions of exactly this Dart package
+- `--limit <N>` (default `20`): how many matches to print
+- `--json`: print `total`, `matched` and `functions`, whose items are the entries of `index.json`
+
+Filters combine. Functions whose whole name is the text come first, and the rest keep the order of
+the index. The first line always says how many functions match, including zero, which is not an error.
+
+`NAME FROM` is `name_provenance`: `exact` was read from the snapshot, `derived` was composed by the
+producer (`allocate_Foo`), and `heuristic` is a guess. `-` means the model has no name for the function,
+or the output was written before the index recorded this.
+
+## `flutterdec show`
+
+Usage:
+
+```bash
+flutterdec show <DIR> <TARGET> [--json]
+```
+
+Prints the pseudocode of one function, preceded by comments with its id, entry address, name, class,
+library and source location.
+
+- `<TARGET>`: `id:<N>`, `va:0x<ADDR>`, `0x<ADDR>`, or `<N>`, compared with `function_id` and `entry_va`
+  in `index.json`. When several functions share the address, the command fails and lists their ids
+- `--json`: print the index entry as `function` and the pseudocode as `source`
+
+It fails with `output_source_mismatch` if a library file no longer has the function where the index
+says it is. In files that hold a single function, edits are not detected.
+
 ## `flutterdec diff`
 
 Usage:
@@ -376,6 +418,8 @@ are reported as text on stderr only.
   `layout_no_data_home`
 - a file named on the command line could not be read: `input_unreadable`
 - the run finished and a quality gate failed: `quality_gate_failed`
+- `functions` or `show` could not answer from an output directory: `output_index_invalid`,
+  `function_not_found`, `function_ambiguous`, `output_source_mismatch`
 - `unclassified` for anything else
 
 The category does not depend on which command hit the condition. A registry

@@ -229,6 +229,13 @@ Start with these files, in this order:
 3. `out/report.json` - what was analyzed and what was recovered
 4. `out/quality.json` - how complete the recovery was
 
+To go straight to one function, search the index and print the match:
+
+```bash
+flutterdec functions ./out --package my_app --name login
+flutterdec show ./out id:42
+```
+
 ### About exit code 3
 
 > [!IMPORTANT]
@@ -372,6 +379,8 @@ backend is refused by name rather than answered by core recovery: requesting `se
 | Include framework internals | `flutterdec decompile ./app.apk -o ./out --function-scope all` |
 | Only specific packages | `flutterdec decompile ./app.apk -o ./out --function-scope app --app-package my_app` |
 | One function, plus asm | `flutterdec decompile ./app.apk -o ./out --target id:42 --emit-asm` |
+| Find a recovered function | `flutterdec functions ./out --package my_app --name login` |
+| Read one recovered function | `flutterdec show ./out id:42` |
 | Also write asm and IR | `flutterdec decompile ./app.apk -o ./out --emit-asm --emit-ir` |
 | Add raw opcode words | `flutterdec decompile ./app.apk -o ./out --emit-asm --emit-asm-opcodes` |
 | Ghidra import script | `flutterdec decompile ./app.apk -o ./out --emit-ghidra-script` |
@@ -466,6 +475,8 @@ Each toggle has a `--with-*` and a `--no-*` form, and overrides whichever
 | --- | --- |
 | `flutterdec info <INPUT>` | Inspect a target: snapshot identity, arch, features, adapter status |
 | `flutterdec decompile <INPUT> -o <DIR>` | Recover pseudocode and reports |
+| `flutterdec functions <DIR> [--name <TEXT>]` | Search the functions a decompile wrote |
+| `flutterdec show <DIR> <TARGET>` | Print the pseudocode of one of them |
 | `flutterdec diff --old <IN> --new <IN> -o <DIR>` | Compare two builds at recovered-function level |
 | `flutterdec adapter install --dart-hash <HASH>` | Install the registry-verified adapter for a snapshot hash |
 | `flutterdec adapter list` | Show install state per known adapter record |
@@ -527,7 +538,7 @@ Not sure where to start? Pick a file by question:
 | If you want to... | Start with... |
 | --- | --- |
 | Read recovered logic | `lib/**/*.dart`, then `index.json` |
-| Find a function by name or id | `index.json` or `grep -r` |
+| Find a function by name or id | `flutterdec functions`, then `flutterdec show` |
 | Validate the decompiler | `artifacts/asm/**/*.s` and `artifacts/ir/**/*.json` |
 | Understand app startup | `report.json.android_startup` |
 | Check analysis health | `quality.json` and `report.json` |

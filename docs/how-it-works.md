@@ -924,7 +924,8 @@ Interpretation guidance:
 - `out_dir/sdk/**/*.dart` for Dart SDK libraries
 - `out_dir/build/**/*.dart` for Flutter build-path libraries
 - `out_dir/unattributed/*.dart` for functions with no library, one file per function
-- `out_dir/index.json` mapping every function to its file, library, class, entry address, and provenance, with `line_start` and `line_end` on composed declarations
+- `out_dir/index.json` mapping every function to its file, library, class, entry address, and provenance, with `line_start` and `line_end` on composed declarations. `name_provenance` is about `model_name`; `function_provenance` is about the code range, so it says nothing about the name
+- `flutterdec functions` and `flutterdec show` read `index.json` back; `show` checks the header comment above a composed declaration and refuses a file that no longer matches the index
 - owner-qualified declarations such as `HomePage_build`; pass `--layout project` for one file per function
 - `out_dir/pubspec.yaml` and `out_dir/README.md`
 - `out_dir/artifacts/asm/**/*.s` (when `--emit-asm`)

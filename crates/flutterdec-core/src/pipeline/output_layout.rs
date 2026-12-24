@@ -8,9 +8,9 @@ const MAX_COMPONENT_BYTES: usize = 120;
 const MAX_RELATIVE_PATH_BYTES: usize = 3_500;
 const LAYOUT_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Placement {
+pub enum Placement {
     Model,
     None,
     Heuristic,
@@ -25,6 +25,7 @@ struct LayoutFunction {
     emitted_name: String,
     /// The model's recovered bare name, before canonical rewriting.
     model_name: Option<String>,
+    name_provenance: Option<Provenance>,
     /// The producer composed the name, so it is not a member of `class`.
     name_is_composed: bool,
     class: Option<String>,
@@ -35,32 +36,37 @@ struct LayoutFunction {
     placement: Placement,
 }
 
-#[derive(Debug, Clone, Serialize)]
-struct LayoutEntry {
-    function_id: u64,
-    path: String,
-    name: String,
-    model_name: Option<String>,
+/// One function in `index.json`.
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct LayoutEntry {
+    pub function_id: u64,
+    pub path: String,
+    pub name: String,
+    pub model_name: Option<String>,
+    /// How `model_name` was recovered. `None` when there is no such name, and
+    /// when reading an index written before this field existed.
+    pub name_provenance: Option<Provenance>,
     #[serde(skip)]
     name_is_composed: bool,
-    class: Option<String>,
-    library: Option<String>,
-    entry_va: String,
-    function_provenance: Option<&'static str>,
-    class_provenance: Option<&'static str>,
-    library_provenance: Option<&'static str>,
-    placement: Placement,
-    collision: bool,
+    pub class: Option<String>,
+    pub library: Option<String>,
+    pub entry_va: String,
+    /// How the code range was recovered, which says nothing about the name.
+    pub function_provenance: Option<Provenance>,
+    pub class_provenance: Option<Provenance>,
+    pub library_provenance: Option<Provenance>,
+    pub placement: Placement,
+    pub collision: bool,
     /// Per-function path used for asm and IR artifacts. In library layout this
     /// is the Phase A path even though `path` names the composed library file.
     #[serde(skip)]
     detail_path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    line_start: Option<usize>,
+    pub line_start: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    line_end: Option<usize>,
+    pub line_end: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    declared_name: Option<String>,
+    pub declared_name: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -573,13 +579,14 @@ fn plan_layout(
                 path: candidate.path.clone(),
                 name: function.emitted_name.clone(),
                 model_name: function.model_name.clone(),
+                name_provenance: function.name_provenance,
                 name_is_composed: function.name_is_composed,
                 class: function.class.clone(),
                 library: function.library.clone(),
                 entry_va: format!("0x{:x}", function.entry_va),
-                function_provenance: function.function_provenance.map(Provenance::as_str),
-                class_provenance: function.class_provenance.map(Provenance::as_str),
-                library_provenance: function.library_provenance.map(Provenance::as_str),
+                function_provenance: function.function_provenance,
+                class_provenance: function.class_provenance,
+                library_provenance: function.library_provenance,
                 placement,
                 collision: candidate.collision,
                 detail_path: candidate.path.clone(),
@@ -717,6 +724,9 @@ fn build_layout_functions(
                 entry_va,
                 emitted_name,
                 model_name,
+                name_provenance: function
+                    .and_then(|function| function.name.as_ref())
+                    .map(|name| name.provenance),
                 name_is_composed: function.is_some_and(|function| {
                     function.name.is_some() && crate::dart_selector_of(function).is_none()
                 }),
@@ -788,7 +798,9 @@ fn project_readme(root_package: Option<&str>, layout: OutputLayout) -> String {
          Use `index.json` to map every function to its source file, function id,\n\
          library, class, entry address and provenance. Composed functions also\n\
          carry `line_start` and `line_end`. `name` is the display name;\n\
-         `model_name` keeps the exact recovered name.\n"
+         `model_name` keeps the exact recovered name.\n\n\
+         `flutterdec functions <this directory>` searches that index, and\n\
+         `flutterdec show <this directory> id:<N>` prints one function.\n"
     )
 }
 
@@ -1188,6 +1200,12 @@ fn rename_function_declaration(source: &str, old: &str, new: &str) -> String {
     out
 }
 
+/// How the comment above a composed declaration starts. `show` looks for it to
+/// tell that the line span in the index still points at that function.
+fn composed_header_prefix(function_id: u64) -> String {
+    format!("// function_id: {function_id} |")
+}
+
 fn write_library_layout(
     out_dir: &Path,
     plan: &LayoutPlan,
@@ -1341,8 +1359,8 @@ fn write_library_layout(
                 rename_function_declaration(&artifact.source, &artifact.function_name, &declared);
             let source = source.trim_end_matches('\n');
             let header = format!(
-                "// function_id: {} | class: {} | function: {} | entry_va: {}\n",
-                entry.function_id,
+                "{} class: {} | function: {} | entry_va: {}\n",
+                composed_header_prefix(entry.function_id),
                 entry.class.as_deref().unwrap_or("-"),
                 entry.model_name.as_deref().unwrap_or("-"),
                 entry.entry_va
@@ -1468,6 +1486,7 @@ mod output_layout_tests {
             entry_va,
             emitted_name: name.to_string(),
             model_name: Some(name.to_string()),
+            name_provenance: Some(Provenance::Exact),
             name_is_composed: false,
             class: class.map(str::to_string),
             class_provenance: class.map(|_| Provenance::Derived),
@@ -1862,6 +1881,66 @@ mod output_layout_tests {
         assert!(!out.join("lib/main/HomePage.build.dart").exists());
         assert!(out.join("lib/main.dart").is_file());
         assert!(out.join("artifacts/asm/lib/main/HomePage.build.s").is_file());
+    }
+
+    #[test]
+    fn one_function_reads_back_from_either_layout_and_not_from_an_edited_file() {
+        let functions = vec![
+            layout_function(1, 0x10, "build", Some("HomePage"), Some("package:app/main.dart")),
+            layout_function(2, 0x20, "close", Some("HomePage"), Some("package:app/main.dart")),
+            layout_function(3, 0x30, "fn_0x30", None, None),
+        ];
+        let plan = plan_layout(&functions, Some("app"), "flag");
+        let pseudo = vec![
+            artifact(1, "build", "dynamic build() {\n  return 0;\n}\n"),
+            artifact(2, "close", "dynamic close() {\n  return 1;\n}\n"),
+            artifact(3, "fn_0x30", "dynamic fn_0x30() {}\n"),
+        ];
+        for (layout, build, close) in [
+            (OutputLayout::Library, "HomePage_build", "HomePage_close"),
+            (OutputLayout::Project, "build", "close"),
+        ] {
+            let directory = tempfile::tempdir().expect("temp dir");
+            let options = WriteOptions {
+                layout,
+                emit_asm: false,
+                emit_asm_opcodes: false,
+                emit_ir: false,
+                snapshot_hash: "80a49c7111088100a233b2ae788e1f48",
+                target_arch: "arm64",
+            };
+            write_project_layout(directory.path(), &plan, &pseudo, &[], &[], options)
+                .expect("write layout");
+            let output = DecompileOutput::open(directory.path()).expect("open output");
+            let source = |id| {
+                let entry = output
+                    .function(FunctionTarget::FunctionId(id))
+                    .expect("one function");
+                output.source(entry)
+            };
+            assert_eq!(
+                source(1).expect("build"),
+                format!("dynamic {build}() {{\n  return 0;\n}}\n")
+            );
+            assert_eq!(
+                source(2).expect("close"),
+                format!("dynamic {close}() {{\n  return 1;\n}}\n")
+            );
+            assert_eq!(source(3).expect("fn"), "dynamic fn_0x30() {}\n");
+            let build_entry = output.function(FunctionTarget::FunctionId(1)).expect("build");
+            assert_eq!(build_entry.name_provenance, Some(Provenance::Exact));
+
+            if layout == OutputLayout::Library {
+                let library = directory.path().join("lib/main.dart");
+                let text = fs::read_to_string(&library).expect("library");
+                fs::write(&library, format!("// a note\n// another\n{text}")).expect("edit library");
+                let error = source(1).expect_err("the span points at other lines now");
+                assert_eq!(error_category(&error), "output_source_mismatch");
+                fs::write(&library, "").expect("empty library");
+                let error = source(2).expect_err("the span is past the end now");
+                assert_eq!(error_category(&error), "output_source_mismatch");
+            }
+        }
     }
 
     #[test]
