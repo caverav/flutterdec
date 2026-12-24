@@ -303,47 +303,17 @@ impl<'a> FuncEmitter<'a> {
         let mut i = 0usize;
 
         while i < bytes.len() {
+            if let Some(len) = Self::string_literal_len(bytes, i) {
+                out.extend_from_slice(&bytes[i..i + len]);
+                i += len;
+                continue;
+            }
             if bytes[i..].starts_with(b"!((") {
-                let mut depth = 0i32;
-                let mut end = None;
-                let mut j = i + 1;
-                while j < bytes.len() {
-                    if bytes[j] == b'(' {
-                        depth += 1;
-                    } else if bytes[j] == b')' {
-                        depth -= 1;
-                        if depth == 0 {
-                            end = Some(j);
-                            break;
-                        }
-                    }
-                    j += 1;
-                }
-
-                if let Some(end_idx) = end {
-                    if let Ok(wrapped) = std::str::from_utf8(&bytes[i + 1..=end_idx]) {
-                        if let Some(inner) =
-                            wrapped.strip_prefix('(').and_then(|s| s.strip_suffix(')'))
-                        {
-                            if let Some((lhs, rhs)) = inner.split_once(" != ") {
-                                out.push(b'(');
-                                out.extend_from_slice(lhs.trim().as_bytes());
-                                out.extend_from_slice(b" == ");
-                                out.extend_from_slice(rhs.trim().as_bytes());
-                                out.push(b')');
-                                i = end_idx + 1;
-                                continue;
-                            }
-                            if let Some((lhs, rhs)) = inner.split_once(" == ") {
-                                out.push(b'(');
-                                out.extend_from_slice(lhs.trim().as_bytes());
-                                out.extend_from_slice(b" != ");
-                                out.extend_from_slice(rhs.trim().as_bytes());
-                                out.push(b')');
-                                i = end_idx + 1;
-                                continue;
-                            }
-                        }
+                if let Some(end) = Self::match_paren(input, i + 1) {
+                    if let Some(flipped) = Self::flip_equality(&input[i + 1..=end]) {
+                        out.extend_from_slice(flipped.as_bytes());
+                        i = end + 1;
+                        continue;
                     }
                 }
             }
@@ -354,26 +324,50 @@ impl<'a> FuncEmitter<'a> {
         String::from_utf8(out).unwrap_or_else(|_| input.to_string())
     }
 
+    /// The negation of a parenthesised `==` or `!=`. `None` when the equality is
+    /// only part of an operand, since flipping it there negates something else.
+    fn flip_equality(wrapped: &str) -> Option<String> {
+        let inner = Self::strip_outer_parens_once(wrapped)?;
+        if let Some(flipped) = Self::flip_equality(inner) {
+            return Some(format!("({flipped})"));
+        }
+
+        let bytes = inner.as_bytes();
+        let mut depth = 0i32;
+        let mut equality = None;
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if let Some(len) = Self::recovered_text_len(bytes, i) {
+                i += len;
+                continue;
+            }
+            match bytes[i] {
+                b'(' | b'[' => depth += 1,
+                b')' | b']' => depth -= 1,
+                b' ' if depth == 0 => match bytes.get(i..i + 4) {
+                    Some(b" && " | b" || ") => return None,
+                    Some(b" == " | b" != ") => {
+                        if equality.replace(i).is_some() {
+                            return None;
+                        }
+                    }
+                    _ if bytes[i..].starts_with(b" ? ") => return None,
+                    _ => {}
+                },
+                _ => {}
+            }
+            i += 1;
+        }
+
+        let (lhs, rest) = inner.split_at(equality?);
+        let (operator, rhs) = rest.split_at(4);
+        let flipped = if operator == " == " { " != " } else { " == " };
+        Some(format!("({lhs}{flipped}{rhs})"))
+    }
+
     pub(super) fn strip_outer_parens_once(expr: &str) -> Option<&str> {
         let t = expr.trim();
-        if t.len() < 2 || !t.starts_with('(') || !t.ends_with(')') {
-            return None;
-        }
-        let mut depth = 0i32;
-        for (idx, c) in t.char_indices() {
-            if c == '(' {
-                depth += 1;
-            } else if c == ')' {
-                depth -= 1;
-                if depth == 0 && idx + c.len_utf8() != t.len() {
-                    return None;
-                }
-            }
-            if depth < 0 {
-                return None;
-            }
-        }
-        if depth != 0 {
+        if !t.starts_with('(') || Self::match_paren(t, 0)? + 1 != t.len() {
             return None;
         }
         Some(&t[1..t.len() - 1])

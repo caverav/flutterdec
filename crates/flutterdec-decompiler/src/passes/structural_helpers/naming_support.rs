@@ -376,7 +376,7 @@ impl<'a> FuncEmitter<'a> {
         Some((callee, args))
     }
 
-    fn match_paren(s: &str, open: usize) -> Option<usize> {
+    pub(crate) fn match_paren(s: &str, open: usize) -> Option<usize> {
         let bytes = s.as_bytes();
         let mut depth = 0i32;
         let mut i = open;

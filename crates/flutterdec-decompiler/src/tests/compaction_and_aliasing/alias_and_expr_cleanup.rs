@@ -131,6 +131,36 @@ fn rewrites_negated_not_equal_comparisons() {
 }
 
 #[test]
+fn negation_flips_only_the_outermost_comparison() {
+    for (line, want) in [
+        (
+            "if (!((x + ((t1 != 0) ? 1 : 0)) == (y >> 1))) {",
+            "if ((x + ((t1 != 0) ? 1 : 0)) != (y >> 1)) {",
+        ),
+        (
+            r#"if (!((t1 == ") != ") != t2)) {"#,
+            r#"if ((t1 == ") != ") == t2) {"#,
+        ),
+    ] {
+        assert_eq!(FuncEmitter::clean_expr(line.to_string()), want);
+    }
+}
+
+#[test]
+fn negation_of_anything_but_one_comparison_is_kept() {
+    for line in [
+        "if (!(((t1 != null) ? t2 : t3) < 5)) {",
+        "if (!((t1) != 0 && t2)) {",
+        "if (!((t1) != 0 || t2)) {",
+        "if (!((t1) != 0 ? t2 : t3)) {",
+        "if (!((t1) != 0 == t2)) {",
+        r#"t1 = "!((a) == b)";"#,
+    ] {
+        assert_eq!(FuncEmitter::clean_expr(line.to_string()), line);
+    }
+}
+
+#[test]
 fn simplifies_redundant_wrapped_if_conditions() {
     let line = "  if (((arg0 == 1))) {".to_string();
     let got = FuncEmitter::clean_expr(line);

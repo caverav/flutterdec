@@ -827,7 +827,7 @@ Recent readability features include:
 - terminal tail pruning:
   - statements after `return`, `continue`, or `break` in the same block are removed until block close
 - negated comparison normalization:
-  - `!((a) != b)` to `((a) == b)` and `!((a) == b)` to `((a) != b)`
+  - `!((a) != b)` to `((a) == b)` and `!((a) == b)` to `((a) != b)`, only when the comparison is the whole negated expression
 - condition wrapper cleanup:
   - `if (((x == y))) {` to `if (x == y) {`
 - early loop structuring:
