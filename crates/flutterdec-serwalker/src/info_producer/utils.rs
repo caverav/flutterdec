@@ -23,7 +23,6 @@ pub(super) fn find_object_by_id<T: SnapshotObject>(
     let base_key = snapshot.cid_for_class_kind(T::KIND)? << 2;
 
     for flags in 0..4u32 {
-        // iterate through all cluster types for the same CID
         let Some(cluster) = snapshot.clusters.get(&(base_key | flags)) else {
             continue;
         };

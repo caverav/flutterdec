@@ -18,15 +18,12 @@ pub fn parse_field_table(stream: &mut Stream) -> anyhow::Result<FieldTable> {
     let mut field_table = FieldTable::default();
     let table_length = stream.read_unsigned()?;
 
-    // extremely unlikely but one never knows
     field_table.length = table_length.try_into().map_err(|_| {
         anyhow::anyhow!(
             "field table of length {} does not fit in usize",
             table_length
         )
     })?;
-
-    // field_table.field_refs = Vec::with_capacity(table_length as usize); // passed the try_into above, safe to raw cast
 
     for _ in 0..table_length {
         let refid = stream.read_ref_id()?;

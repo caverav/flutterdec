@@ -77,7 +77,7 @@ pub enum ProfileOperation<F> {
     },
 
     Extra {
-        target: String, // non-core field
+        target: String,
         codec: TargetType,
     },
 
@@ -87,7 +87,6 @@ pub enum ProfileOperation<F> {
     },
 
     Discard {
-        // read and discard.
         codec: TargetType,
     },
 }
