@@ -3,10 +3,8 @@ pub fn run_symbol_map(
     unstripped_path: &Path,
     opt: &SymbolMapOptions,
 ) -> Result<SymbolMapReport> {
-    let stripped_bytes = fs::read(stripped_path)
-        .with_context(|| format!("read stripped binary {}", stripped_path.display()))?;
-    let unstripped_bytes = fs::read(unstripped_path)
-        .with_context(|| format!("read unstripped binary {}", unstripped_path.display()))?;
+    let stripped_bytes = read_input("stripped binary", stripped_path)?;
+    let unstripped_bytes = read_input("unstripped binary", unstripped_path)?;
 
     let stripped_elf =
         Elf::parse(&stripped_bytes).with_context(|| "parse stripped ELF metadata")?;
@@ -176,7 +174,7 @@ pub fn load_elf_function_symbols(
     path: &Path,
     app_build_id: Option<&str>,
 ) -> Result<BTreeMap<u64, String>> {
-    let bytes = fs::read(path).with_context(|| format!("read ELF {}", path.display()))?;
+    let bytes = read_input("ELF", path)?;
     let elf = Elf::parse(&bytes).with_context(|| format!("parse ELF {}", path.display()))?;
     shared_build_id(gnu_build_id(&elf, &bytes), app_build_id)?;
     Ok(collect_symbols(&elf))
@@ -190,8 +188,7 @@ pub fn load_symbol_target_symbols(
     include_nearest: bool,
     app_targets: &HashSet<u64>,
 ) -> Result<BTreeMap<u64, String>> {
-    let bytes =
-        fs::read(path).with_context(|| format!("read symbol target map {}", path.display()))?;
+    let bytes = read_input("symbol target map", path)?;
     let entries: Vec<SymbolTargetSummary> = serde_json::from_slice(&bytes)
         .with_context(|| format!("parse symbol target map JSON {}", path.display()))?;
     if let Some(e) = entries.iter().find(|e| !app_targets.contains(&e.target_va)) {

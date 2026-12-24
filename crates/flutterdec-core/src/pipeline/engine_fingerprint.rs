@@ -33,8 +33,7 @@ pub fn run_engine_fingerprint(
     input_path: &Path,
     opt: &EngineFingerprintOptions,
 ) -> Result<EngineFingerprintReport> {
-    let bytes = fs::read(input_path)
-        .with_context(|| format!("read shared object {}", input_path.display()))?;
+    let bytes = read_input("shared object", input_path)?;
     let elf = goblin::elf::Elf::parse(&bytes)
         .with_context(|| format!("parse ELF metadata for {}", input_path.display()))?;
 

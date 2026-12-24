@@ -26,7 +26,8 @@ use flutterdec_loader::identity::IdentityRejection;
 use flutterdec_loader::layout::{Layout, LayoutError};
 use flutterdec_loader::registry::RegistryError;
 use flutterdec_loader::{
-    load_snapshot_bundle, load_snapshot_bundle_from_apk_session, ApkSession, SnapshotBundle,
+    load_snapshot_bundle, load_snapshot_bundle_from_apk_session, read_input, ApkSession,
+    InputUnreadable, SnapshotBundle,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -395,6 +396,9 @@ pub fn error_category(error: &anyhow::Error) -> &'static str {
         }
         if cause.downcast_ref::<QualityGateFailed>().is_some() {
             return "quality_gate_failed";
+        }
+        if cause.downcast_ref::<InputUnreadable>().is_some() {
+            return "input_unreadable";
         }
     }
     "unclassified"
