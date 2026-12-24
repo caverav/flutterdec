@@ -16,6 +16,7 @@ is never executed.
 - **Input**: a Flutter app for Android built for ARM64, as an APK or a bare `libapp.so`
 - **Output**: a project-shaped tree of `.dart` files under `lib/`, `packages/`, and `sdk/`, with one file per library by default (`--layout project` keeps one file per function), plus `index.json`, `report.json`, and `quality.json`, with optional asm, IR, and symbol scripts
 - **Use it for**: reversing an app, reviewing it for hardcoded secrets or logic flaws, or diffing two releases
+- **Works with coding agents**: any agent that can run shell commands can use the CLI directly, with no MCP server. Every command accepts `--json`, exit statuses tell a failure from a failed quality gate, and there is an optional [skill](#use-it-from-a-coding-agent)
 - **Status**: alpha research tool; see [Project status](#project-status)
 
 If you remember only three commands:
