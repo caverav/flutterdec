@@ -438,13 +438,9 @@ impl<'a> FuncEmitter<'a> {
                     [only] if Some(*only) != fallthrough => {
                         self.push_line(1, &format!("goto L{only};"));
                     }
-                    // The block ends in a `brk`, or `prune_calls_that_never_return`
-                    // cut it after a call that does not come back. The next listed
-                    // block is not reached from here, and adjacency in a goto listing
-                    // says it is.
-                    [] if fallthrough.is_some() => {
-                        self.push_line(1, "// no successor: control does not continue below");
-                    }
+                    // The next listed block is not reached from here, and
+                    // adjacency in a goto listing says it is.
+                    [] if fallthrough.is_some() => self.push_line(1, NO_SUCCESSOR),
                     _ => {}
                 }
             }

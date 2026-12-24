@@ -833,6 +833,8 @@ Recent readability features include:
 - early loop structuring:
   - detect loop headers from backward CFG edges
   - emit `while (true)` with `continue` for back-edge paths
+- end of a path:
+  - a block with no successor (it stops at a `brk`, or at a call that never returns) ends with `// no successor: control does not continue below`: neither the code after the enclosing `if` nor another loop iteration follows it
 - loop wrapper cleanup:
   - remove `while (true)` wrappers with no `continue` when the body already terminates at top level and no `break;` other than the trailing top-level one leaves the loop; that `break;` goes with the wrapper
 
@@ -842,7 +844,7 @@ Fallback for functions the structurer declines (irreducible control flow, or a s
 - every reachable block is listed once, in address order; a block not reached by falling through from the previous one is labelled `L<block id>:`
 - branches render as `if (cond) goto L<n>;`, jumps and back edges as `goto L<n>;` - this is not Dart source
 - a block with several predecessors (or reached only by a later back edge) starts from the reserved registers, the stack pointer, and each argument register no block that can reach it writes; a register some path writes reads as regN
-- a block with no successor (a call that never returns) ends with `// no successor: control does not continue below`
+- a block with no successor ends with `// no successor: control does not continue below` when another block is listed after it
 
 Exception handlers (`catch` and `finally` code):
 

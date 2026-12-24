@@ -818,21 +818,22 @@ impl<'a> FuncEmitter<'a> {
 
                     // An arm can also be empty because the lifter does not model
                     // its instructions. Eliding then deletes real computation, so
-                    // an empty arm carrying unmodelled work says so instead.
+                    // an arm carrying unmodelled work and nothing else says so.
                     let mut taken_lines = taken_lines;
                     let mut else_lines = else_lines;
                     for (lines, arm) in [(&mut taken_lines, taken), (&mut else_lines, not_taken)] {
-                        if !lines.is_empty() {
+                        if lines.iter().any(|line| line.trim() != NO_SUCCESSOR) {
                             continue;
                         }
                         let unlifted = self.unlifted_on_arm(arm, region_follow);
                         if unlifted > 0 {
                             self.unlifted_instructions += unlifted;
-                            lines.push(format!(
+                            let note = format!(
                                 "{}// {} instructions not lifted",
                                 "  ".repeat(indent + 1),
                                 unlifted
-                            ));
+                            );
+                            lines.insert(0, note);
                         }
                     }
 
@@ -1004,6 +1005,18 @@ impl<'a> FuncEmitter<'a> {
         // No terminator: falls through to the single successor.
         match self.regions.as_ref().expect("regions").successors(id) {
             [next] => Flow::Goto(*next),
+            // What is printed next, after the enclosing `if` or back at the top
+            // of the loop, is not reached from here, and nesting says it is. Any
+            // other last instruction means the function was cut short: its code
+            // goes on past what was decoded.
+            [] if block
+                .instrs
+                .last()
+                .is_some_and(|ins| matches!(ins.op, IROp::Call | IROp::Trap)) =>
+            {
+                self.push_line(indent, NO_SUCCESSOR);
+                Flow::Ends
+            }
             _ => Flow::Ends,
         }
     }
