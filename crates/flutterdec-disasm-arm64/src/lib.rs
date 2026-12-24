@@ -452,8 +452,8 @@ fn deep_link_signal_score(text: &str) -> i32 {
 /// How strongly one host-derived hint argues that its address is worth
 /// disassembling first.
 ///
-/// Scored from the hint's typed kind and origin, never from pool contents: an
-/// adapter authors those, and must not be able to set analysis priority.
+/// Reads only the hint. Pool selectors, which an adapter authors, also affect
+/// priority; `pool_selector_signal_score` scores those.
 fn hint_signal_score(hint: &Hint) -> i32 {
     let mut score = match (hint.kind, hint.origin) {
         (HintKind::BootMain, HintOrigin::AndroidManifest) => 5400,
