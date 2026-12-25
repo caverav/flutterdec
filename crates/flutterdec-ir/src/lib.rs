@@ -1,3 +1,4 @@
+use flutterdec_disasm_arm64::parallel::{default_workers, parallel_map};
 use flutterdec_disasm_arm64::{AsmInstruction, FunctionDisassembly};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -377,7 +378,12 @@ pub fn build_function_ir(d: &FunctionDisassembly) -> FunctionIr {
 }
 
 pub fn build_program_ir(disasm: &[FunctionDisassembly]) -> Vec<FunctionIr> {
-    disasm.iter().map(build_function_ir).collect()
+    parallel_map(
+        disasm,
+        default_workers(),
+        || (),
+        |_, d| build_function_ir(d),
+    )
 }
 
 #[cfg(test)]
