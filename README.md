@@ -234,4 +234,6 @@ Serwalker, the parser flutterdec ships, and the Dart snapshot layouts it uses ar
 research. flutterdec can also run [r2flutter](https://github.com/radareorg/r2flutter) and
 [Blutter](https://github.com/worawit/blutter) as external tools, and bundles neither.
 
+The layout table in `data/dart-profiles.json`, which Serwalker does not use, comes from r2flutter (MIT).
+
 flutterdec is released under the [MIT License](LICENSE).
