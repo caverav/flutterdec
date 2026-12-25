@@ -230,8 +230,8 @@ For security problems, follow [SECURITY.md](SECURITY.md).
 
 ## Credits and license
 
-The Dart snapshot layouts in `data/dart-profiles.json` come from
-[r2flutter](https://github.com/radareorg/r2flutter) (MIT). flutterdec can also run r2flutter and
+Serwalker, the parser flutterdec ships, and the Dart snapshot layouts it uses are this project's own
+research. flutterdec can also run [r2flutter](https://github.com/radareorg/r2flutter) and
 [Blutter](https://github.com/worawit/blutter) as external tools, and bundles neither.
 
 flutterdec is released under the [MIT License](LICENSE).
