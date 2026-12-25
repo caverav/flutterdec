@@ -199,7 +199,8 @@ Debug builds, iOS, x86 and 32-bit ARM are not supported.
 flutterdec is alpha software, and its output is pseudocode to read, not source to compile.
 
 - Most values are `dynamic`, and some calls have no name (`fn_0x...`, `sel...()`).
-- Code after an `await` can be missing.
+- `async`, `await` and `try` are not written back. An `await` appears as a call with no name, and exception
+  handlers are listed without the `try` they belong to.
 - Some functions with complex control flow come out as a list of `goto`s.
 - Commands and output can change between prereleases.
 
