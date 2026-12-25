@@ -12,7 +12,9 @@ Inputs:
 - APK
 - `libapp.so`
 
-If the app ships as split APKs, use the `arm64-v8a` split, which holds `libapp.so`, or a universal APK.
+If the app ships as split APKs, use a universal APK if you can get one, or the `arm64-v8a` split, which holds
+`libapp.so`. Android startup analysis reads the DEX files, which are normally in the base APK, so it finds
+nothing in a split that has none.
 
 ## Install And Run
 
@@ -517,14 +519,18 @@ nothing parsed the snapshot, and `core_fallback_reason` under `adapter_selection
 
 ### String literals are missing
 
-The backend did not recover the real `ObjectPool` layout, so `pool[N]` references were left unresolved.
-Check `pool_metadata.index_space_authoritative` and `pool_metadata.hints_suppressed_reason` in
-`report.json`.
+Two things commonly leave `pool[N]` references unresolved:
+
+- The run used `--analysis-profile light`, which turns pool hints off. Use the default `balanced` profile, or
+  add `--with-pool-value-hints`.
+- The backend did not recover the real `ObjectPool` layout. In `report.json`,
+  `pool_metadata.index_space_authoritative` is `false` and `pool_metadata.hints_suppressed_reason` says why.
 
 ### `adapter install` refuses the snapshot hash
 
 The registry has no record for that snapshot, or the record does not serve this host. `decompile` still
-runs, with core recovery. If the error says the adapter "is pinned when a package bundles it", this build
+runs, with core recovery, under the default `--adapter-backend auto`. With `serwalker`, `blutter` or
+`r2-flutter` pinned it fails instead. If the error says the adapter "is pinned when a package bundles it", this build
 bundles no Serwalker executable: see [Other Ways To Run It](#other-ways-to-run-it).
 
 ### `adapter list` exits 4 after an upgrade
