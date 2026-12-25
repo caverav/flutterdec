@@ -392,6 +392,75 @@ fn a_value_read_after_a_stub_that_saves_registers_is_saved() {
     assert!(out.contains("return t1;"), "{out}");
 }
 
+/// `blr x30` to a stub whose `Code` was loaded from pool slot 5, with the store
+/// before or after that load.
+fn stored_over_around_a_pool_stub(preserves_registers: bool, sources: &[&str]) -> String {
+    let mut instrs = lines_at(0x1000, sources);
+    for ins in &mut instrs {
+        if ins.src.starts_with("blr") {
+            ins.op = IROp::Call;
+            ins.target = "x30".to_string();
+        } else if ins.src.starts_with("x30, [x27") {
+            ins.op = IROp::LoadPool;
+            ins.target = "pool[5]".to_string();
+        }
+    }
+    let ir = FunctionIr {
+        function_id: 912,
+        name: "storedOverAroundPoolStub".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![blk(0, 0x1000, instrs, vec![])],
+    };
+    let symbol_names = HashMap::from([(0x2000, "allocate_mint_stub".to_string())]);
+    let mut emitter = FuncEmitter::new(&ir, &symbol_names);
+    emitter.pool_semantic_hints = Cow::Owned(HashMap::from([(
+        5,
+        PoolSemanticHint {
+            target_va: Some(0x2000),
+            ..Default::default()
+        },
+    )]));
+    emitter.runtime_stubs = Cow::Owned(HashMap::from([(
+        0x2000,
+        RuntimeStubEffect {
+            writes_result: true,
+            preserves_registers,
+        },
+    )]));
+    emitter.emit().source
+}
+
+#[test]
+fn a_value_read_after_a_stub_called_through_the_pool_is_saved() {
+    let load_after_the_store = [
+        "ldur x8, [x1, #7]",
+        "stur x2, [x1, #7]",
+        "x30, [x27, #0x28]",
+        "ldur x30, [x30, #7]",
+        "blr x30",
+        "mov x0, x8",
+        "ret",
+    ];
+    let load_before_the_store = [
+        "x30, [x27, #0x28]",
+        "ldur x30, [x30, #7]",
+        "ldur x8, [x1, #7]",
+        "stur x2, [x1, #7]",
+        "blr x30",
+        "mov x0, x8",
+        "ret",
+    ];
+    for sources in [load_after_the_store, load_before_the_store] {
+        let out = stored_over_around_a_pool_stub(true, &sources);
+        assert!(out.contains("final t1 = slot0.f8;"), "{out}");
+        assert!(out.contains("allocate_mint_stub();"), "{out}");
+        assert!(out.contains("return t1;"), "{out}");
+
+        let out = stored_over_around_a_pool_stub(false, &sources);
+        assert!(!out.contains("= slot0.f8;"), "{out}");
+    }
+}
+
 #[test]
 fn a_value_the_stub_result_replaces_is_not_saved() {
     let out = stored_over_around_a_stub(true, "x0");

@@ -334,7 +334,7 @@ impl<'a> FuncEmitter<'a> {
         }
     }
 
-    fn resolve_indirect_target_symbol_call_name(&self, target_expr: &str) -> Option<(String, u64)> {
+    pub(super) fn resolve_indirect_target_symbol_call_name(&self, target_expr: &str) -> Option<(String, u64)> {
         for idx in Self::extract_pool_indices(target_expr) {
             let Some(hint) = self.pool_semantic_hints.get(&idx) else {
                 continue;
