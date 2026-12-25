@@ -233,12 +233,11 @@ impl<'a> FuncEmitter<'a> {
         // part of the listing.
         let mut written_by_block: HashMap<usize, Vec<String>> = HashMap::new();
         for id in &order {
-            let mut written: Vec<String> = Vec::new();
-            if let Some(block) = self.block_by_id.get(id) {
-                for ins in &block.instrs {
-                    written.extend(Self::instruction_writes(&ins.op, &ins.src));
-                }
-            }
+            let written = self
+                .block_by_id
+                .get(id)
+                .map(|block| Self::block_writes(&block.instrs))
+                .unwrap_or_default();
             written_by_block.insert(*id, written);
         }
         let every_register = || init_state().reg_values.into_keys().collect::<Vec<_>>();
@@ -458,7 +457,7 @@ impl<'a> FuncEmitter<'a> {
     /// predecessor, which is why the roots alone are seeded.
     ///
     /// `written_by_block` holds each block's own set, and that set is
-    /// `instruction_writes` per instruction - the same rule
+    /// `block_writes` - the same rule
     /// `registers_written_between` applies, so the two merges cannot disagree
     /// about what a write is. A block outside the listing holds every register.
     fn registers_written_before(

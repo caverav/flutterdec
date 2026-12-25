@@ -365,6 +365,9 @@ impl<'a> FuncEmitter<'a> {
         self.state
             .call_clobbers
             .retain(|_, clobber| !mentions_place(&clobber.value, &target));
+        self.state
+            .spilled
+            .retain(|_, value| !mentions_place(value, &target));
 
         let still_read = (stale_cmp.is_some() && self.first_use_after(site, first_use_reads_flags))
             || stale
@@ -520,6 +523,32 @@ impl<'a> FuncEmitter<'a> {
         None
     }
 
+    /// Keep the values a spill saves at its push and give them back at its pop.
+    /// Whether that is all the instruction does.
+    ///
+    /// The push of an `x` register is still a store to show: a stub such as the
+    /// number-aware `identical` reads its operands from the slots the caller then
+    /// pops. A `q` register takes 16 bytes and a Dart argument slot 8, so that push
+    /// is never an argument.
+    fn lift_spill(&mut self, block: &BasicBlock, at: usize) -> bool {
+        let spills = register_spills(&block.instrs);
+        let Some(spill) = spills.iter().find(|s| s.push == at || s.pop == at) else {
+            return false;
+        };
+        let (from, to) = if spill.push == at {
+            (&self.state.reg_values, &mut self.state.spilled)
+        } else {
+            (&self.state.spilled, &mut self.state.reg_values)
+        };
+        for reg in &spill.registers {
+            match from.get(reg) {
+                Some(value) => to.insert(reg.clone(), value.clone()),
+                None => to.remove(reg),
+            };
+        }
+        spill.pop == at || spill.registers.is_empty()
+    }
+
     /// Lift one non-terminator instruction, then retire any pre-call value it
     /// invalidated.
     ///
@@ -550,6 +579,11 @@ impl<'a> FuncEmitter<'a> {
     fn apply_other_lift_body(&mut self, block: &BasicBlock, at: usize, indent: usize) {
         let ins_src = &block.instrs[at].src;
         let (mnemonic, ops) = split_instruction(ins_src);
+
+        if ins_src.contains("[x15") && self.lift_spill(block, at) {
+            self.apply_index_writeback(&ops);
+            return;
+        }
 
         match mnemonic.as_str() {
             "mov" if ops.len() >= 2 => {
@@ -1107,6 +1141,61 @@ fn first_use_reads_flags(instrs: &[LlirInstr], from: usize) -> Option<bool> {
         }
     }
     None
+}
+
+/// Registers pushed on `x15` and popped back by the same block, by instruction index.
+struct RegisterSpill {
+    push: usize,
+    pop: usize,
+    registers: Vec<String>,
+}
+
+/// The pushes of a block that a later pop undoes exactly: the same registers in the
+/// same order, with nothing else touching `x15` in between except nested spills.
+///
+/// `w` registers are left out, because loading one back clears the upper half.
+fn register_spills(instrs: &[LlirInstr]) -> Vec<RegisterSpill> {
+    let mut spills = Vec::new();
+    let mut open: Vec<(usize, Vec<String>, i64)> = Vec::new();
+    for (at, ins) in instrs.iter().enumerate() {
+        if ins.op != IROp::Other || !ins.src.contains("x15") {
+            continue;
+        }
+        let (mnemonic, mut ops) = split_instruction(&ins.src);
+        let displacement = match index_writeback(&ops) {
+            Some((base, Some(displacement))) if base == "x15" => displacement,
+            _ => {
+                open.clear();
+                continue;
+            }
+        };
+        let full_width = |regs: &[String]| regs.iter().all(|r| r.starts_with(['x', 'q']));
+        match mnemonic.as_str() {
+            "str" | "stp" if displacement < 0 && !is_frame_record_push(&ops) => {
+                ops.pop();
+                if full_width(&ops) {
+                    open.push((at, ops, displacement));
+                } else {
+                    open.clear();
+                }
+            }
+            "ldr" | "ldp" if displacement > 0 => {
+                ops.truncate(ops.len() - 2);
+                match open.pop() {
+                    Some((push, regs, pushed)) if regs == ops && pushed == -displacement => {
+                        spills.push(RegisterSpill {
+                            push,
+                            pop: at,
+                            registers: regs.iter().filter_map(|r| canonical_reg(r)).collect(),
+                        });
+                    }
+                    _ => open.clear(),
+                }
+            }
+            _ => open.clear(),
+        }
+    }
+    spills
 }
 
 /// Whether a store pair is the frame record push, `stp x29, x30, [x15, #-0x10]!`.
