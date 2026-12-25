@@ -91,7 +91,7 @@ pathlib.Path(ARGS.result).write_text(json.dumps({
     "status": "ok",
     "model": OUTPUT,
     "error": None,
-    "resolved_backend": "internal",
+    "resolved_backend": "blutter",
     "fallback_reason": None,
     "diagnostics": [],
 }))

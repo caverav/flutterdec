@@ -4,10 +4,6 @@ use flutterdec_loader::registry::{
 
 /// One program model plus everything the operator needs to know about where it
 /// came from.
-///
-/// Registry-authorized processes carry compatibility and containment facts;
-/// heuristic recovery carries a `core_fallback` reason. These are distinct
-/// provider paths, not labels inferred from adapter output.
 #[derive(Debug, Clone)]
 struct LoadedProgram {
     model: ProgramModel,
@@ -17,14 +13,15 @@ struct LoadedProgram {
     /// Why the producer used a backend other than the one `auto` prefers. Only
     /// an adapter run can report this.
     fallback_reason: Option<FallbackReason>,
-    /// Why no adapter ran at all. `Some` means zero adapter processes existed.
+    /// Why core recovered the program itself. `adapter_exec` says whether an
+    /// adapter ran before that.
     core_fallback: Option<CoreFallbackReason>,
     /// The condition behind `core_fallback`, verbatim, when there was one to
     /// quote.
     core_fallback_detail: Option<String>,
     /// Which containment controls were established for the adapter child.
     containment: Option<ContainmentReport>,
-    adapter_exec: Option<PathBuf>,
+    adapter_exec: Option<ResolvedArtifact>,
     producer: Producer,
     compatibility: Option<CompatibilityBinding>,
     compatibility_record: Option<CompatibilityRecord>,
@@ -74,7 +71,7 @@ fn provider_report(
         adapter_exec_path: loaded
             .adapter_exec
             .as_ref()
-            .map(|path| path.display().to_string()),
+            .map(|artifact| artifact.path.display().to_string()),
         producer_id: loaded.producer.id.clone(),
         producer_version: loaded.producer.version.clone(),
         producer_artifact_sha256: loaded.producer.artifact_sha256.to_string(),
@@ -102,7 +99,7 @@ fn provider_report(
         artifact_sha256: loaded
             .adapter_exec
             .as_ref()
-            .map(|_| loaded.producer.artifact_sha256.to_string()),
+            .map(|artifact| artifact.variant.sha256.clone()),
         host_os: std::env::consts::OS.to_string(),
         host_arch: std::env::consts::ARCH.to_string(),
         target_arch: bundle.identity.target_arch.to_string(),
@@ -276,7 +273,7 @@ fn fallback_reason_for_registry(error: &RegistryError) -> Option<(CoreFallbackRe
     Some((reason, error.to_string()))
 }
 
-/// Recover the program with core's own ARM64 scanning, having executed nothing.
+/// Recover the program with core's own ARM64 scanning.
 ///
 /// `record` is the record the registry did select, when one was selected and the
 /// run stopped after it. "A record exists and its artifact is not installed" and
@@ -294,7 +291,7 @@ fn load_core_fallback(
         model,
         // The internal backend is what ran, and it ran here rather than inside a
         // producer. `fallback_reason` stays `None`: it describes a producer
-        // choosing between backends, and no producer was consulted.
+        // choosing between backends, and none chose one.
         resolved_backend: BackendId::Internal,
         fallback_reason: None,
         core_fallback: Some(reason),
@@ -495,7 +492,7 @@ fn load_program(
         None => LibappSource::File(&bundle.libapp_path),
     };
 
-    let run = run_adapter(
+    let run = match run_adapter(
         &artifact.path,
         &AdapterInput {
             identity: &bundle.identity,
@@ -534,12 +531,33 @@ fn load_program(
             requested_backend: requested_backend(backend),
             limits: adapter_limits(adapter_timeout_seconds),
         },
-    )
-    // An adapter that was authorized, started, and then failed is a failure.
-    // There is no fallback arm here on purpose: recovering quietly from a
-    // timeout or a corrupt model would hide exactly the condition the operator
-    // needs to see.
-    .map_err(adapter_error)?;
+    ) {
+        Ok(run) => run,
+        // Nothing looked at the snapshot, so this is the not-installed case one
+        // level down: the adapter is here and the tools it drives are not.
+        Err(HostError::AdapterFailed {
+            code: AdapterErrorCode::BackendUnavailable,
+            message,
+            containment,
+            ..
+        }) if backend == AdapterBackend::Auto => {
+            bundle.dart_profile = None;
+            return Ok(LoadedProgram {
+                adapter_exec: Some(artifact),
+                containment: Some(*containment),
+                ..load_core_fallback(
+                    bundle,
+                    CoreFallbackReason::AdapterBackendUnavailable,
+                    Some(message.replace('\n', " ")),
+                    Some(selection.record().clone()),
+                )?
+            });
+        }
+        // Any other failure stays one: recovering quietly from a timeout or a
+        // corrupt model would hide exactly the condition the operator needs to
+        // see.
+        Err(error) => return Err(adapter_error(error)),
+    };
 
     Ok(LoadedProgram {
         model: run.model,
@@ -548,7 +566,7 @@ fn load_program(
         core_fallback: None,
         core_fallback_detail: None,
         containment: Some(run.containment),
-        adapter_exec: Some(artifact.path),
+        adapter_exec: Some(artifact),
         producer,
         compatibility: Some(compatibility),
         compatibility_record: Some(selection.record().clone()),

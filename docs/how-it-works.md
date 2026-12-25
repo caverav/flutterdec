@@ -349,10 +349,10 @@ resolves an artifact or spawns anything, so `--adapter-backend serwalker` is nev
 handed to a producer whose only possible answer is a refusal. `auto` runs the
 record's adapter when the store ledger records it as installed for that record, and
 otherwise recovers in core as described below. The host refuses an `auto` result that
-resolved a backend the record does not list; the producer's own `internal` scan is the
-one exception.
+resolved a backend the record does not list. `internal` is core's own recovery and no
+record can list it, so an adapter never answers with it.
 
-### When no adapter is authorized
+### When no adapter parses the snapshot
 
 An explicit `internal` request uses machine-code-only recovery. It does not read a
 profile, consult the registry, deserialize snapshot objects, or spawn an adapter.
@@ -368,8 +368,10 @@ discovery is used for an authorized adapter invocation.
 External selection can end without an adapter to run: the identity gate refused the snapshot, no
 compatibility record covers it, a record exists but not for this target or
 feature tuple, or a record authorizes an artifact the
-store ledger does not record as installed for it. None of those is a fact about a broken installation, and none
-of them is a reason to stop.
+store ledger does not record as installed for it. Under `auto`, an adapter that runs
+and reports `backend_unavailable` ends the same way: it drives external tools, none of
+them is installed or configured, and nothing looked at the snapshot. None of those is a fact about a
+broken installation, and none of them is a reason to stop.
 
 Core recovers what instruction bytes can support: code ranges from Dart frame
 pushes (`stp x29, x30, [x15, #imm]!` right after a return, branch, trap or call)
@@ -389,10 +391,11 @@ The conditions that stay loud are the ones about the installation rather than
 about the snapshot: a malformed registry, two records claiming one snapshot, a
 record that fails its own invariants, a profile that does not verify, an
 artifact whose bytes are not the authorized bytes, and any adapter that was
-authorized, spawned, and then failed. Ambiguity belongs on that list rather than
-with the unsupported-snapshot reasons: it says the registry cannot name a parser
-for a snapshot the host may well have one for, so recovering heuristically would
-answer a broken install with a plausible-looking result.
+authorized, spawned, and then failed for a reason other than `backend_unavailable`.
+Ambiguity belongs on that list rather than with the unsupported-snapshot reasons: it
+says the registry cannot name a parser for a snapshot the host may well have one for,
+so recovering heuristically would answer a broken install with a plausible-looking
+result.
 A pinned external backend is also refused rather than answered, for the same
 reason the protocol refuses substitution inside a run.
 
@@ -623,11 +626,9 @@ The adapter is process based. Core writes input binaries to temp files, runs ada
 
 The current Python template adapter:
 
-- extracts strings from snapshot data
-- guesses libraries from `package:...dart` strings
-- recovers function starts with simple ARM64 heuristics
-- builds object pool from extracted strings
-- core supports `auto|internal|serwalker|blutter|r2flutter`; the reference Python producer supports `internal|blutter|r2flutter` (its records list `blutter` and `r2flutter` as pinnable), while Serwalker is a separate executable
+- drives `r2flutter` or Blutter, in that order under `auto`, and reads no snapshot bytes itself
+- reports `backend_unavailable` when no tool it could use is installed or configured, and `parse_failed` when one is and fails, which includes a configured one that cannot start
+- core supports `auto|internal|serwalker|blutter|r2flutter`; the reference Python producer supports `blutter|r2flutter`, `internal` is core's own recovery, and Serwalker is a separate executable
 - in Blutter mode, parses `asm/*.dart` and `pp.txt`; a declaration it cannot parse yields a function with no name, not a synthesized one
 - in r2flutter mode, shells out to `r2flutter -jH/-ji/-jc/-jxz/-jzz/-jp` and maps the AOT instruction table, class table, and ObjectPool-referenced strings onto the model
 - emits ProgramModel v5 and an adapter protocol v1 result
@@ -645,8 +646,8 @@ why, which is what lets a reader tell "this snapshot has no such thing" apart fr
 `index = (disp - entries_offset) / word_size`. `ordinal` means a position in the
 producer's own list, which carries no address meaning at all.
 
-The external producer's instruction-scanning backend is ordinal: its entries are carved
-strings numbered by carve order. Built-in Serwalker reports hardware indexes from the
+The Blutter backend is ordinal: its entries come from `pp.txt` and are numbered by their
+position in it. Built-in Serwalker reports hardware indexes from the
 deserialized ObjectPool instead. Core reads the declared
 index space and skips pool value and semantic hints entirely rather than joining two
 unrelated index spaces, which would attach real-looking strings to the wrong slots.

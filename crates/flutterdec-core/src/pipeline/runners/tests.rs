@@ -330,8 +330,7 @@
             &report,
             &opt,
             std::path::Path::new("libapp.so"),
-            Some(AdapterBackend::Internal),
-            None,
+            Some(CoreFallbackReason::InternalRequested),
             &symbol_quality_counts,
         );
 
@@ -340,7 +339,7 @@
         assert!(msg.contains("out/report.json"));
         assert!(msg.contains("placeholder if-count exceeded threshold"));
         assert!(msg.contains("input is not an APK"));
-        assert!(msg.contains("resolved backend is internal"));
+        assert!(msg.contains("no adapter model (internal_requested)"));
         assert!(msg.contains("all recovered function names are still placeholders"));
         assert!(msg.contains("--max-placeholder-ifs 1691"));
         assert!(msg.contains("artifacts were still written"));

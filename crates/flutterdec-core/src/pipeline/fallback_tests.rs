@@ -394,6 +394,7 @@ fn every_fallback_reason_carries_a_distinct_stable_token_and_detail() {
         CoreFallbackReason::NoCompatibilityRecord,
         CoreFallbackReason::CompatibilityUnsupported,
         CoreFallbackReason::AdapterNotInstalled,
+        CoreFallbackReason::AdapterBackendUnavailable,
     ];
     let tokens = reasons.iter().map(|r| r.as_str()).collect::<BTreeSet<_>>();
     assert_eq!(tokens.len(), reasons.len(), "two reasons share a token");

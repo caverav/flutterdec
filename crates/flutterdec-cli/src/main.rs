@@ -471,7 +471,8 @@ impl FunctionScopeArg {
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum AdapterBackendArg {
     /// Run the adapter the registry authorizes (Serwalker where registered), or
-    /// machine-code-only recovery when none is
+    /// machine-code-only recovery when there is none or it has no parser tool
+    /// to run
     Auto,
     /// Force machine-code-only recovery without a snapshot parser
     Internal,

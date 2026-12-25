@@ -1,4 +1,4 @@
-// Honest machine-code recovery for snapshots no adapter is authorized to parse.
+// Honest machine-code recovery for snapshots no adapter parsed.
 //
 // Nothing here deserializes a snapshot. The only evidence available is ARM64
 // instruction bytes and the region table the loader already established, so the
@@ -11,7 +11,7 @@
 // those in with stand-ins such as `Global` or `main` would let every consumer
 // downstream treat them as recovered.
 
-/// Why core recovered the program itself instead of running an adapter.
+/// Why core recovered the program itself instead of an adapter doing it.
 ///
 /// Closed and typed for the same reason [`FallbackReason`] is: an operator
 /// deciding whether to go find a parser needs to know *which* of these it is,
@@ -33,6 +33,8 @@ pub enum CoreFallbackReason {
     CompatibilityUnsupported,
     /// A record authorizes an adapter and no verified artifact is installed.
     AdapterNotInstalled,
+    /// The authorized adapter ran and none of the tools it drives is installed.
+    AdapterBackendUnavailable,
 }
 
 impl CoreFallbackReason {
@@ -43,6 +45,7 @@ impl CoreFallbackReason {
             Self::NoCompatibilityRecord => "no_compatibility_record",
             Self::CompatibilityUnsupported => "compatibility_unsupported",
             Self::AdapterNotInstalled => "adapter_not_installed",
+            Self::AdapterBackendUnavailable => "adapter_backend_unavailable",
         }
     }
 
@@ -63,6 +66,9 @@ impl CoreFallbackReason {
             }
             Self::AdapterNotInstalled => {
                 "no verified adapter artifact is installed for the selected record, so none was executed"
+            }
+            Self::AdapterBackendUnavailable => {
+                "the adapter ran and none of the backends it drives is installed, so it parsed nothing"
             }
         }
     }
@@ -228,8 +234,7 @@ fn core_artifact_digest() -> Result<Sha256Digest> {
 
 /// Who produced a core-recovered model.
 ///
-/// `Local` rather than `Registered`: no registry record authorized this, which
-/// is the whole reason the recovery ran.
+/// `Local` rather than `Registered`: no registry record authorizes core.
 fn core_producer() -> Result<Producer> {
     Ok(Producer {
         id: "flutterdec-core-internal".to_string(),
@@ -327,7 +332,7 @@ fn fallback_diagnostics(reason: CoreFallbackReason, candidates: usize) -> Vec<Di
     diagnostics
 }
 
-/// Build the model core recovers for itself when no adapter is authorized.
+/// Build the model core recovers for itself.
 ///
 /// Candidates come from the isolate instructions only. The VM instructions are
 /// reported as an observed executable region but are not scanned: core

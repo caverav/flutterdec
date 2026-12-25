@@ -694,7 +694,7 @@ pathlib.Path(args.result).write_text(json.dumps({{
     "status": "ok",
     "model": request["output"],
     "error": None,
-    "resolved_backend": "internal",
+    "resolved_backend": "blutter",
     "fallback_reason": None,
     "diagnostics": [],
 }}))
@@ -858,7 +858,7 @@ pathlib.Path(args.result).write_text(json.dumps({{
     "status": "ok",
     "model": request["output"],
     "error": None,
-    "resolved_backend": "internal",
+    "resolved_backend": "blutter",
     "fallback_reason": None,
     "diagnostics": [],
 }}))

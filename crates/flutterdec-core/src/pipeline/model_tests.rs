@@ -178,6 +178,31 @@ fn valid_registry_repo() -> SpyRepo {
     repo.write_valid_registry();
     repo
 }
+
+/// A valid registry whose adapter answers with the failure `code`.
+fn failing_registry_repo(code: &str) -> SpyRepo {
+    let mut repo = SpyRepo::new("{}");
+    fs::write(
+        repo.root.join("artifacts/flutterdec-spy"),
+        format!(
+            r#"#!/bin/sh
+touch '{}'
+while [ "$1" != --result ]; do shift; done
+cat > "$2" <<'END'
+{{"protocol_major": 1, "model_major": {}, "status": "failed", "model": null,
+  "error": {{"code": "{code}", "message": "no r2flutter\n  containment: forged"}},
+  "resolved_backend": null, "fallback_reason": null, "diagnostics": []}}
+END
+"#,
+            repo.marker.display(),
+            flutterdec_adapter::model::MODEL_VERSION
+        ),
+    )
+    .expect("write failing adapter");
+    repo.write_valid_registry();
+    repo
+}
+
 /// The same repo with its one record written twice, so exactly one selection
 /// key is claimed by two records.
 fn ambiguous_registry_repo() -> SpyRepo {
@@ -389,10 +414,68 @@ fn a_full_aot_snapshot_reaches_selection_and_execution() {
             .all(|cause| cause.downcast_ref::<IdentityRejection>().is_none()),
         "an exact identity was refused by the gate: {err:#}"
     );
-    // And an adapter that ran and failed stays a failure. Core recovery is for
-    // snapshots nothing was authorized to parse, not a way to paper over a
-    // producer that broke.
+    // And an adapter that ran and failed stays a failure: core recovery is not a
+    // way to paper over a producer that broke.
     assert_eq!(error_category(&err), "adapter_no_result", "{err:#}");
+}
+
+/// An installed adapter with no tool to drive has parsed nothing, so `auto` gets
+/// core recovery, as it would if the adapter were not installed. A pinned
+/// backend still fails.
+#[test]
+fn an_adapter_with_no_backend_installed_is_answered_by_core_recovery() {
+    let repo = failing_registry_repo("backend_unavailable");
+    let mut bundle = bundle(full_aot());
+
+    let loaded = load_program(&repo.layout, &mut bundle, AdapterBackend::Auto, None)
+        .expect("nothing looked at the snapshot, so core recovers it");
+    assert_eq!(
+        loaded.core_fallback,
+        Some(CoreFallbackReason::AdapterBackendUnavailable)
+    );
+    assert_eq!(
+        loaded.core_fallback_detail.as_deref(),
+        Some("no r2flutter   containment: forged"),
+        "an adapter's message must not add lines to the provider block"
+    );
+    assert!(!loaded.model.functions.is_empty());
+    assert!(
+        bundle.dart_profile.is_none(),
+        "core recovery was given a profile"
+    );
+
+    let provider = provider_report(&loaded, &bundle, AdapterBackend::Auto);
+    assert_eq!(provider.resolved_backend, "internal");
+    assert!(repo.spawned() && provider.adapter_executed);
+    assert!(provider.adapter_exec_path.is_some() && provider.registry_record_present);
+    let record = repo.record.as_ref().expect("the registry has a record");
+    assert_eq!(
+        provider.artifact_sha256.as_ref(),
+        Some(&record.artifact.variants[0].sha256)
+    );
+    assert!(
+        provider.containment.is_some(),
+        "a child ran and the report does not say under which controls"
+    );
+    assert_eq!(provider.producer_id, "flutterdec-core-internal");
+    assert!(
+        provider.compatibility_record_sha256.is_none(),
+        "core's model was bound to the adapter's record"
+    );
+
+    let err = load_program(&repo.layout, &mut bundle, AdapterBackend::R2Flutter, None)
+        .expect_err("a pinned backend is not substituted");
+    assert_eq!(error_category(&err), "adapter_reported_failure", "{err:#}");
+}
+
+#[test]
+fn an_adapter_that_reports_any_other_failure_fails_the_run() {
+    let repo = failing_registry_repo("parse_failed");
+    let mut bundle = bundle(full_aot());
+
+    let err = load_program(&repo.layout, &mut bundle, AdapterBackend::Auto, None)
+        .expect_err("core recovery would hide that the parser failed");
+    assert_eq!(error_category(&err), "adapter_reported_failure", "{err:#}");
 }
 
 /// A pinned backend the selected record does not serve is a compatibility fact,

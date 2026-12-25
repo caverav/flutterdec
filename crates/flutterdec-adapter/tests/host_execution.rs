@@ -70,7 +70,7 @@ def write_result(**over):
         "status": "ok",
         "model": OUTPUT,
         "error": None,
-        "resolved_backend": "internal",
+        "resolved_backend": "blutter",
         "fallback_reason": None,
         "diagnostics": [],
     }
@@ -488,6 +488,7 @@ fn an_adapter_that_reports_failure_is_reported_verbatim_and_bounded() {
         status,
         code,
         ref message,
+        ref containment,
     } = err
     else {
         panic!("wrong failure: {err}");
@@ -499,6 +500,16 @@ fn an_adapter_that_reports_failure_is_reported_verbatim_and_bounded() {
         "the adapter's own message was quoted unbounded: {} bytes",
         message.len()
     );
+    assert!(containment.wall_clock_deadline.is_applied());
+}
+
+#[test]
+fn an_adapter_may_not_answer_with_the_recovery_only_core_does() {
+    let err = Rig::new("succeed(resolved_backend=\"internal\")").fail(brisk());
+    let HostError::ResultMismatch(ref message) = err else {
+        panic!("wrong failure: {err}");
+    };
+    assert!(message.contains("resolved backend internal"), "{message}");
 }
 
 // -- VAL-HOST-003: workspace and inherited authority --------------------------
@@ -1390,7 +1401,7 @@ int main(int argc, char **argv) {
     if (!answer) return 6;
     fputs("{\"protocol_major\":1,\"model_major\":5,\"status\":\"ok\","
           "\"model\":\"out/model.json\",\"error\":null,"
-          "\"resolved_backend\":\"internal\",\"fallback_reason\":null,"
+          "\"resolved_backend\":\"blutter\",\"fallback_reason\":null,"
           "\"diagnostics\":[]}", answer);
     fclose(answer);
     return 0;

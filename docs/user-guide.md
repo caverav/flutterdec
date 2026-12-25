@@ -330,7 +330,7 @@ flutterdec decompile ./sample.apk -o ./out --analysis-profile light
 
 Adapter backend options:
 
-- `--adapter-backend auto` (default): run the adapter the registry authorizes for the snapshot (Serwalker, the native parser, wherever it is registered), or machine-code-only recovery when none is authorized and installed
+- `--adapter-backend auto` (default): run the adapter the registry authorizes for the snapshot (Serwalker, the native parser, wherever it is registered), or machine-code-only recovery when none is authorized and installed, or when none of the tools it drives is installed or configured
 - `--adapter-backend internal`: force machine-code-only recovery without profile lookup or snapshot deserialization
 - `--adapter-backend serwalker`: require Serwalker with no fallback
 - `--adapter-backend blutter`: require Blutter bridge backend with no fallback
