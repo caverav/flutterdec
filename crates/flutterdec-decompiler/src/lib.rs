@@ -62,6 +62,8 @@ struct LiftState {
     /// `tN` names holding what a field held before a store to it, so a jump
     /// through one is still a jump through a field.
     saved_fields: HashSet<String>,
+    /// What each register of an open spill held at the push.
+    spilled: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone)]

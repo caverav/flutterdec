@@ -1175,6 +1175,28 @@ impl<'a> FuncEmitter<'a> {
         written
     }
 
+    /// Registers a block leaves with a value it did not start with.
+    ///
+    /// What a spill saves is excluded between its push and its pop. The slow path of
+    /// an allocation saves every live register around its call, so counting those
+    /// writes would make every merge after an allocation forget the registers.
+    fn block_writes(instrs: &[LlirInstr]) -> Vec<String> {
+        let spills = register_spills(instrs);
+        instrs
+            .iter()
+            .enumerate()
+            .flat_map(|(at, ins)| {
+                let mut written = Self::instruction_writes(&ins.op, &ins.src);
+                written.retain(|reg| {
+                    !spills
+                        .iter()
+                        .any(|s| s.push < at && at <= s.pop && s.registers.contains(reg))
+                });
+                written
+            })
+            .collect()
+    }
+
     /// Places one store writes, without the base a path-independent answer cannot
     /// name: any `.fN` may be the field another path reached through its own base.
     fn stored_places(src: &str) -> Vec<String> {
@@ -1210,25 +1232,26 @@ impl<'a> FuncEmitter<'a> {
     /// register, which is exactly this set's complement.
     pub(crate) fn registers_written_between(&self, roots: &[usize], stop: Option<usize>) -> HashSet<String> {
         // The same rule `emit_flat` applies, so the two cannot disagree:
-        // `instruction_writes` counts a call's clobbers, which the lifter drops,
-        // as a write.
-        self.instructions_between(roots, stop)
+        // `block_writes` counts a call's clobbers, which the lifter drops, as a
+        // write.
+        self.blocks_between(roots, stop)
             .into_iter()
-            .flat_map(|ins| Self::instruction_writes(&ins.op, &ins.src))
+            .flat_map(|block| Self::block_writes(&block.instrs))
             .collect()
     }
 
     /// Places stored to by any block reachable from `roots` before `stop`, in the
     /// form `mentions_place` matches against a register's value.
     fn places_stored_between(&self, roots: &[usize], stop: Option<usize>) -> HashSet<String> {
-        self.instructions_between(roots, stop)
+        self.blocks_between(roots, stop)
             .into_iter()
+            .flat_map(|block| &block.instrs)
             .filter(|ins| matches!(ins.op, IROp::Other))
             .flat_map(|ins| Self::stored_places(&ins.src))
             .collect()
     }
 
-    fn instructions_between(&self, roots: &[usize], stop: Option<usize>) -> Vec<&'a LlirInstr> {
+    fn blocks_between(&self, roots: &[usize], stop: Option<usize>) -> Vec<&'a BasicBlock> {
         let mut found = Vec::new();
         let Some(regions) = self.regions.as_ref() else {
             return found;
@@ -1241,7 +1264,7 @@ impl<'a> FuncEmitter<'a> {
                 continue;
             }
             if let Some(block) = self.block_by_id.get(&id).copied() {
-                found.extend(&block.instrs);
+                found.push(block);
             }
             stack.extend(regions.successors(id).iter().copied());
         }
