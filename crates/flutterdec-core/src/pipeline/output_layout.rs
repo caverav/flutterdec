@@ -820,10 +820,17 @@ fn safe_join(root: &Path, relative: &str) -> Result<PathBuf> {
 
 fn write_relative(root: &Path, relative: &str, bytes: &[u8]) -> Result<()> {
     let path = safe_join(root, relative)?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+    // Most files land in a directory an earlier one created, so asking for the
+    // directory first would double the filesystem calls of a large output.
+    match fs::write(&path, bytes) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(&path, bytes)?;
+        }
+        written => written?,
     }
-    fs::write(path, bytes)?;
     Ok(())
 }
 
