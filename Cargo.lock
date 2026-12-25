@@ -343,7 +343,7 @@ dependencies = [
 
 [[package]]
 name = "flutterdec-adapter"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "anyhow",
  "flutterdec-loader",
@@ -356,7 +356,7 @@ dependencies = [
 
 [[package]]
 name = "flutterdec-cli"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "anyhow",
  "clap",
@@ -372,7 +372,7 @@ dependencies = [
 
 [[package]]
 name = "flutterdec-core"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "anyhow",
  "cpp_demangle",
@@ -392,7 +392,7 @@ dependencies = [
 
 [[package]]
 name = "flutterdec-decompiler"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "flutterdec-disasm-arm64",
  "flutterdec-ir",
@@ -402,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "flutterdec-disasm-arm64"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "capstone",
  "flutterdec-adapter",
@@ -413,7 +413,7 @@ dependencies = [
 
 [[package]]
 name = "flutterdec-ir"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "flutterdec-disasm-arm64",
  "serde",
@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "flutterdec-loader"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "anyhow",
  "goblin",
@@ -435,7 +435,7 @@ dependencies = [
 
 [[package]]
 name = "flutterdec-serwalker"
-version = "0.1.0-alpha.4"
+version = "0.1.0-alpha.5"
 dependencies = [
  "anyhow",
  "clap",
