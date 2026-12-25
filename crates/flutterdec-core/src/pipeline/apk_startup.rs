@@ -1159,6 +1159,20 @@ fn method_summary_key_for_target(
     )
 }
 
+/// What one method returns, and the callee summaries that answer was read from.
+struct MethodReturnScan {
+    summary: Option<TrackedRegisterValue>,
+    lookups: Vec<(ScannedMethodKey, Option<TrackedRegisterValue>)>,
+}
+
+impl MethodReturnScan {
+    fn is_current(&self, summaries: &MethodReturnSummaries) -> bool {
+        self.lookups
+            .iter()
+            .all(|(key, seen)| summaries.get(key) == seen.as_ref())
+    }
+}
+
 fn scan_method_return_summary<B: AsRef<[u8]>>(
     dex: &dex::Dex<B>,
     source_dex: &str,
@@ -1166,17 +1180,18 @@ fn scan_method_return_summary<B: AsRef<[u8]>>(
     app_class_descriptors: &std::collections::HashSet<String>,
     insns: &[u16],
     method_return_summaries: &MethodReturnSummaries,
-) -> Option<TrackedRegisterValue> {
+) -> MethodReturnScan {
     let mut remaining = insns;
     let mut tracked = std::collections::HashMap::<u16, TrackedRegisterValue>::new();
-    let mut last_invoke_result: Option<TrackedRegisterValue> = None;
+    let mut last_app_invoke: Option<ScannedMethodKey> = None;
+    let mut lookups = Vec::new();
     let mut returned_value: Option<Option<TrackedRegisterValue>> = None;
 
     while !remaining.is_empty() {
         let decoded = decode_one_silently(&mut remaining);
         match decoded {
             Ok(Ok(instruction)) => {
-                let pending_invoke_result = last_invoke_result.take();
+                let pending_app_invoke = last_app_invoke.take();
                 match &instruction {
                     Instruction::MoveObject(dst, src) => {
                         if let Some(value) = tracked.get(&u16::from(*src)).cloned() {
@@ -1200,7 +1215,12 @@ fn scan_method_return_summary<B: AsRef<[u8]>>(
                         }
                     }
                     Instruction::MoveResultObject(dst) => {
-                        if let Some(value) = pending_invoke_result {
+                        let value = pending_app_invoke.and_then(|key| {
+                            let value = method_return_summaries.get(&key).cloned();
+                            lookups.push((key, value.clone()));
+                            value
+                        });
+                        if let Some(value) = value {
                             tracked.insert(u16::from(*dst), value);
                         } else {
                             tracked.remove(&u16::from(*dst));
@@ -1252,7 +1272,12 @@ fn scan_method_return_summary<B: AsRef<[u8]>>(
                         match &returned_value {
                             None => returned_value = Some(value),
                             Some(existing) if *existing == value => {}
-                            Some(_) => return None,
+                            Some(_) => {
+                                return MethodReturnScan {
+                                    summary: None,
+                                    lookups,
+                                }
+                            }
                         }
                     }
                     _ => {}
@@ -1290,7 +1315,7 @@ fn scan_method_return_summary<B: AsRef<[u8]>>(
                         let key =
                             method_summary_key_for_target(source_dex, &target_class, &target_method);
                         if key != *method {
-                            last_invoke_result = method_return_summaries.get(&key).cloned();
+                            last_app_invoke = Some(key);
                         }
                     }
                 }
@@ -1305,7 +1330,10 @@ fn scan_method_return_summary<B: AsRef<[u8]>>(
         }
     }
 
-    returned_value.flatten()
+    MethodReturnScan {
+        summary: returned_value.flatten(),
+        lookups,
+    }
 }
 
 fn collect_method_return_summaries<B: AsRef<[u8]>>(
@@ -1333,21 +1361,28 @@ fn collect_method_return_summaries<B: AsRef<[u8]>>(
 
     let max_passes = method_keys.len().clamp(1, MAX_RETURN_SUMMARY_PASSES);
     let mut summaries = MethodReturnSummaries::new();
+    let mut scans: Vec<Option<MethodReturnScan>> = method_keys.iter().map(|_| None).collect();
     for _ in 0..max_passes {
         let mut changed = false;
-        for (method_key, insns) in &method_keys {
-            let summary = scan_method_return_summary(
-                dex,
-                source_dex,
-                method_key,
-                app_class_descriptors,
-                insns,
-                &summaries,
-            );
-            if summaries.get(method_key).cloned() != summary {
+        for ((method_key, insns), scan) in method_keys.iter().zip(&mut scans) {
+            // Overloads share a key, so a class with two that return different
+            // constants never settles and every pass runs. Rescanning only what
+            // read a summary that moved keeps those passes cheap.
+            let scan = match scan {
+                Some(scan) if scan.is_current(&summaries) => scan,
+                _ => scan.insert(scan_method_return_summary(
+                    dex,
+                    source_dex,
+                    method_key,
+                    app_class_descriptors,
+                    insns,
+                    &summaries,
+                )),
+            };
+            if summaries.get(method_key) != scan.summary.as_ref() {
                 changed = true;
-                if let Some(summary) = summary {
-                    summaries.insert(method_key.clone(), summary);
+                if let Some(summary) = &scan.summary {
+                    summaries.insert(method_key.clone(), summary.clone());
                 } else {
                     summaries.remove(method_key);
                 }
@@ -2243,7 +2278,8 @@ mod apk_startup_tests {
         AndroidStartupEvidence, ScannedAppMethodInvoke, ScannedDartEntrypoint, ScannedMethodDef,
         ScannedMethodKey, ScannedStartupClass, ScannedStartupMethodRef, StartupManifestContext,
         StartupScanResult, DART_ENTRYPOINT_DESC, DART_EXECUTOR_DESC, FLUTTER_ACTIVITY_DESC,
-        FLUTTER_ENGINE_DESC, FLUTTER_JNI_DESC, FLUTTER_LOADER_DESC,
+        FLUTTER_ENGINE_DESC, FLUTTER_JNI_DESC, FLUTTER_LOADER_DESC, MethodReturnScan,
+        MethodReturnSummaries, TrackedRegisterValue,
     };
     use flutterdec_adapter::model::{
         Capabilities, CapabilityLevel, Class, ClassId, Code, CodeEntryPoint, CodeEntryPointKind, CodeId, CodeRange, CompatibilityBinding, Function,
@@ -2725,5 +2761,30 @@ mod apk_startup_tests {
         assert!(hints
             .iter()
             .all(|h| h.provenance == HintProvenance::Derived));
+    }
+
+    #[test]
+    fn a_return_scan_goes_stale_when_a_summary_it_read_moves() {
+        let callee = ScannedMethodKey::new("classes.dex", "La/B;", "a.B", "route");
+        let route = TrackedRegisterValue::StringLiteral("/home".to_string());
+        let read_nothing = MethodReturnScan { summary: None, lookups: Vec::new() };
+        let read_absent = MethodReturnScan {
+            summary: None,
+            lookups: vec![(callee.clone(), None)],
+        };
+        let read_route = MethodReturnScan {
+            summary: Some(route.clone()),
+            lookups: vec![(callee.clone(), Some(route.clone()))],
+        };
+
+        let mut summaries = MethodReturnSummaries::new();
+        assert!(read_nothing.is_current(&summaries));
+        assert!(read_absent.is_current(&summaries));
+        assert!(!read_route.is_current(&summaries));
+
+        summaries.insert(callee, route);
+        assert!(read_nothing.is_current(&summaries));
+        assert!(!read_absent.is_current(&summaries));
+        assert!(read_route.is_current(&summaries));
     }
 }
