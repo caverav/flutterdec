@@ -1593,3 +1593,12 @@ fn a_t_prefixed_value_that_is_not_a_call_result_is_not_named_result_tmp() {
         );
     }
 }
+
+#[test]
+fn split_operands_keeps_bracketed_commas_and_drops_empty_pieces() {
+    assert_eq!(
+        split_operands(" x0, [x1, #0x10]! ,, {v0.16b, v1.16b}, lsl #2,"),
+        ["x0", "[x1, #0x10]!", "{v0.16b", "v1.16b}", "lsl #2"]
+    );
+    assert!(split_operands("  ").is_empty());
+}
