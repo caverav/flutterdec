@@ -52,10 +52,13 @@ impl<'a> FuncEmitter<'a> {
         (value.len() <= MAX_SUBSTITUTED_EXPR).then_some(value)
     }
 
-    fn resolved_reg_value(&self, reg: &str) -> String {
+    /// A floating-point register with no value keeps the name the instruction gives it,
+    /// because that name carries the width.
+    fn resolved_reg_value(&self, reg: &str, token: &str) -> String {
+        let unresolved = if is_float_reg(reg) { token.trim() } else { reg };
         let raw = Self::clean_expr(
             self.capped_reg_value(reg)
-                .unwrap_or_else(|| reg.to_string()),
+                .unwrap_or_else(|| unresolved.to_string()),
         );
         self.annotate_pool_refs(&raw)
     }
@@ -65,7 +68,7 @@ impl<'a> FuncEmitter<'a> {
             return "0".to_string();
         }
         if let Some(reg) = canonical_reg(token) {
-            return self.resolved_reg_value(&reg);
+            return self.resolved_reg_value(&reg, token);
         }
         Self::clean_expr(token.trim().trim_start_matches('#').to_string())
     }
@@ -75,7 +78,7 @@ impl<'a> FuncEmitter<'a> {
             return "0".to_string();
         }
         if let Some(reg) = canonical_reg(token) {
-            return self.resolved_reg_value(&reg);
+            return self.resolved_reg_value(&reg, token);
         }
 
         if let Some(indexed) = self.indexed_expr(token) {
@@ -97,13 +100,6 @@ impl<'a> FuncEmitter<'a> {
         Self::clean_expr(token.trim().trim_start_matches('#').to_string())
     }
 
-    /// Whether the lifter models this instruction at all.
-    ///
-    /// Anything else reaches `apply_other_lift`'s fallthrough and is silently
-    /// discarded: no statement, no state change, no counter. Floating point and
-    /// vector work land here. Knowing this matters for any pass that reads
-    /// "emitted nothing" as "does nothing", which would otherwise delete real
-    /// computation.
     /// Indexed access rendered as an element read rather than as field zero.
     ///
     /// A shift of 3 scales by the machine word, which is the element size of a
@@ -134,6 +130,11 @@ impl<'a> FuncEmitter<'a> {
         Some(Self::clean_expr(format!("{base_expr}[{subscript}]")))
     }
 
+    /// Whether an arm made only of this instruction may be printed as empty.
+    ///
+    /// Vector work is not lifted at all. Floating-point arithmetic is, but its result
+    /// lives in a register a merge forgets without the candidates an integer one leaves,
+    /// so an arm that only computes one still has to say that something ran.
     pub(super) fn lifts_mnemonic(mnemonic: &str) -> bool {
         matches!(
             mnemonic,
@@ -456,7 +457,7 @@ impl<'a> FuncEmitter<'a> {
                 IROp::Call => {
                     if let Some(stub) = self.called_stub(&instrs[..at], &ins.target) {
                         if (stub.writes_result && reg == "x0")
-                            || (!stub.preserves_registers && CALL_CLOBBERED_REGISTERS.contains(&reg))
+                            || (!stub.preserves_registers && is_clobbered_by_call(reg))
                         {
                             return Some(false);
                         }
@@ -483,7 +484,7 @@ impl<'a> FuncEmitter<'a> {
                 return Some(true);
             }
             if written.iter().any(|w| w == reg)
-                || (ins.op == IROp::Call && CALL_CLOBBERED_REGISTERS.contains(&reg))
+                || (ins.op == IROp::Call && is_clobbered_by_call(reg))
             {
                 return Some(false);
             }
@@ -546,7 +547,7 @@ impl<'a> FuncEmitter<'a> {
                 None => to.remove(reg),
             };
         }
-        spill.pop == at || spill.registers.is_empty()
+        spill.pop == at || spill.registers.iter().all(|reg| is_float_reg(reg))
     }
 
     /// Lift one non-terminator instruction, then retire any pre-call value it
@@ -576,6 +577,99 @@ impl<'a> FuncEmitter<'a> {
         }
     }
 
+    /// An unmodelled instruction still writes its destination, and whatever the last
+    /// modelled instruction left in `reg_values` would be rendered as that register's
+    /// value at every later read. Dropping the binding degrades the read to a named
+    /// register, which is the honest rendering for a value this lifter cannot follow.
+    fn forget_writes(&mut self, mnemonic: &str, ops: &[String]) {
+        for reg in written_registers(mnemonic, ops) {
+            self.state.reg_values.remove(&reg);
+        }
+        // Same for the flags: an unmodelled flag writer leaves `last_cmp` describing
+        // an older comparison, which every following condition would then claim as its
+        // own.
+        if writes_flags(mnemonic) {
+            self.state.last_cmp = None;
+        }
+    }
+
+    fn bind_or_forget(&mut self, value: Option<String>, mnemonic: &str, ops: &[String]) {
+        match (value, ops.first().and_then(|o| canonical_reg(o))) {
+            (Some(value), Some(dst)) => {
+                self.state.reg_values.insert(dst, value);
+            }
+            _ => self.forget_writes(mnemonic, ops),
+        }
+    }
+
+    /// The value a scalar floating-point instruction computes, or `None` for a form
+    /// that is not modelled. Arithmetic is limited to doubles: the single-precision
+    /// forms round their result, which `a + b` would not say.
+    fn float_expr(&self, mnemonic: &str, ops: &[String]) -> Option<String> {
+        let kinds: String = ops.iter().filter_map(|op| op.chars().next()).collect();
+        let read = |at: usize| self.operand_expr(&ops[at]);
+        Some(match (mnemonic, kinds.as_str()) {
+            ("fmov", "d#") => fmt_double(ops[1].trim_start_matches('#').parse().ok()?),
+            ("fmov", "dd") | ("fcvt", "ds") => read(1),
+            ("fmov", "dx") if is_zero_reg(&ops[1]) => fmt_double(0.0),
+            ("fmov", "dx") => format!("bitsToDouble({})", read(1)),
+            ("fmov", "xd") => format!("doubleToBits({})", read(1)),
+            ("fadd", "ddd") => format!("({} + {})", read(1), read(2)),
+            ("fsub", "ddd") => format!("({} - {})", read(1), read(2)),
+            ("fmul", "ddd") => format!("({} * {})", read(1), read(2)),
+            ("fdiv", "ddd") => format!("({} / {})", read(1), read(2)),
+            ("fneg", "dd") => match read(1) {
+                value if value.starts_with('-') => format!("(-({value}))"),
+                value => format!("(-{value})"),
+            },
+            ("fsqrt", "dd") => format!("sqrt({})", read(1)),
+            ("fcvt", "sd") => format!("toFloat32({})", read(1)),
+            ("scvtf", "dx") => format!("toDouble({})", read(1)),
+            // An untagged Smi is already sign-extended from 32 bits.
+            ("scvtf", "dw") => match read(1) {
+                smi if smi.starts_with("smiUntag(") => format!("toDouble({smi})"),
+                value => format!("toDouble(signExtend({value}, 32))"),
+            },
+            ("fcvtzs", "xd") => format!("truncateToInt({})", read(1)),
+            ("fcvtms", "xd") => format!("floorToInt({})", read(1)),
+            ("fcvtps", "xd") => format!("ceilToInt({})", read(1)),
+            _ => return None,
+        })
+    }
+
+    /// A pool load rebinds the register, so whatever a call took from it earlier no
+    /// longer describes it.
+    pub(super) fn lift_pool_load(&mut self, ins: &LlirInstr) {
+        let ops = split_operands(&ins.src);
+        let Some(dst) = ops.first().and_then(|o| canonical_reg(o)) else {
+            return;
+        };
+        let value = if ins.target.is_empty() {
+            "pool[?]".to_string()
+        } else {
+            self.pool_double(&ops[0], &ins.target)
+                .unwrap_or_else(|| Self::clean_expr(ins.target.clone()))
+        };
+        self.state.call_clobbers.remove(&dst);
+        self.state.reg_values.insert(dst, value);
+    }
+
+    /// The double an `Immediate` pool entry holds, when it is loaded into a `d` register.
+    /// The entry does not say what its bits are, but that load does.
+    fn pool_double(&self, dst: &str, target: &str) -> Option<String> {
+        if !dst.starts_with('d') {
+            return None;
+        }
+        let index = target
+            .strip_prefix("pool[")?
+            .strip_suffix(']')?
+            .parse()
+            .ok()?;
+        let immediate = self.pool_semantic_hints.get(&index)?.immediate.as_deref()?;
+        let bits: i128 = immediate.split(' ').next()?.parse().ok()?;
+        Some(fmt_double(f64::from_bits(bits as u64)))
+    }
+
     fn apply_other_lift_body(&mut self, block: &BasicBlock, at: usize, indent: usize) {
         let ins_src = &block.instrs[at].src;
         let (mnemonic, ops) = split_instruction(ins_src);
@@ -586,6 +680,24 @@ impl<'a> FuncEmitter<'a> {
         }
 
         match mnemonic.as_str() {
+            _ if ops.iter().any(|op| is_vector_operand(op)) => {
+                let whole = ops.iter().all(|op| op.ends_with(".16b"));
+                let read = |op: &str| canonical_reg(op).map(|reg| self.lookup_reg(&reg));
+                let value = match (mnemonic.as_str(), ops.as_slice()) {
+                    ("mov", [_, src]) if whole => read(src),
+                    ("eor", [_, a, b]) if whole && a == b => Some(fmt_double(0.0)),
+                    ("mov", [dst, src]) if dst.starts_with('x') && src.ends_with(".d[0]") => {
+                        read(src).map(|value| format!("doubleToBits({value})"))
+                    }
+                    _ => None,
+                };
+                self.bind_or_forget(value, &mnemonic, &ops);
+            }
+            "fmov" | "fadd" | "fsub" | "fmul" | "fdiv" | "fneg" | "fsqrt" | "scvtf" | "fcvt"
+            | "fcvtzs" | "fcvtms" | "fcvtps" => {
+                let value = self.float_expr(&mnemonic, &ops);
+                self.bind_or_forget(value, &mnemonic, &ops);
+            }
             "mov" if ops.len() >= 2 => {
                 if let Some(dst) = canonical_reg(&ops[0]) {
                     let rhs = self.operand_expr(&ops[1]);
@@ -1082,23 +1194,7 @@ impl<'a> FuncEmitter<'a> {
                 });
             }
             "ret" => {}
-            _ => {
-                // An unmodelled instruction still writes its destination, and
-                // whatever the last modelled instruction left in `reg_values`
-                // would be rendered as that register's value at every later
-                // read. Dropping the binding degrades the read to a named
-                // register, which is the honest rendering for a value this
-                // lifter cannot follow.
-                for reg in written_registers(&mnemonic, &ops) {
-                    self.state.reg_values.remove(&reg);
-                }
-                // Same for the flags: an unmodelled flag writer leaves
-                // `last_cmp` describing an older comparison, which every
-                // following condition would then claim as its own.
-                if writes_flags(&mnemonic) {
-                    self.state.last_cmp = None;
-                }
-            }
+            _ => self.forget_writes(&mnemonic, &ops),
         }
 
         // A reserved register keeps its meaning even where AOT re-derives it.

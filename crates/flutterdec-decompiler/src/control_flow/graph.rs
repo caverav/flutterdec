@@ -350,20 +350,7 @@ impl<'a> FuncEmitter<'a> {
             for (at, ins) in block.instrs.iter().enumerate() {
                 match ins.op {
                     IROp::Call => self.emit_call(block, at, 1),
-                    IROp::LoadPool => {
-                        let ops = split_operands(&ins.src);
-                        if let Some(dst) = ops.first().and_then(|o| canonical_reg(o)) {
-                            let rhs = if ins.target.is_empty() {
-                                "pool[?]".to_string()
-                            } else {
-                                ins.target.clone()
-                            };
-                            // A pool load rebinds the register, so whatever a
-                            // call took from it earlier no longer describes it.
-                            self.state.call_clobbers.remove(&dst);
-                            self.state.reg_values.insert(dst, Self::clean_expr(rhs));
-                        }
-                    }
+                    IROp::LoadPool => self.lift_pool_load(ins),
                     IROp::RuntimeCheck | IROp::Trap => {}
                     IROp::Other => self.apply_other_lift(block, at, 1),
                     IROp::Return => {

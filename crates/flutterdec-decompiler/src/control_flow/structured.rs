@@ -967,20 +967,7 @@ impl<'a> FuncEmitter<'a> {
         for (at, ins) in block.instrs.iter().enumerate() {
             match ins.op {
                 IROp::Call => self.emit_call(block, at, indent),
-                IROp::LoadPool => {
-                    let ops = split_operands(&ins.src);
-                    if let Some(dst) = ops.first().and_then(|o| canonical_reg(o)) {
-                        let rhs = if ins.target.is_empty() {
-                            "pool[?]".to_string()
-                        } else {
-                            ins.target.clone()
-                        };
-                        // A pool load rebinds the register, so whatever a call
-                        // took from it earlier no longer describes it.
-                        self.state.call_clobbers.remove(&dst);
-                        self.state.reg_values.insert(dst, Self::clean_expr(rhs));
-                    }
-                }
+                IROp::LoadPool => self.lift_pool_load(ins),
                 IROp::RuntimeCheck | IROp::Trap => {}
                 IROp::Other => self.apply_other_lift(block, at, indent),
                 IROp::Return => {
@@ -1171,6 +1158,7 @@ impl<'a> FuncEmitter<'a> {
         let mut written = written_registers(&mnemonic, &ops);
         if matches!(op, IROp::Call) || mnemonic == "br" {
             written.extend(CALL_CLOBBERED_REGISTERS.iter().map(|r| (*r).to_string()));
+            written.extend((0..32).map(|n| format!("d{n}")));
         }
         written
     }
@@ -1693,7 +1681,7 @@ impl<'a> FuncEmitter<'a> {
         }
         let mut regs: Vec<String> = written
             .iter()
-            .filter(|reg| pinned_value(reg).is_none() && *reg != "x15")
+            .filter(|reg| pinned_value(reg).is_none() && *reg != "x15" && !is_float_reg(reg))
             .cloned()
             .collect();
         regs.sort();
@@ -1834,7 +1822,7 @@ impl<'a> FuncEmitter<'a> {
 
         let mut regs: Vec<String> = written
             .iter()
-            .filter(|reg| pinned_value(reg).is_none() && *reg != "x15")
+            .filter(|reg| pinned_value(reg).is_none() && *reg != "x15" && !is_float_reg(reg))
             .cloned()
             .collect();
         regs.sort();
@@ -2391,9 +2379,16 @@ impl<'a> FuncEmitter<'a> {
     /// its entry address.
     ///
     /// A binding also goes when a path stored to the place its text names: the
-    /// register was not written, but the text no longer reads what it holds.
+    /// register was not written, but the text no longer reads what it holds. The same
+    /// goes for a text that names a written floating-point register.
     fn merge_state_at_join(&mut self, written: &HashSet<String>, stored: &HashSet<String>) {
-        let outdated = |value: &str| stored.iter().any(|place| mentions_place(value, place));
+        let outdated = |value: &str| {
+            stored.iter().any(|place| mentions_place(value, place))
+                || FuncEmitter::code_identifiers(value).any(|(start, end)| {
+                    canonical_reg(&value[start..end])
+                        .is_some_and(|reg| is_float_reg(&reg) && written.contains(&reg))
+                })
+        };
         self.state.reg_values.retain(|reg, value| {
             pinned_value(reg).is_some()
                 || reg == "x15"

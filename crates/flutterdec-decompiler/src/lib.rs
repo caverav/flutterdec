@@ -41,8 +41,8 @@ pub struct PoolSemanticHint {
     /// the pool reference and read nowhere else.
     pub field: Option<String>,
     /// The integer an `Immediate` pool entry holds, formatted for display. Printed as
-    /// an annotation and read nowhere else: the model does not say whether the slot
-    /// holds an integer or the bits of a double or a mask.
+    /// an annotation, because the model does not say whether the slot holds an integer
+    /// or the bits of a double or a mask. A load into a `d` register does say it.
     pub immediate: Option<String>,
 }
 

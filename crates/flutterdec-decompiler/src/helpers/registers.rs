@@ -1,18 +1,28 @@
+/// The one name of a machine register: `xN` for the integer views, `dN` for the
+/// floating-point and vector ones, a lane or an arrangement included.
 pub(super) fn canonical_reg(token: &str) -> Option<String> {
     let t = token.trim().trim_end_matches('!').to_ascii_lowercase();
-    if t.len() < 2 {
-        return None;
-    }
     let mut chars = t.chars();
-    let first = chars.next()?;
-    if first != 'x' && first != 'w' {
-        return None;
-    }
-    let rest = chars.as_str();
-    if rest.chars().all(|c| c.is_ascii_digit()) {
-        return Some(format!("x{rest}"));
-    }
-    None
+    let (name, number) = match chars.next()? {
+        'x' | 'w' => ('x', chars.as_str()),
+        'b' | 'h' | 's' | 'd' | 'q' => ('d', chars.as_str()),
+        'v' => ('d', chars.as_str().split('.').next()?),
+        _ => return None,
+    };
+    let is_number = !number.is_empty() && number.chars().all(|c| c.is_ascii_digit());
+    (is_number && (name == 'x' || number.parse::<u8>().is_ok_and(|n| n < 32)))
+        .then(|| format!("{name}{number}"))
+}
+
+/// Whether a register named by `canonical_reg` is a floating-point one.
+pub(super) fn is_float_reg(reg: &str) -> bool {
+    reg.starts_with('d')
+}
+
+/// Whether the operand is a vector register read or written by lanes, such as
+/// `v0.16b` or `v1.d[0]`.
+pub(super) fn is_vector_operand(token: &str) -> bool {
+    token.contains('.') && canonical_reg(token).is_some()
 }
 
 pub(super) fn is_zero_reg(token: &str) -> bool {
