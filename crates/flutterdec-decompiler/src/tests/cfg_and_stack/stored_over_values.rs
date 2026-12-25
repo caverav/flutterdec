@@ -400,7 +400,7 @@ fn stored_over_around_a_pool_stub(preserves_registers: bool, sources: &[&str]) -
         if ins.src.starts_with("blr") {
             ins.op = IROp::Call;
             ins.target = "x30".to_string();
-        } else if ins.src.starts_with("x30, [x27") {
+        } else if ins.src.contains(", [x27") {
             ins.op = IROp::LoadPool;
             ins.target = "pool[5]".to_string();
         }
@@ -459,6 +459,19 @@ fn a_value_read_after_a_stub_called_through_the_pool_is_saved() {
         let out = stored_over_around_a_pool_stub(false, &sources);
         assert!(!out.contains("= slot0.f8;"), "{out}");
     }
+}
+
+#[test]
+fn a_stub_target_loaded_from_the_place_stored_to_is_saved() {
+    let sources = [
+        "x16, [x27, #0x28]",
+        "ldur x30, [x16, #7]",
+        "stur x2, [x16, #7]",
+        "blr x30",
+        "ret",
+    ];
+    let out = stored_over_around_a_pool_stub(true, &sources);
+    assert!(out.contains("final t1 = pool[5].f8;"), "{out}");
 }
 
 #[test]
