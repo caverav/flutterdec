@@ -874,6 +874,42 @@
         assert_eq!(uncomparable, 0);
     }
 
+    /// The two models are one app built before and after it gained a library,
+    /// which is all it takes to change the key in every private name.
+    #[test]
+    fn a_private_name_keeps_its_descriptor_when_its_library_key_changes() {
+        let build = |key: &str, mixin_key: &str| {
+            let state = format!("_HomeState@{key}");
+            let mixin = format!("_HomeState@{key}&State&_Ticker@{mixin_key}");
+            let model = test_model(
+                vec![lib(0, "package:app/home.dart")],
+                vec![cls(0, &state, Some(0)), cls(1, &mixin, Some(0))],
+                vec![
+                    fun(0, named(&format!("_load@{key}")), Some(0), 0x1000, 16),
+                    fun(1, named(&format!("get:_items@{key}")), Some(0), 0x1010, 16),
+                    fun(2, named(&format!("{state}._from@{key}")), Some(0), 0x1020, 16),
+                    fun(3, named("build"), Some(0), 0x1030, 16),
+                    fun(4, named("dispose"), Some(1), 0x1040, 16),
+                ],
+                ordinal_pool(Vec::new()),
+            );
+            collect_function_descriptors(&model).0
+        };
+
+        let old = build("636496269", "15216871");
+        assert_eq!(old, build("641496269", "16216871"));
+        assert_eq!(
+            old.iter().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "package:app/home.dart::_HomeState&State&_Ticker::dispose",
+                "package:app/home.dart::_HomeState::_HomeState._from",
+                "package:app/home.dart::_HomeState::_load",
+                "package:app/home.dart::_HomeState::build",
+                "package:app/home.dart::_HomeState::get:_items",
+            ]
+        );
+    }
+
     #[test]
     fn collects_diff_package_counts_for_added_removed_sets() {
         let descriptors = vec![
