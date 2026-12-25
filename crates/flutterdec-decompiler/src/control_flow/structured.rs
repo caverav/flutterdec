@@ -312,15 +312,10 @@ fn contains_uninformative_token(value: &str) -> bool {
 /// usually becomes `tmpN`, which `candidate_form` then rejects as one gap
 /// decorating another.
 ///
-/// Applied longest-key-first by `sort_rename_pairs`, so `local_m8` cannot corrupt
-/// `local_m88`, and token-anchored by `replace_identifier_token`, so it cannot
-/// rewrite a substring of a longer name.
-pub(crate) fn replay_identifier_renames(value: &str, renames: &[(String, String)]) -> String {
-    let mut out = value.to_string();
-    for (from, to) in renames {
-        out = FuncEmitter::replace_identifier_token(&out, from, to);
-    }
-    out
+/// `rename_identifiers` matches whole identifiers, so `local_m8` cannot corrupt
+/// `local_m88`.
+pub(crate) fn replay_identifier_renames(value: &str, renames: &HashMap<String, String>) -> String {
+    FuncEmitter::rename_identifiers(value, renames).unwrap_or_else(|| value.to_string())
 }
 
 /// Every identifier token in the body's code, snapshotted before any annotation is

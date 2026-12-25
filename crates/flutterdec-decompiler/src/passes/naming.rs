@@ -1,8 +1,8 @@
-/// Order the identifier renames before they are applied as sequential textual
-/// substitutions. The total secondary key protects output from HashMap seed order.
-pub(crate) fn sort_rename_pairs(pairs: &mut [(String, String)]) {
-    pairs.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
-}
+static REGISTER_ALIASES: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
+    (0..=30)
+        .map(|n| (format!("x{n}"), named_register_alias(n)))
+        .collect()
+});
 
 impl<'a> FuncEmitter<'a> {
     fn alias_repeated_stack_slots(&mut self) {
@@ -261,6 +261,14 @@ impl<'a> FuncEmitter<'a> {
         }
     }
 
+    fn rename_in_body(&mut self, renames: &HashMap<String, String>) {
+        for line in &mut self.lines {
+            if let Some(renamed) = Self::rename_identifiers(line, renames) {
+                *line = renamed;
+            }
+        }
+    }
+
     pub(super) fn apply_name_and_type_hints(&mut self, fn_name: &str) {
         if self.lines.is_empty() {
             return;
@@ -376,28 +384,11 @@ impl<'a> FuncEmitter<'a> {
             local_types.insert(local.clone(), ty.to_string());
         }
 
-        let mut rename_pairs: Vec<(String, String)> = renames.into_iter().collect();
-        sort_rename_pairs(&mut rename_pairs);
-        for line in &mut self.lines {
-            let mut cur = line.clone();
-            for (from, to) in &rename_pairs {
-                cur = Self::replace_identifier_token(&cur, from, to);
-            }
-            *line = cur;
-        }
-        // Kept for the annotation appenders. They insert after this pass, from
-        // candidates captured before it, so they must replay these renames or emit
-        // identifiers the body no longer has.
-        self.identifier_renames = rename_pairs.clone();
-
-
+        self.rename_in_body(&renames);
         let args_sig = arg_ids
             .iter()
             .map(|arg| {
-                let name = rename_pairs
-                    .iter()
-                    .find_map(|(from, to)| if from == arg { Some(to.clone()) } else { None })
-                    .unwrap_or_else(|| arg.clone());
+                let name = renames.get(arg).unwrap_or(arg);
                 let ty = arg_types
                     .get(arg)
                     .cloned()
@@ -410,22 +401,17 @@ impl<'a> FuncEmitter<'a> {
 
         let mut local_type_by_name: HashMap<String, String> = HashMap::new();
         for local in &local_ids {
-            let name = rename_pairs
-                .iter()
-                .find_map(|(from, to)| {
-                    if from == local {
-                        Some(to.clone())
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or_else(|| local.clone());
+            let name = renames.get(local).unwrap_or(local).clone();
             let ty = local_types
                 .get(local)
                 .cloned()
                 .unwrap_or_else(|| "dynamic".to_string());
             local_type_by_name.insert(name, ty);
         }
+        // Kept for the annotation appenders. They insert after this pass, from
+        // candidates captured before it, so they must replay these renames or emit
+        // identifiers the body no longer has.
+        self.identifier_renames = renames;
 
         for line in &mut self.lines {
             let t = line.trim();
@@ -439,15 +425,7 @@ impl<'a> FuncEmitter<'a> {
             }
         }
 
-        for line in &mut self.lines {
-            let mut cur = line.clone();
-            for n in 0..=30 {
-                let from = format!("x{n}");
-                let to = named_register_alias(n);
-                cur = Self::replace_identifier_token(&cur, &from, &to);
-            }
-            *line = cur;
-        }
+        self.rename_in_body(&REGISTER_ALIASES);
 
         self.alias_repeated_stack_slots();
         self.alias_repeated_pool_literals();

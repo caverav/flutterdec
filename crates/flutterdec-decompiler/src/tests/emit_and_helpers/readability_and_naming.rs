@@ -638,8 +638,11 @@ fn code_before_annotation_hides_annotation_from_analysis_but_not_rewrites() {
         "analysis must stop before the annotation"
     );
     assert!(
-        FuncEmitter::replace_identifier_token(line, "arg3", "receiver")
-            .contains("/* = receiver | sp[-16] | (reg1 - 1) */"),
+        crate::control_flow::replay_identifier_renames(
+            line,
+            &HashMap::from([("arg3".to_string(), "receiver".to_string())]),
+        )
+        .contains("/* = receiver | sp[-16] | (reg1 - 1) */"),
         "rewrites must preserve and rename candidate text"
     );
 }
@@ -1513,18 +1516,6 @@ fn does_not_name_a_direct_call_from_a_selector_like_pool_string() {
     }
 }
 
-
-#[test]
-fn rename_order_is_total_regardless_of_map_iteration_order() {
-    let mk = |v: &[(&str, &str)]| -> Vec<(String, String)> {
-        v.iter().map(|(a, b)| ((*a).to_string(), (*b).to_string())).collect()
-    };
-    let mut forward = mk(&[("objTmp10", "buffer"), ("tmp1", "count"), ("tmp2", "index")]);
-    let mut reverse = mk(&[("tmp2", "index"), ("tmp1", "count"), ("objTmp10", "buffer")]);
-    crate::passes::sort_rename_pairs(&mut forward);
-    crate::passes::sort_rename_pairs(&mut reverse);
-    assert_eq!(forward, reverse, "rename order must not depend on map insertion order");
-}
 
 /// `resultTmpN` claims the local was assigned from a call result, so a `t`-prefixed
 /// value that is not a numbered call temporary must not earn that name.

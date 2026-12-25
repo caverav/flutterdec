@@ -1,41 +1,26 @@
 impl<'a> FuncEmitter<'a> {
-    pub(super) fn replace_identifier_token(line: &str, from: &str, to: &str) -> String {
-        if from.is_empty() || from == to {
-            return line.to_string();
-        }
-
-        let bytes = line.as_bytes();
-        let from_bytes = from.as_bytes();
-        let mut out: Vec<u8> = Vec::with_capacity(bytes.len() + to.len());
-        let mut i = 0usize;
-        while i < bytes.len() {
-            if let Some(len) = Self::recovered_text_len(bytes, i) {
-                out.extend_from_slice(&bytes[i..i + len]);
-                i += len;
-                continue;
+    /// Rewrites every identifier `renames` maps, or `None` when the line has none.
+    ///
+    /// One pass over the line, so a name written here is never renamed again and
+    /// the map's iteration order cannot reach the output.
+    pub(crate) fn rename_identifiers(
+        line: &str,
+        renames: &HashMap<String, String>,
+    ) -> Option<String> {
+        let mut out = String::new();
+        let mut copied = 0usize;
+        for (start, end) in Self::code_identifiers(line) {
+            if let Some(to) = renames.get(&line[start..end]) {
+                out.push_str(&line[copied..start]);
+                out.push_str(to);
+                copied = end;
             }
-            if i + from_bytes.len() <= bytes.len() && bytes[i..].starts_with(from_bytes) {
-                let prev_ok = if i == 0 {
-                    true
-                } else {
-                    !Self::is_ident_char(bytes[i - 1] as char)
-                };
-                let next_i = i + from_bytes.len();
-                let next_ok = if next_i >= bytes.len() {
-                    true
-                } else {
-                    !Self::is_ident_char(bytes[next_i] as char)
-                };
-                if prev_ok && next_ok {
-                    out.extend_from_slice(to.as_bytes());
-                    i += from_bytes.len();
-                    continue;
-                }
-            }
-            out.push(bytes[i]);
-            i += 1;
         }
-        String::from_utf8(out).unwrap_or_else(|_| line.to_string())
+        if copied == 0 {
+            return None;
+        }
+        out.push_str(&line[copied..]);
+        Some(out)
     }
 
     /// `code` holds one entry per line, already cut at its annotation and trimmed.
@@ -553,19 +538,37 @@ mod naming_support_utf8_tests {
     use super::*;
 
     #[test]
-    fn replace_identifier_token_handles_utf8_text() {
+    fn rename_identifiers_handles_utf8_text() {
         let line = r#"final title = "Možete"; final x = local + 1;"#;
-        let out = FuncEmitter::replace_identifier_token(line, "local", "renamed");
+        let renames = HashMap::from([("local".to_string(), "renamed".to_string())]);
+        let out = FuncEmitter::rename_identifiers(line, &renames).unwrap();
         assert!(out.contains(r#""Možete""#));
         assert!(out.contains("renamed + 1"));
     }
 
     #[test]
-    fn replace_identifier_token_leaves_recovered_text_alone() {
+    fn rename_identifiers_leaves_recovered_text_alone() {
         let line = r#"arg0 = f("arg0 \" arg0", pool[7 /* field: Widget.arg0 */], arg0);"#;
+        let renames = HashMap::from([("arg0".to_string(), "slot0".to_string())]);
         assert_eq!(
-            FuncEmitter::replace_identifier_token(line, "arg0", "slot0"),
-            r#"slot0 = f("arg0 \" arg0", pool[7 /* field: Widget.arg0 */], slot0);"#
+            FuncEmitter::rename_identifiers(line, &renames).as_deref(),
+            Some(r#"slot0 = f("arg0 \" arg0", pool[7 /* field: Widget.arg0 */], slot0);"#)
+        );
+    }
+
+    #[test]
+    fn rename_identifiers_maps_whole_names_once() {
+        let renames: HashMap<String, String> = [("a", "b"), ("b", "a"), ("local_m8", "tmp1")]
+            .map(|(from, to)| (from.to_string(), to.to_string()))
+            .into();
+        assert_eq!(
+            FuncEmitter::rename_identifiers("a = b + local_m8 + local_m88 + _a;", &renames)
+                .as_deref(),
+            Some("b = a + tmp1 + local_m88 + _a;")
+        );
+        assert_eq!(
+            FuncEmitter::rename_identifiers("local_m88 = 0xa;", &renames),
+            None
         );
     }
 
