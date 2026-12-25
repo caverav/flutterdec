@@ -61,6 +61,41 @@ fn stack_overflow_check_at(instrs: &[AsmInstruction], cmp_idx: usize) -> Option<
     Some([cmp_idx - 1, cmp_idx, cmp_idx + 1])
 }
 
+/// How many instructions the class check at the start of a function takes, or 0.
+///
+/// `Assembler::MonomorphicCheckedEntryAOT` emits it for a function that a
+/// switchable call can reach:
+///
+/// ```text
+///   miss: ldr  x16, [x26, #switchable_call_miss_entry]
+///         br   x16
+///         ldur x16, [x0, #-1]     ; class of the receiver
+///         ubfx x16, x16, #12, #20
+///         cmp  w5, w16, lsl #1    ; class the call site cached
+///         b.ne miss
+/// ```
+///
+/// Such a call enters at the third instruction and any other after the last one,
+/// so no path leads from the first instruction to the body.
+fn monomorphic_check_len(instrs: &[AsmInstruction]) -> usize {
+    let [load, jump, ..] = instrs else {
+        return 0;
+    };
+    let loads_target = load.mnemonic == "ldr"
+        && load
+            .op_str
+            .strip_prefix(jump.op_str.as_str())
+            .is_some_and(|rest| rest.starts_with(", [x26,"));
+    if jump.mnemonic != "br" || !loads_target {
+        return 0;
+    }
+    instrs
+        .iter()
+        .take(6)
+        .position(|ins| ins.mnemonic == "b.ne" && parse_target_hex(&ins.op_str) == Some(load.va))
+        .map_or(0, |branch| branch + 1)
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct LlirInstr {
     pub va: u64,
@@ -106,11 +141,12 @@ fn parse_target_hex(s: &str) -> Option<u64> {
 }
 
 fn llir_from_disasm(d: &FunctionDisassembly) -> Vec<LlirInstr> {
-    let mut runtime_check = vec![false; d.instructions.len()];
+    let mut runtime_check = vec![None; d.instructions.len()];
+    runtime_check[..monomorphic_check_len(&d.instructions)].fill(Some("monomorphic entry check"));
     for idx in 0..d.instructions.len() {
         if let Some(group) = stack_overflow_check_at(&d.instructions, idx) {
             for i in group {
-                runtime_check[i] = true;
+                runtime_check[i] = Some("stack-overflow check");
             }
         }
     }
@@ -127,11 +163,11 @@ fn llir_from_disasm(d: &FunctionDisassembly) -> Vec<LlirInstr> {
             };
             let mut target = String::new();
 
-            if runtime_check[idx] {
+            if let Some(check) = runtime_check[idx] {
                 return LlirInstr {
                     va: ins.va,
                     op: IROp::RuntimeCheck,
-                    src: format!("{src} /* dart stack-overflow check */"),
+                    src: format!("{src} /* dart {check} */"),
                     // Retained so the slow path it branches to can be
                     // identified and dropped without a blanket reachability
                     // prune, which would also delete code the adapter merged in
@@ -558,6 +594,48 @@ mod tests {
             "the code after br x16 was entered from it: {:?}",
             ir.blocks[1].preds
         );
+    }
+
+    /// LocalSend 1.17.0, 0x941d4c `ASN1OctetString.dyn:get:elements`. Read as
+    /// program flow, the check ends the function at its second instruction.
+    #[test]
+    fn a_monomorphic_entry_check_does_not_hide_the_body() {
+        let instructions = vec![
+            ins(0x5000, "ldr", "x16, [x26, #0x250]"),
+            ins(0x5004, "br", "x16"),
+            ins(0x5008, "ldur", "x16, [x0, #-1]"),
+            ins(0x500c, "ubfx", "x16, x16, #0xc, #0x14"),
+            ins(0x5010, "cmp", "w5, w16, lsl #1"),
+            ins(0x5014, "b.ne", "#0x5000"),
+            ins(0x5018, "ldr", "x1, [x15]"),
+            ins(0x501c, "ldur", "w0, [x1, #0x23]"),
+            ins(0x5020, "ret", ""),
+        ];
+        let ops = |instructions: Vec<AsmInstruction>| {
+            let d = FunctionDisassembly {
+                function_id: 13,
+                function_name: Some("checked".to_string()),
+                owner_class: None,
+                entry_va: 0x5000,
+                size: 4 * instructions.len() as u64,
+                instructions,
+            };
+            let ir = build_function_ir(&d);
+            let entry = ir.blocks.first().expect("the entry block");
+            entry
+                .instrs
+                .iter()
+                .map(|ins| ins.op.clone())
+                .collect::<Vec<_>>()
+        };
+
+        let mut whole = vec![IROp::RuntimeCheck; 6];
+        whole.extend([IROp::Other, IROp::Other, IROp::Return]);
+        assert_eq!(ops(instructions.clone()), whole);
+
+        let mut no_miss_branch = instructions;
+        no_miss_branch[5] = ins(0x5014, "b.ne", "#0x5020");
+        assert_eq!(ops(no_miss_branch), [IROp::Other, IROp::Jump]);
     }
 
     /// Nothing runs past a `brk`. Treated as an ordinary instruction it falls
