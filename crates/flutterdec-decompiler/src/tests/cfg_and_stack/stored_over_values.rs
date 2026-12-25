@@ -309,3 +309,137 @@ fn a_jump_in_a_later_block_goes_through_the_field_value_from_before_the_store() 
     assert!(out.contains("final t1 = slot0.f8;"), "{out}");
     assert!(out.contains("return tailCall(t1);"), "{out}");
 }
+
+#[test]
+fn a_comparison_branched_on_in_a_later_block_keeps_its_operand() {
+    let out = stored_over(vec![
+        blk(
+            0,
+            0x1000,
+            lines_at(
+                0x1000,
+                &[
+                    "ldur x3, [x1, #7]",
+                    "cmp x3, #5",
+                    "stur x2, [x1, #7]",
+                    "b #0x1010",
+                ],
+            ),
+            vec![1],
+        ),
+        blk(1, 0x1010, lines_at(0x1010, &["b.eq #0x1030"]), vec![2, 3]),
+        blk(2, 0x1020, lines_at(0x1020, &["mov x0, #1", "ret"]), vec![]),
+        blk(3, 0x1030, lines_at(0x1030, &["mov x0, #2", "ret"]), vec![]),
+    ]);
+    assert!(out.contains("final t1 = slot0.f8;"), "{out}");
+    assert!(out.contains("if (t1 "), "{out}");
+}
+
+#[test]
+fn a_value_read_after_a_call_that_preserves_its_register_is_saved() {
+    let out = stored_over(vec![blk(
+        0,
+        0x1000,
+        lines_at(
+            0x1000,
+            &[
+                "ldur x19, [x1, #7]",
+                "stur x2, [x1, #7]",
+                "bl #0x2000",
+                "mov x0, x19",
+                "ret",
+            ],
+        ),
+        vec![],
+    )]);
+    assert!(out.contains("final t1 = slot0.f8;"), "{out}");
+    assert!(out.contains("return t1;"), "{out}");
+}
+
+fn stored_over_around_a_stub(writes_result: bool, loaded: &str) -> String {
+    let load = format!("ldur {loaded}, [x1, #7]");
+    let read = format!("mov x0, {loaded}");
+    let ir = FunctionIr {
+        function_id: 911,
+        name: "storedOverAroundStub".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![blk(
+            0,
+            0x1000,
+            lines_at(
+                0x1000,
+                &[&load, "stur x2, [x1, #7]", "bl #0x2000", &read, "ret"],
+            ),
+            vec![],
+        )],
+    };
+    let symbol_names = HashMap::new();
+    let mut emitter = FuncEmitter::new(&ir, &symbol_names);
+    emitter.runtime_stubs = Cow::Owned(HashMap::from([(
+        0x2000,
+        RuntimeStubEffect {
+            writes_result,
+            preserves_registers: true,
+        },
+    )]));
+    emitter.emit().source
+}
+
+#[test]
+fn a_value_read_after_a_stub_that_saves_registers_is_saved() {
+    let out = stored_over_around_a_stub(false, "x4");
+    assert!(out.contains("final t1 = slot0.f8;"), "{out}");
+    assert!(out.contains("return t1;"), "{out}");
+}
+
+#[test]
+fn a_value_the_stub_result_replaces_is_not_saved() {
+    let out = stored_over_around_a_stub(true, "x0");
+    assert!(!out.contains("= slot0.f8;"), "{out}");
+}
+
+#[test]
+fn a_pool_load_ends_the_life_of_the_value_before_it() {
+    let mut instrs = lines_at(
+        0x1000,
+        &[
+            "ldur x3, [x1, #7]",
+            "stur x2, [x1, #7]",
+            "x3, [x27, #0x28]",
+            "mov x0, x3",
+            "ret",
+        ],
+    );
+    instrs[2].op = IROp::LoadPool;
+    instrs[2].target = "pool[5]".to_string();
+    let out = stored_over(vec![blk(0, 0x1000, instrs, vec![])]);
+    assert!(!out.contains("= slot0.f8;"), "{out}");
+}
+
+#[test]
+fn a_string_that_spells_a_place_does_not_mention_it() {
+    assert!(!mentions_place(r#"f("slot0.f8")"#, ".f8"));
+    assert!(!mentions_place("pool[7 /* field: Widget.f8 */]", ".f8"));
+    assert!(mentions_place(r#"f("slot0.f8", slot0.f8)"#, ".f8"));
+    assert!(mentions_place("pool[7 /* field: Widget.x */].f8", "pool[7 /* field: Widget.x */].f8"));
+    assert!(!mentions_place("slot0.f80", ".f8"));
+}
+
+#[test]
+fn a_popped_frame_pointer_is_not_saved() {
+    let out = stored_over(vec![blk(
+        0,
+        0x1000,
+        lines_at(
+            0x1000,
+            &[
+                "ldp x29, x30, [x15], #0x10",
+                "str x2, [x15, #-0x10]",
+                "mov x15, x29",
+                "ret",
+            ],
+        ),
+        vec![],
+    )]);
+    assert!(!out.contains("final t1"), "{out}");
+}
