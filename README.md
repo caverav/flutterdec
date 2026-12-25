@@ -110,34 +110,27 @@ Update later with `nix profile upgrade flutterdec`.
 Download the archive for your platform from the
 [Releases page](https://github.com/caverav/flutterdec/releases): Linux x86_64 or macOS Apple
 Silicon. The current prerelease is
-[`v0.1.0-alpha.4`](https://github.com/caverav/flutterdec/releases/tag/v0.1.0-alpha.4).
+[`v0.1.0-alpha.5`](https://github.com/caverav/flutterdec/releases/tag/v0.1.0-alpha.5).
 
-> [!IMPORTANT]
-> The standalone `v0.1.0-alpha.4` binary can inspect a target (`flutterdec info`), but it cannot
-> install adapters or decompile without the packaged producer and registry from a source checkout.
-> For decompilation today, use Nix (Option 1) or a source checkout (Option 3).
-
-The archive contains a single `flutterdec` binary:
+The archive holds `bin/flutterdec` plus the compatibility registry, the runtime profiles and the
+packaged adapters under `share/flutterdec`:
 
 ```bash
 # Linux x86_64
-curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-alpha.4/flutterdec-v0.1.0-alpha.4-Linux-X64.tar.gz
-tar -xzf flutterdec-v0.1.0-alpha.4-Linux-X64.tar.gz
+curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-alpha.5/flutterdec-v0.1.0-alpha.5-Linux-X64.tar.gz
+tar -xzf flutterdec-v0.1.0-alpha.5-Linux-X64.tar.gz
 
 # macOS Apple Silicon
-curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-alpha.4/flutterdec-v0.1.0-alpha.4-macOS-ARM64.tar.gz
-tar -xzf flutterdec-v0.1.0-alpha.4-macOS-ARM64.tar.gz
+curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-alpha.5/flutterdec-v0.1.0-alpha.5-macOS-ARM64.tar.gz
+tar -xzf flutterdec-v0.1.0-alpha.5-macOS-ARM64.tar.gz
 
-# install the binary, then verify
-sudo mkdir -p /usr/local/bin
-sudo install -m 0755 flutterdec /usr/local/bin/flutterdec
+# install both directories, then verify
+sudo mkdir -p /usr/local
+sudo cp -R bin share /usr/local/
 flutterdec --version
 ```
 
-Releases built from current `main` will ship a different layout: a prefix with `bin/flutterdec` plus
-the compatibility registry, the runtime profiles, and the packaged producer under
-`share/flutterdec`. On those releases the CLI resolves its data relative to its own executable, so
-keep `bin` and `share` together and copy both (`sudo cp -R bin share /usr/local/`).
+Keep `bin` and `share` under the same prefix: the CLI finds its data relative to its own executable.
 
 ### Option 3: Build from a checkout
 
@@ -753,7 +746,7 @@ change counts.
 ## Project status
 
 `flutterdec` is an alpha research tool. The current prerelease is
-[`v0.1.0-alpha.4`](https://github.com/caverav/flutterdec/releases/tag/v0.1.0-alpha.4).
+[`v0.1.0-alpha.5`](https://github.com/caverav/flutterdec/releases/tag/v0.1.0-alpha.5).
 
 **North star:** recover readable behavior from Flutter AOT ARM64 binaries with enough semantic
 structure that reverse-engineering decisions can be made from pseudocode and reports.
