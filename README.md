@@ -12,7 +12,7 @@ A static decompiler for Flutter Android apps. Give it a release APK and it write
 pseudocode, laid out like the original project. It runs offline and never executes the app.
 
 <p align="center">
-  <img src="docs/assets/demo.gif" alt="flutterdec decompiles the LocalSend APK, lists the recovered files, finds the getOS function and prints its pseudocode" width="900">
+  <img src="docs/assets/demo.gif" alt="flutterdec decompiles the LocalSend APK, lists the recovered files, finds the convertBmpToPng function and prints its pseudocode" width="900">
 </p>
 
 [Example](#example) ·
