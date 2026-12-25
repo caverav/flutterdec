@@ -198,14 +198,12 @@ fn llir_from_disasm(d: &FunctionDisassembly) -> Vec<LlirInstr> {
 pub fn build_function_ir(d: &FunctionDisassembly) -> FunctionIr {
     let llir = llir_from_disasm(d);
     let mut leaders = BTreeSet::new();
-    let mut by_va = BTreeMap::new();
 
     if let Some(first) = llir.first() {
         leaders.insert(first.va);
     }
 
     for (idx, ins) in llir.iter().enumerate() {
-        by_va.insert(ins.va, idx);
         // Code after any terminator starts a new block. Without this, a
         // trailing runtime-check slow path is absorbed into the returning
         // block and its jump back becomes that block's terminator,
@@ -229,22 +227,16 @@ pub fn build_function_ir(d: &FunctionDisassembly) -> FunctionIr {
     }
 
     let leader_vec: Vec<u64> = leaders.into_iter().collect();
-    let mut blocks = Vec::new();
-
-    for (i, start) in leader_vec.iter().enumerate() {
-        let end = if i + 1 < leader_vec.len() {
-            leader_vec[i + 1]
-        } else {
-            u64::MAX
-        };
-
-        let mut instrs = Vec::new();
-        for ins in &llir {
-            if ins.va >= *start && ins.va < end {
-                instrs.push(ins.clone());
-            }
+    let mut instrs_by_leader: Vec<Vec<LlirInstr>> = vec![Vec::new(); leader_vec.len()];
+    for ins in llir {
+        let leaders_up_to_here = leader_vec.partition_point(|start| *start <= ins.va);
+        if let Some(index) = leaders_up_to_here.checked_sub(1) {
+            instrs_by_leader[index].push(ins);
         }
+    }
 
+    let mut blocks = Vec::new();
+    for (start, instrs) in leader_vec.iter().zip(instrs_by_leader) {
         if !instrs.is_empty() {
             blocks.push(BasicBlock {
                 id: blocks.len(),
