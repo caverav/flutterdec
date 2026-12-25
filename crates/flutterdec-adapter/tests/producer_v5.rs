@@ -15,8 +15,8 @@
 mod support;
 
 use flutterdec_adapter::model::{
-    CapabilityLevel, ClassId, Domain, InputRegionName, PoolIndexSpace, ProducerTrust, ProgramModel,
-    Provenance,
+    CapabilityLevel, ClassId, Domain, InputRegionName, PoolEntryKind, PoolIndexSpace,
+    ProducerTrust, ProgramModel, Provenance,
 };
 use flutterdec_adapter::protocol::{BackendId, RequestedBackend};
 use flutterdec_adapter::{
@@ -484,6 +484,16 @@ asm.mkdir(parents=True, exist_ok=True)
     "  dynamic onNewIntent() {\n"
     "// ** addr: 0x2010, size: 0x10\n"
     "  }\n"
+    "}\n"
+    "class Placeholder extends StatelessWidget {\n"
+    "  dynamic build() {\n"
+    "// ** addr: 0x2020, size: 0x10\n"
+    "  }\n"
+    "}\n"
+    "class ??? extends Object {\n"
+    "  dynamic tbd() {\n"
+    "// ** addr: 0x2030, size: 0x10\n"
+    "  }\n"
     "}\n",
     encoding="utf-8",
 )
@@ -562,15 +572,18 @@ asm.mkdir(parents=True, exist_ok=True)
 
     // `class :: {` is blutter's header for a library's top-level members. It is
     // not a class, so `main` has no owner rather than an owner called `Global`.
-    let main = model
-        .functions
-        .iter()
-        .find(|f| {
-            model
-                .code(f.code_id)
-                .is_some_and(|code| code.range.start_va == 0x2000)
-        })
-        .expect("main's code range");
+    let function_at = |va: u64| {
+        model
+            .functions
+            .iter()
+            .find(|f| {
+                model
+                    .code(f.code_id)
+                    .is_some_and(|code| code.range.start_va == va)
+            })
+            .unwrap_or_else(|| panic!("no function at {va:#x}"))
+    };
+    let main = function_at(0x2000);
     assert_eq!(main.name_text(), Some("main"));
     assert_eq!(main.owner, None);
     assert_eq!(
@@ -579,20 +592,17 @@ asm.mkdir(parents=True, exist_ok=True)
         "a name scraped out of rendered source is a guess about the text"
     );
 
-    let on_new_intent = model
-        .functions
-        .iter()
-        .find(|f| {
-            model
-                .code(f.code_id)
-                .is_some_and(|code| code.range.start_va == 0x2010)
-        })
-        .expect("onNewIntent's code range");
+    let on_new_intent = function_at(0x2010);
     assert_eq!(model.owner_name(on_new_intent), Some("RouterHost"));
     assert_eq!(
         model.owner_library_uri(on_new_intent),
         Some("package:sample/router.dart")
     );
+
+    assert_eq!(model.owner_name(function_at(0x2020)), Some("Placeholder"));
+    let in_nameless_class = function_at(0x2030);
+    assert_eq!(in_nameless_class.name_text(), Some("tbd"));
+    assert_eq!(in_nameless_class.owner, None);
 
     // No boot-flow candidate was written into the pool, and the pool that is
     // there is ordinal: blutter's `pp+` displacements are not confirmed to be
@@ -615,7 +625,8 @@ asm.mkdir(parents=True, exist_ok=True)
 /// `classes_json` is what the fake answers for `-jc`. Everything else answers
 /// the least the backend needs to build a model: one instruction-table entry
 /// inside the declared isolate region, no strings, and a failure for `-jp` so
-/// no pool geometry is claimed.
+/// no pool geometry is claimed. [`install_with_fake_r2flutter_pool`] is the same
+/// with pool strings and a geometry.
 ///
 /// The wiring is prepended to the producer source before publication, as the
 /// no-backends install does, because the record content-addresses the artifact:
@@ -624,6 +635,15 @@ asm.mkdir(parents=True, exist_ok=True)
 fn install_with_fake_r2flutter(
     identity: &SnapshotIdentity,
     classes_json: &str,
+    file_name: Option<&str>,
+) -> (support::Authorized, TempDir, PathBuf) {
+    install_with_fake_r2flutter_pool(identity, classes_json, &[], file_name)
+}
+
+fn install_with_fake_r2flutter_pool(
+    identity: &SnapshotIdentity,
+    classes_json: &str,
+    pool_strings: &[&str],
     file_name: Option<&str>,
 ) -> (support::Authorized, TempDir, PathBuf) {
     let dir = TempDir::new().expect("tempdir");
@@ -640,11 +660,17 @@ if "-jc" in sys.argv:
 elif "-ji" in sys.argv:
     print(json.dumps({{"entries": [{{"index": 0, "address": {iso}, "name": "method.Widget.build"}}]}}))
 elif "-jxz" in sys.argv or "-jzz" in sys.argv:
-    print(json.dumps([]))
+    print(json.dumps([
+        {{"value": value, "refs": [{{"kind": "object_pool.entry", "name": f"pool=1 index={{i}} entry={{i}}"}}]}}
+        for i, value in enumerate({pool_strings:?})
+    ]))
+elif "-jp" in sys.argv and {pool_strings:?}:
+    print(json.dumps({{"entries_offset": 16, "word_size": 8}}))
 else:
     raise SystemExit(1)
 "#,
             classes_json = classes_json,
+            pool_strings = pool_strings,
             iso = ISO_INSTR_VA,
         ),
     )
@@ -772,6 +798,54 @@ fn class_relationships_stay_unavailable_when_no_superclass_resolves() {
         model.capabilities.class_relationships,
         CapabilityLevel::Unavailable
     );
+}
+
+/// The words here are Flutter's `Placeholder` and names the AOT obfuscator hands
+/// out. The last three classes have no name a Dart program can produce.
+#[test]
+fn r2flutter_classes_keep_real_names_that_look_like_placeholders() {
+    let identity = support::identity();
+    let (installed, _dir, target) = install_with_fake_r2flutter(
+        &identity,
+        r#"[
+        {"name": "Placeholder", "super": {"ref": 1, "name": "tbd"}},
+        {"name": "na"}, {"name": "tbd"}, {"name": "nil"},
+        {"name": "none"}, {"name": "unknown"},
+        {"name": "?"}, {"name": "N/A"}, {"name": "<unknown>"}
+    ]"#,
+        None,
+    );
+    let model = run_r2flutter(&installed, &identity, &empty_snapshot(), &target)
+        .expect("the r2flutter backend runs against the fake")
+        .model;
+
+    let names: Vec<&str> = model.classes.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["Placeholder", "na", "tbd", "nil", "none", "unknown"]
+    );
+    assert_eq!(model.classes[0].super_class, Some(model.classes[2].id));
+}
+
+#[test]
+fn r2flutter_pool_strings_are_kept_whatever_their_text() {
+    let identity = support::identity();
+    let strings = ["-", "N/A", "?", "<unknown>", "", " ", "tbd"];
+    let (installed, _dir, target) =
+        install_with_fake_r2flutter_pool(&identity, "[]", &strings, None);
+    let model = run_r2flutter(&installed, &identity, &empty_snapshot(), &target)
+        .expect("the r2flutter backend runs against the fake")
+        .model;
+
+    let entries: Vec<_> = model
+        .object_pool
+        .entries
+        .iter()
+        .map(|e| (e.kind, e.value.as_deref().expect("a string has a value")))
+        .collect();
+    let mut expected = strings.map(|value| (PoolEntryKind::String, value));
+    expected[6].0 = PoolEntryKind::Selector;
+    assert_eq!(entries, expected);
 }
 
 /// `auto` lets the producer choose among its backends, but only among the ones
