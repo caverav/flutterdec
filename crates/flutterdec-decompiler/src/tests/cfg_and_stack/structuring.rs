@@ -90,7 +90,12 @@ fn does_not_attribute_one_path_value_to_a_join() {
             blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x2000)], vec![1, 2]),
             blk(1, 0x1004, vec![stmt(0x1004, "mov x0, #7")], vec![3]),
             blk(2, 0x2000, vec![stmt(0x2000, "mov x0, #9")], vec![3]),
-            blk(3, 0x3000, vec![ret(0x3000)], Vec::new()),
+            blk(
+                3,
+                0x3000,
+                vec![stmt(0x3000, "stur x2, [x3, #7]"), ret(0x3004)],
+                Vec::new(),
+            ),
         ],
     };
 
@@ -100,6 +105,57 @@ fn does_not_attribute_one_path_value_to_a_join() {
         "neither arm's value describes the join:\n{}",
         artifact.source
     );
+}
+
+fn arms_meeting_at_a_return(taken: &str, not_taken: &str) -> String {
+    let ir = FunctionIr {
+        function_id: 1001,
+        name: "returnJoin".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x2000)], vec![1, 2]),
+            blk(1, 0x1004, vec![stmt(0x1004, not_taken)], vec![3]),
+            blk(2, 0x2000, vec![stmt(0x2000, taken)], vec![3]),
+            blk(
+                3,
+                0x3000,
+                vec![
+                    stmt(0x3000, "mov x15, x29"),
+                    stmt(0x3004, "ldp x29, x30, [x15], #0x10"),
+                    ret(0x3008),
+                ],
+                Vec::new(),
+            ),
+        ],
+    };
+    emit_pseudocode(&ir, &HashMap::new()).source
+}
+
+#[test]
+fn each_arm_returns_its_own_value_when_they_meet_at_a_return() {
+    let out = arms_meeting_at_a_return("mov x0, #9", "mov x0, #7");
+    assert_eq!(out.matches("return ").count(), 2, "{out}");
+    let (taken, not_taken) = out.split_once("return 9;").expect(&out);
+    assert!(taken.contains("if (slot0 == 0) {"), "{out}");
+    assert!(not_taken.contains("return 7;"), "{out}");
+}
+
+/// `x9` may have been written again between the value and the `return`, and its
+/// name would then stand for the later value.
+#[test]
+fn an_arm_does_not_return_a_value_that_names_a_register() {
+    for value in ["add x0, x9, #1", "ldur x0, [x9, #7]"] {
+        let out = arms_meeting_at_a_return(value, "mov x0, #7");
+        assert!(out.contains("return reg0;"), "{out}");
+        assert!(out.contains("return 7;"), "{out}");
+        assert!(!out.contains("reg9"), "{out}");
+    }
+}
+
+#[test]
+fn arms_that_leave_the_result_alone_share_one_return() {
+    let out = arms_meeting_at_a_return("stur x2, [x3, #7]", "stur x2, [x3, #15]");
+    assert_eq!(out.matches("return ").count(), 1, "{out}");
 }
 
 #[test]
