@@ -146,42 +146,21 @@ impl<'a> FuncEmitter<'a> {
         Some((final_ret, then_end))
     }
 
-    pub(super) fn assigns_ident(line: &str, ident: &str) -> bool {
+    /// Every identifier a line writes with a plain `=`, whatever precedes it.
+    pub(super) fn assigned_identifiers(line: &str) -> impl Iterator<Item = &str> {
         let t = line.trim();
-        if t.starts_with("if (") {
-            return false;
-        }
-        if ident.is_empty() {
-            return false;
-        }
-        let mut i = 0usize;
-        let bytes = t.as_bytes();
-        let ident_bytes = ident.as_bytes();
-        while i + ident_bytes.len() <= bytes.len() {
-            if bytes[i..].starts_with(ident_bytes) {
-                let prev_ok = if i == 0 {
-                    true
-                } else {
-                    !Self::is_ident_char(bytes[i - 1] as char)
-                };
-                let next_i = i + ident_bytes.len();
-                let next_ok = if next_i >= bytes.len() {
-                    true
-                } else {
-                    !Self::is_ident_char(bytes[next_i] as char)
-                };
-                if prev_ok && next_ok {
-                    if let Ok(rest) = std::str::from_utf8(&bytes[next_i..]) {
-                        let rest = rest.trim_start();
-                        if rest.starts_with('=') && !rest.starts_with("==") {
-                            return true;
-                        }
-                    }
-                }
-            }
-            i += 1;
-        }
-        false
+        let t = if t.starts_with("if (") { "" } else { t };
+        t.match_indices('=')
+            .filter(|(at, _)| !t[at + 1..].starts_with('='))
+            .filter_map(|(at, _)| {
+                let head = t[..at].trim_end();
+                let ident = &head[head.trim_end_matches(Self::is_ident_char).len()..];
+                (!ident.is_empty()).then_some(ident)
+            })
+    }
+
+    pub(super) fn assigns_ident(line: &str, ident: &str) -> bool {
+        Self::assigned_identifiers(line).any(|assigned| assigned == ident)
     }
 
     /// Indices of the non-empty lines that sit directly in the block spanning
