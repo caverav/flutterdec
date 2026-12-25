@@ -101,6 +101,11 @@ pub(super) const CALL_CLOBBERED_REGISTERS: &[&str] = &[
     "x16", "x17", "x18", "x30",
 ];
 
+/// Of those, the ones a stub that saves the registers may still change: it pushes
+/// `AddAllNonReservedRegisters` (`runtime/vm/compiler/backend/locations.h`), and
+/// `kReservedCpuRegisters` holds TMP, TMP2, R18 and LR.
+pub(super) const STUB_SCRATCH_REGISTERS: &[&str] = &["x16", "x17", "x18", "x30"];
+
 pub(super) fn init_state() -> LiftState {
     let mut s = LiftState::default();
     // Incoming arguments, in `DartCallingConvention` order. x0 is the return

@@ -236,7 +236,7 @@ impl<'a> FuncEmitter<'a> {
             let written = self
                 .block_by_id
                 .get(id)
-                .map(|block| Self::block_writes(&block.instrs))
+                .map(|block| self.block_writes(&block.instrs))
                 .unwrap_or_default();
             written_by_block.insert(*id, written);
         }
