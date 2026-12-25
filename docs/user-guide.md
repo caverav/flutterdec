@@ -72,20 +72,20 @@ them together. A binary moved out on its own reports which directories it looked
 Linux x64:
 
 ```bash
-curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-alpha.5/flutterdec-v0.1.0-alpha.5-Linux-X64.tar.gz
-mkdir -p flutterdec-v0.1.0-alpha.5
-tar -xzf flutterdec-v0.1.0-alpha.5-Linux-X64.tar.gz -C flutterdec-v0.1.0-alpha.5
-sudo cp -R flutterdec-v0.1.0-alpha.5/bin flutterdec-v0.1.0-alpha.5/share /usr/local/
+curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-alpha.5/flutterdec-v0.1.0-alpha.5-Linux-X64.tar.gz &&
+  mkdir flutterdec-v0.1.0-alpha.5 &&
+  tar -xzf flutterdec-v0.1.0-alpha.5-Linux-X64.tar.gz -C flutterdec-v0.1.0-alpha.5 &&
+  sudo cp -R flutterdec-v0.1.0-alpha.5/bin flutterdec-v0.1.0-alpha.5/share /usr/local/
 flutterdec --help
 ```
 
 macOS arm64:
 
 ```bash
-curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-alpha.5/flutterdec-v0.1.0-alpha.5-macOS-ARM64.tar.gz
-mkdir -p flutterdec-v0.1.0-alpha.5
-tar -xzf flutterdec-v0.1.0-alpha.5-macOS-ARM64.tar.gz -C flutterdec-v0.1.0-alpha.5
-sudo cp -R flutterdec-v0.1.0-alpha.5/bin flutterdec-v0.1.0-alpha.5/share /usr/local/
+curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-alpha.5/flutterdec-v0.1.0-alpha.5-macOS-ARM64.tar.gz &&
+  mkdir flutterdec-v0.1.0-alpha.5 &&
+  tar -xzf flutterdec-v0.1.0-alpha.5-macOS-ARM64.tar.gz -C flutterdec-v0.1.0-alpha.5 &&
+  sudo cp -R flutterdec-v0.1.0-alpha.5/bin flutterdec-v0.1.0-alpha.5/share /usr/local/
 flutterdec --help
 ```
 
