@@ -1208,8 +1208,7 @@ impl<'a> FuncEmitter<'a> {
     /// an allocation saves every live register around its call, so counting those
     /// writes would make every merge after an allocation forget the registers.
     ///
-    /// Neither does a stub that saves the registers write them. The write barrier and
-    /// the stack check call one on an arm of nearly every function.
+    /// Neither does a stub that saves the registers write them.
     fn block_writes(&self, instrs: &[LlirInstr]) -> Vec<String> {
         let spills = register_spills(instrs);
         instrs
