@@ -153,7 +153,7 @@ impl<'a> FuncEmitter<'a> {
         let mut offsets = StackPointerOffsets { pointer: Some(0), frame: None };
         let frame = self.ir.blocks.first().and_then(|entry| {
             entry.instrs.iter().find_map(|ins| {
-                offsets = Self::stack_pointer_after(offsets, &ins.op, &ins.src);
+                offsets = Self::stack_pointer_after(offsets, ins);
                 offsets.frame
             })
         });

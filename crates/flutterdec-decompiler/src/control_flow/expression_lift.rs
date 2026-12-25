@@ -1192,24 +1192,9 @@ impl<'a> FuncEmitter<'a> {
             // exists to drop.
             "tst" if ops.len() >= 2 => {
                 let a = self.operand_expr(&ops[0]);
-                // `StoreBarrier` (`compiler/assembler/assembler_arm64.cc`) ends
-                // its check with `tst(scratch, HEAP_BITS LSR #32)`, whose high
-                // half is the write-barrier mask. HEAP_BITS is reserved, so a
-                // test against that half is the barrier check by construction
-                // and nothing else produces it. Naming the predicate leaves the
-                // operand visible while saying what the condition decides.
-                let barrier = canonical_reg(&ops[1]).as_deref() == Some("x28")
-                    && ops
-                        .get(2)
-                        .is_some_and(|m| m.trim().eq_ignore_ascii_case("lsr #32"));
-                let lhs = if barrier {
-                    format!("needsWriteBarrier({a})")
-                } else {
-                    let b = self.shifted_operand_expr(&ops, 1);
-                    format!("({a} & {b})")
-                };
+                let b = self.shifted_operand_expr(&ops, 1);
                 self.state.last_cmp = Some(Comparison {
-                    lhs,
+                    lhs: format!("({a} & {b})"),
                     rhs: "0".to_string(),
                     kind: ComparisonKind::ResultWithZero,
                 });

@@ -1,4 +1,5 @@
 use super::*;
+use flutterdec_disasm_arm64::{AsmInstruction, FunctionDisassembly};
 use flutterdec_ir::{BasicBlock, FunctionIr, IROp, LlirInstr};
 use std::fs;
 use std::path::PathBuf;
@@ -38,4 +39,28 @@ fn assert_golden(name: &str, actual: &str) {
     );
 }
 
-
+/// A function at `entry_va`, one instruction per `; `.
+fn assembled(entry_va: u64, source: &str) -> FunctionIr {
+    let instructions: Vec<AsmInstruction> = (entry_va..)
+        .step_by(4)
+        .zip(source.split("; "))
+        .map(|(va, code)| {
+            let (mnemonic, op_str) = code.split_once(' ').unwrap_or((code, ""));
+            AsmInstruction {
+                va,
+                word: 0,
+                mnemonic: mnemonic.to_string(),
+                op_str: op_str.to_string(),
+                annotation: String::new(),
+            }
+        })
+        .collect();
+    flutterdec_ir::build_function_ir(&FunctionDisassembly {
+        function_id: entry_va,
+        function_name: None,
+        owner_class: None,
+        entry_va,
+        size: 4 * instructions.len() as u64,
+        instructions,
+    })
+}

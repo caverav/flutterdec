@@ -1303,7 +1303,7 @@ emitted lines.
 
 | idiom | LocalSend | Immich | status |
 |---|---|---|---|
-| write barrier check | 8,846 | 12,355 | **named** |
+| write barrier check | 8,846 | 12,355 | **left out** |
 | null check shared stub calls | 7,378 | 10,777 | gated on stub identity |
 | bounds check shared stub calls | 5,729 | 3,477 | gated on stub identity |
 | inline allocation fast path | 1,989 | 2,401 | gated on cid recovery |
@@ -1315,9 +1315,10 @@ emitted lines.
 
 The write barrier. `StoreBarrier` ends with `tst(scratch, HEAP_BITS LSR #32)`,
 whose high half is the barrier mask, and HEAP_BITS is reserved, so the recognition
-is exact by construction. See R9 for the two limits taken deliberately: only the
-comparison's left side is named, so the branch keeps its own polarity, and the
-argument is not reconstructed into `(object, value)`.
+is exact by construction. The whole group is left out, stub call included, as the
+stack-overflow guard of Finding 2 is. Dart source never asks for it, and a barrier
+stub the stub tables do not know counted as a write to every register. On LocalSend
+1.17.0 the default output goes from 13,213 raw registers to 5,426.
 
 ### What is gated, and on what
 

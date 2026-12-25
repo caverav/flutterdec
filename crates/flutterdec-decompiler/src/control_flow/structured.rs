@@ -1081,7 +1081,7 @@ impl<'a> FuncEmitter<'a> {
         };
         last.op == IROp::Return
             && rest.iter().all(|ins| {
-                let written = Self::instruction_writes(&ins.op, &ins.src);
+                let written = Self::instruction_writes(ins);
                 ins.op == IROp::Other
                     && !written.is_empty()
                     && written.iter().all(|reg| matches!(reg.as_str(), "x15" | "x29" | "x30"))
@@ -1179,23 +1179,13 @@ impl<'a> FuncEmitter<'a> {
 
     /// Registers one IR instruction overwrites, for both emitters' merge rules.
     ///
-    /// A pool load's `src` is its operand list alone (`x5, [x27, #0x10]`), so its
-    /// destination is read from there; parsed as an instruction, the register is
-    /// taken for the mnemonic and the write is lost. A call clobbers the volatile
-    /// set (`(0..18)` swept in SPREG, which a call preserves, and omitted x18, which
-    /// it does not), and so does `br`: it leaves the function for a callee that
-    /// may write any of them.
-    fn instruction_writes(op: &IROp, src: &str) -> Vec<String> {
-        if matches!(op, IROp::LoadPool) {
-            return split_operands(src)
-                .first()
-                .and_then(|o| canonical_reg(o))
-                .into_iter()
-                .collect();
-        }
-        let (mnemonic, ops) = split_instruction(src);
+    /// A call clobbers the volatile set (`(0..18)` swept in SPREG, which a call
+    /// preserves, and omitted x18, which it does not), and so does `br`: it leaves
+    /// the function for a callee that may write any of them.
+    fn instruction_writes(ins: &LlirInstr) -> Vec<String> {
+        let (mnemonic, ops) = instruction_parts(ins);
         let mut written = written_registers(&mnemonic, &ops);
-        if matches!(op, IROp::Call) || mnemonic == "br" {
+        if ins.op == IROp::Call || mnemonic == "br" {
             written.extend(CALL_CLOBBERED_REGISTERS.iter().map(|r| (*r).to_string()));
             written.extend((0..32).map(|n| format!("d{n}")));
         }
@@ -1208,15 +1198,14 @@ impl<'a> FuncEmitter<'a> {
     /// an allocation saves every live register around its call, so counting those
     /// writes would make every merge after an allocation forget the registers.
     ///
-    /// Neither does a stub that saves the registers write them. The write barrier and
-    /// the stack check call one on an arm of nearly every function.
+    /// Neither does a stub that saves the registers write them.
     fn block_writes(&self, instrs: &[LlirInstr]) -> Vec<String> {
         let spills = register_spills(instrs);
         instrs
             .iter()
             .enumerate()
             .flat_map(|(at, ins)| {
-                let mut written = Self::instruction_writes(&ins.op, &ins.src);
+                let mut written = Self::instruction_writes(ins);
                 let stub = (ins.op == IROp::Call)
                     .then(|| self.called_stub(&instrs[..at], &ins.target))
                     .flatten()
@@ -1514,7 +1503,7 @@ impl<'a> FuncEmitter<'a> {
         };
         let mut offsets = entry;
         for ins in block.instrs.iter() {
-            offsets = Self::stack_pointer_after(offsets, &ins.op, &ins.src);
+            offsets = Self::stack_pointer_after(offsets, ins);
         }
         offsets
     }
@@ -1528,13 +1517,9 @@ impl<'a> FuncEmitter<'a> {
     /// value that no longer holds. A call writes neither register: the clobbered
     /// set is R0 to R14, R16 to R18 and LR, and a Dart call preserves the stack
     /// and frame pointers.
-    fn stack_pointer_after(
-        offsets: StackPointerOffsets,
-        op: &IROp,
-        src: &str,
-    ) -> StackPointerOffsets {
-        let (mnemonic, ops) = split_instruction(src);
-        let written = Self::instruction_writes(op, src);
+    fn stack_pointer_after(offsets: StackPointerOffsets, ins: &LlirInstr) -> StackPointerOffsets {
+        let (mnemonic, ops) = instruction_parts(ins);
+        let written = Self::instruction_writes(ins);
         StackPointerOffsets {
             pointer: Self::offset_after(offsets, "x15", &mnemonic, &ops, &written),
             frame: Self::offset_after(offsets, "x29", &mnemonic, &ops, &written),
