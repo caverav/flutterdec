@@ -343,8 +343,9 @@ that parses Dart AOT snapshots directly. It needs radare2 available at build tim
 - in `nix develop`, `FLUTTERDEC_BLUTTER_CMD` is exported automatically to a Nix-managed wrapper;
   run it directly with `nix run .#blutter-bridge -- --help`
 
-Both run inside the reference producer. For a snapshot that producer serves, currently the Dart 3.9.0
-record, `auto` uses either tool as soon as it finds it, and a tool that starts and fails stops the
+Both run inside the reference producer, never for a snapshot that has a Serwalker record. For a
+snapshot the reference producer serves, currently only `ace654289f5abc240509fc941453ebc5` (Dart
+3.12.1), `auto` uses either tool as soon as it finds it, and a tool that starts and fails stops the
 command. Pass `--adapter-backend internal` to decompile without them.
 
 </details>
