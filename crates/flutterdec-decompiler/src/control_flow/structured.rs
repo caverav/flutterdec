@@ -1180,13 +1180,26 @@ impl<'a> FuncEmitter<'a> {
     /// What a spill saves is excluded between its push and its pop. The slow path of
     /// an allocation saves every live register around its call, so counting those
     /// writes would make every merge after an allocation forget the registers.
-    fn block_writes(instrs: &[LlirInstr]) -> Vec<String> {
+    ///
+    /// Neither does a stub that saves the registers write them. The write barrier and
+    /// the stack check call one on an arm of nearly every function.
+    fn block_writes(&self, instrs: &[LlirInstr]) -> Vec<String> {
         let spills = register_spills(instrs);
         instrs
             .iter()
             .enumerate()
             .flat_map(|(at, ins)| {
                 let mut written = Self::instruction_writes(&ins.op, &ins.src);
+                let stub = (ins.op == IROp::Call)
+                    .then(|| self.called_stub(&instrs[..at], &ins.target))
+                    .flatten()
+                    .filter(|stub| stub.preserves_registers);
+                if let Some(stub) = stub {
+                    written.retain(|reg| {
+                        STUB_SCRATCH_REGISTERS.contains(&reg.as_str())
+                            || (stub.writes_result && reg == "x0")
+                    });
+                }
                 written.retain(|reg| {
                     !spills
                         .iter()
@@ -1236,7 +1249,7 @@ impl<'a> FuncEmitter<'a> {
         // write.
         self.blocks_between(roots, stop)
             .into_iter()
-            .flat_map(|block| Self::block_writes(&block.instrs))
+            .flat_map(|block| self.block_writes(&block.instrs))
             .collect()
     }
 

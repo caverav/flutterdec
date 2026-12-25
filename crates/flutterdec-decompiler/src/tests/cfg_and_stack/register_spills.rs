@@ -77,3 +77,56 @@ fn only_the_push_of_a_float_register_is_left_out() {
     assert!(out.contains("= slot0;"), "{out}");
     assert!(out.contains("= slot2;"), "{out}");
 }
+
+/// A slow path that only calls such a stub, as a write barrier or a stack check
+/// does, takes no register with it past the merge.
+#[test]
+fn a_register_keeps_its_value_past_a_stub_that_saves_registers() {
+    let returned = |register: &str, writes_result, preserves_registers| {
+        let ir = FunctionIr {
+            function_id: 913,
+            name: "pastAStub".to_string(),
+            entry_va: 0x1000,
+            blocks: vec![
+                blk(
+                    0,
+                    0x1000,
+                    lines_at(0x1000, &["mov x0, x1", "mov x16, x1"]),
+                    vec![1],
+                ),
+                blk(1, 0x1008, lines_at(0x1008, &["cbz x2, 0x3000"]), vec![2, 3]),
+                blk(
+                    2,
+                    0x100c,
+                    lines_at(0x100c, &[&format!("mov x0, {register}"), "ret"]),
+                    vec![],
+                ),
+                blk(3, 0x3000, lines_at(0x3000, &["bl 0x9000"]), vec![2]),
+            ],
+        };
+        let symbol_names = HashMap::new();
+        let mut emitter = FuncEmitter::new(&ir, &symbol_names);
+        emitter.runtime_stubs = Cow::Owned(HashMap::from([(
+            0x9000,
+            RuntimeStubEffect {
+                writes_result,
+                preserves_registers,
+            },
+        )]));
+        emitter.emit().source
+    };
+    for (register, writes_result, preserves_registers, kept) in [
+        ("x1", false, true, true),
+        ("x0", false, true, true),
+        ("x0", true, true, false),
+        ("x16", false, true, false),
+        ("x1", false, false, false),
+    ] {
+        let out = returned(register, writes_result, preserves_registers);
+        assert_eq!(
+            out.contains("return slot0;"),
+            kept,
+            "{register} {writes_result} {preserves_registers}\n{out}"
+        );
+    }
+}
