@@ -726,26 +726,27 @@ impl ProgramModel {
         serde_json::to_vec(self).expect("ProgramModel is always serializable")
     }
 
+    // Validation rejects a model whose collections are not in ascending id
+    // order, which is what lets the four lookups below search by bisection.
+
     pub fn library(&self, id: LibraryId) -> Option<&Library> {
-        self.libraries.iter().find(|l| l.id == id)
+        let index = self.libraries.binary_search_by_key(&id, |l| l.id).ok()?;
+        self.libraries.get(index)
     }
 
     pub fn class(&self, id: ClassId) -> Option<&Class> {
-        self.classes.iter().find(|c| c.id == id)
+        let index = self.classes.binary_search_by_key(&id, |c| c.id).ok()?;
+        self.classes.get(index)
     }
 
     pub fn function(&self, id: FunctionId) -> Option<&Function> {
-        self.functions.iter().find(|f| f.id == id)
+        let index = self.functions.binary_search_by_key(&id, |f| f.id).ok()?;
+        self.functions.get(index)
     }
 
-    /// Find a code body by id. `codes` is canonically ordered by id, so this
-    /// remains logarithmic even when the model contains tens of thousands of
-    /// function declarations.
     pub fn code(&self, id: CodeId) -> Option<&Code> {
-        self.codes
-            .binary_search_by_key(&id, |code| code.id)
-            .ok()
-            .map(|index| &self.codes[index])
+        let index = self.codes.binary_search_by_key(&id, |c| c.id).ok()?;
+        self.codes.get(index)
     }
 
     /// The URI of the library a class belongs to, when both are known.
