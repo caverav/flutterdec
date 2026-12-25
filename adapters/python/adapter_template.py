@@ -50,31 +50,10 @@ EXACT = "exact"
 DERIVED = "derived"
 HEURISTIC = "heuristic"
 
-# Mirrors `validate::CASE_INSENSITIVE_PLACEHOLDERS` and `EXACT_LOWERCASE_PLACEHOLDERS`.
-# A recovered string that is one of these is an admission of ignorance wearing a
-# value's clothes, and the host rejects the whole model over one of them, so
-# they are filtered at the source.
-CASE_INSENSITIVE_PLACEHOLDERS = frozenset(
-    [
-        "",
-        "-",
-        "?",
-        "??",
-        "???",
-        "n/a",
-        "na",
-        "todo",
-        "tbd",
-        "unknown",
-        "<unknown>",
-        "unnamed",
-        "anonymous",
-        "placeholder",
-        "undefined",
-    ]
-)
-
-EXACT_LOWERCASE_PLACEHOLDERS = frozenset(["none", "null", "nil"])
+# Mirrors `validate::PLACEHOLDERS`. The host rejects a whole model over one of
+# these in a name. Words such as `unknown`, `tbd` or `Placeholder` are not here
+# because Flutter and the AOT obfuscator use them as real names.
+PLACEHOLDERS = frozenset(["?", "??", "???", "n/a", "<unknown>"])
 
 
 class BackendUnavailable(Exception):
@@ -86,11 +65,11 @@ class BackendFailed(Exception):
 
 
 def _is_placeholder(text: str) -> bool:
-    t = text.strip()
-    return t in EXACT_LOWERCASE_PLACEHOLDERS or t.lower() in CASE_INSENSITIVE_PLACEHOLDERS
+    return text.strip().lower() in PLACEHOLDERS
+
 
 def _usable_value(text: str) -> bool:
-    return bool(text) and not _is_placeholder(text)
+    return bool(text.strip()) and not _is_placeholder(text)
 
 
 # --------------------------------------------------------------------------
@@ -314,14 +293,11 @@ def _normalize_library_uri(raw: str) -> Optional[str]:
 
 
 def _sanitize_class_name(raw: str) -> Optional[str]:
-    t = raw.strip()
-    if not t:
+    # Before the cleanup, which would turn `n/a` into a class called `na`.
+    if not _usable_value(raw):
         return None
-    t = re.sub(r"<.*?>", "", t)
-    t = "".join(ch for ch in t if ch.isalnum() or ch in "_$")
-    if not t or _is_placeholder(t):
-        return None
-    return t
+    t = re.sub(r"<.*?>", "", raw)
+    return "".join(ch for ch in t if ch.isalnum() or ch in "_$") or None
 
 
 # --------------------------------------------------------------------------
@@ -378,7 +354,8 @@ def _parse_blutter_class_decl(line: str) -> Optional[Tuple[Optional[str], Option
 
     `class :: {` is blutter's header for a library's top-level members. It is not
     a class, so it returns `(None, None)`: the functions under it have no owner
-    rather than an owner called `Global`.
+    rather than an owner called `Global`. A class with no usable name is still a
+    declaration, or its functions would go to the class above it.
     """
     t = line.strip()
     if t == "class :: {":
@@ -389,10 +366,7 @@ def _parse_blutter_class_decl(line: str) -> Optional[Tuple[Optional[str], Option
     )
     if not m:
         return None
-    cls = _sanitize_class_name(m.group(1) or "")
-    if not cls:
-        return None
-    return (cls, _sanitize_class_name(m.group(2) or ""))
+    return (_sanitize_class_name(m.group(1)), _sanitize_class_name(m.group(2) or ""))
 
 
 def _parse_blutter_pp(pool_path: Path) -> List[str]:
@@ -867,9 +841,12 @@ def _r2flutter_pool(strings: List[dict]) -> List[dict]:
     by_index: Dict[int, dict] = {}
     for s in strings:
         value = s.get("value")
-        if not isinstance(value, str) or not _usable_value(value):
+        if not isinstance(value, str):
             continue
-        kind = "selector" if _selector_from_string(value) else "string"
+        # `<unknown>` reads as the selector `unknown`, and the host rejects a
+        # placeholder in a selector but takes any text in a string.
+        is_selector = not _is_placeholder(value) and _selector_from_string(value)
+        kind = "selector" if is_selector else "string"
         for ref in s.get("refs", []):
             if ref.get("kind") != "object_pool.entry":
                 continue
