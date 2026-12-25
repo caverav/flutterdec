@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+flutterdec-disasm-arm64 = { path = "../flutterdec-disasm-arm64" }
 flutterdec-ir = { path = "../flutterdec-ir" }
 serde.workspace = true
 serde_json.workspace = true
