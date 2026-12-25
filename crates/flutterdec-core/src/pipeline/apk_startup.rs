@@ -16,8 +16,9 @@ const DART_ENTRYPOINT_DESC: &str =
     "Lio/flutter/embedding/engine/dart/DartExecutor$DartEntrypoint;";
 const MAX_STARTUP_PARSE_ERRORS: usize = 20;
 const MAX_RETURN_SUMMARY_PASSES: usize = 16;
-static DALVIK_DECODE_HOOK_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
+thread_local! {
+    static DECODING_DALVIK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct StartupClassEvidence {
@@ -1642,13 +1643,20 @@ fn decode_method_refs<B: AsRef<[u8]>>(
 }
 
 fn decode_one_silently(remaining: &mut &[u16]) -> std::thread::Result<Result<Instruction, decode::Error>> {
-    let _hook_guard = DALVIK_DECODE_HOOK_LOCK.lock().ok();
-    let previous_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
+    static QUIET_HOOK: std::sync::Once = std::sync::Once::new();
+    QUIET_HOOK.call_once(|| {
+        let report = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !DECODING_DALVIK.get() {
+                report(info);
+            }
+        }));
+    });
+    DECODING_DALVIK.set(true);
     let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         decode::decode_one(remaining)
     }));
-    std::panic::set_hook(previous_hook);
+    DECODING_DALVIK.set(false);
     decoded
 }
 
