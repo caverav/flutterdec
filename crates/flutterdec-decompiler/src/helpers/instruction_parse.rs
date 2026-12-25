@@ -1,35 +1,17 @@
 pub(super) fn split_operands(s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
     let mut depth = 0i32;
-
-    for c in s.chars() {
+    s.split(|c| {
         match c {
-            '[' => {
-                depth += 1;
-                cur.push(c);
-            }
-            ']' => {
-                depth -= 1;
-                cur.push(c);
-            }
-            ',' if depth == 0 => {
-                let piece = cur.trim();
-                if !piece.is_empty() {
-                    out.push(piece.to_string());
-                }
-                cur.clear();
-            }
-            _ => cur.push(c),
+            '[' => depth += 1,
+            ']' => depth -= 1,
+            _ => {}
         }
-    }
-
-    let piece = cur.trim();
-    if !piece.is_empty() {
-        out.push(piece.to_string());
-    }
-
-    out
+        c == ',' && depth == 0
+    })
+    .map(str::trim)
+    .filter(|piece| !piece.is_empty())
+    .map(str::to_string)
+    .collect()
 }
 
 pub(super) fn split_instruction(src: &str) -> (String, Vec<String>) {
