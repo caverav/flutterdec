@@ -168,7 +168,8 @@ impl<'a> FuncEmitter<'a> {
                         }
                     }
         
-                    for id in ids {
+                    let assigned: Vec<&str> = Self::assigned_identifiers(line).collect();
+                    for id in ids.iter().filter(|id| assigned.contains(&id.as_str())) {
                         let Some(rhs) = Self::extract_assignment_rhs(line, id) else {
                             continue;
                         };
