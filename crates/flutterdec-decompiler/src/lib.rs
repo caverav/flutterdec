@@ -1,5 +1,5 @@
 use flutterdec_disasm_arm64::parallel::{default_workers, parallel_map};
-use flutterdec_ir::{BasicBlock, FunctionIr, IROp};
+use flutterdec_ir::{BasicBlock, FunctionIr, IROp, LlirInstr};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -59,6 +59,9 @@ struct LiftState {
     /// side table would keep an arm's clobber after the arm was rolled back and
     /// annotate the fall-through path with a value that path never held.
     call_clobbers: HashMap<String, CallClobber>,
+    /// `tN` names holding what a field held before a store to it, so a jump
+    /// through one is still a jump through a field.
+    saved_fields: HashSet<String>,
 }
 
 #[derive(Debug, Clone)]

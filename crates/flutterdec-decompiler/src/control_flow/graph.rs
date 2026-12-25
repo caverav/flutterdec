@@ -366,7 +366,7 @@ impl<'a> FuncEmitter<'a> {
                         }
                     }
                     IROp::RuntimeCheck | IROp::Trap => {}
-                    IROp::Other => self.apply_other_lift(&ins.src, 1),
+                    IROp::Other => self.apply_other_lift(block, at, 1),
                     IROp::Return => {
                         // An untracked x0 is unknown, not null: print the
                         // register like every other read.

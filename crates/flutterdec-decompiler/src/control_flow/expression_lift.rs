@@ -293,26 +293,133 @@ impl<'a> FuncEmitter<'a> {
     /// `extra_offset` is the displacement past the one the operand carries: a
     /// pair store writes its second register one register width further along the
     /// same base, which is this function twice rather than a second store printer.
-    fn emit_store(&mut self, src: &str, mem: &str, extra_offset: i64, indent: usize) {
-        if let Some(target) = self.indexed_expr(mem) {
-            let rhs = self.operand_expr(src);
-            self.update_selector_binding_from_assignment(&target, &rhs);
-            self.push_line(indent, &format!("{} = {};", target, rhs));
-            return;
-        }
-        let Some((base, off)) = parse_mem_operand(mem) else {
-            return;
-        };
-        let off = off + extra_offset;
-        let rhs = self.operand_expr(src);
-        let target = if base == "x29" {
-            self.locals.get(&off).cloned().unwrap_or_else(|| local_name(off))
+    fn emit_store(
+        &mut self,
+        src: &str,
+        mem: &str,
+        extra_offset: i64,
+        site: StoreSite<'_>,
+        indent: usize,
+    ) {
+        let mut frame_slot = false;
+        let target = if let Some(target) = self.indexed_expr(mem) {
+            target
         } else {
-            let base_expr = self.capped_reg_value(&base).unwrap_or(base);
-            Self::field_expr(&base_expr, off)
+            let Some((base, off)) = parse_mem_operand(mem) else {
+                return;
+            };
+            let off = off + extra_offset;
+            frame_slot = base == "x29";
+            if frame_slot {
+                self.locals.get(&off).cloned().unwrap_or_else(|| local_name(off))
+            } else {
+                let base_expr = self.capped_reg_value(&base).unwrap_or(base);
+                Self::field_expr(&base_expr, off)
+            }
         };
+        let rhs = self.operand_expr(src);
+        // The stored register holds exactly what the slot now does, so naming the
+        // slot needs no saved value. Not for a field, which a later store may
+        // reach through another expression, nor for a `w` store, which keeps only
+        // the low half.
+        let in_slot = canonical_reg(src).filter(|reg| {
+            frame_slot
+                && !is_w_register(src)
+                && self
+                    .state
+                    .reg_values
+                    .get(reg)
+                    .is_some_and(|value| mentions_place(value, &target))
+        });
+        if let Some(reg) = &in_slot {
+            self.state.reg_values.remove(reg);
+        }
+        self.save_values_read_from(&target, site, indent);
         self.update_selector_binding_from_assignment(&target, &rhs);
         self.push_line(indent, &format!("{} = {};", target, rhs));
+        if let Some(reg) = in_slot {
+            self.state.reg_values.insert(reg, target);
+        }
+    }
+
+    /// Detach the state from `target`'s text, which names another value once the
+    /// store about to be rendered has run.
+    ///
+    /// The old value is kept in a `tN` only when something still reads it, since a
+    /// `tN` nothing reads is noise. Otherwise the bindings are dropped.
+    ///
+    /// Places are compared as text, so one object reached through two different
+    /// expressions is not recognised as the same place.
+    fn save_values_read_from(&mut self, target: &str, site: StoreSite<'_>, indent: usize) {
+        let target = Self::clean_expr(target.to_string());
+        let stale: Vec<String> = self
+            .state
+            .reg_values
+            .iter()
+            .filter(|(_, value)| mentions_place(value, &target))
+            .map(|(reg, _)| reg.clone())
+            .collect();
+        let stale_cmp = self.state.last_cmp.take_if(|cmp| {
+            mentions_place(&cmp.lhs, &target) || mentions_place(&cmp.rhs, &target)
+        });
+        self.state
+            .call_clobbers
+            .retain(|_, clobber| !mentions_place(&clobber.value, &target));
+
+        let still_read = (stale_cmp.is_some() && reads_flags(&site.block.instrs[site.at + 1..]))
+            || stale
+                .iter()
+                .any(|reg| self.capped_reg_value(reg).is_some() && self.is_read_after(site, reg));
+        if !still_read {
+            for reg in stale {
+                self.state.reg_values.remove(&reg);
+            }
+            return;
+        }
+
+        self.call_index += 1;
+        let saved = format!("t{}", self.call_index);
+        for reg in stale {
+            if let Some(value) = self.state.reg_values.get_mut(&reg) {
+                *value = Self::replace_identifier_token(value, &target, &saved);
+            }
+        }
+        self.state.last_cmp = stale_cmp
+            .map(|cmp| Comparison {
+                lhs: Self::replace_identifier_token(&cmp.lhs, &target, &saved),
+                rhs: Self::replace_identifier_token(&cmp.rhs, &target, &saved),
+                kind: cmp.kind,
+            })
+            .or(self.state.last_cmp.take());
+        self.push_line(indent, &format!("final {saved} = {target};"));
+        if is_field_access(&target) {
+            self.state.saved_fields.insert(saved);
+        }
+    }
+
+    fn is_read_after(&self, site: StoreSite<'_>, reg: &str) -> bool {
+        if site.also_read.and_then(canonical_reg).as_deref() == Some(reg) {
+            return true;
+        }
+        if let Some(read) = first_use_reads(&site.block.instrs[site.at + 1..], reg) {
+            return read;
+        }
+        let mut seen: HashSet<usize> = HashSet::new();
+        let mut pending = site.block.succs.clone();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let Some(block) = self.block_by_id.get(&id) else {
+                continue;
+            };
+            match first_use_reads(&block.instrs, reg) {
+                Some(true) => return true,
+                Some(false) => {}
+                None => pending.extend(&block.succs),
+            }
+        }
+        false
     }
 
     /// Lift one non-terminator instruction, then retire any pre-call value it
@@ -330,8 +437,9 @@ impl<'a> FuncEmitter<'a> {
     /// it in one step - `eor x0, x0, #1` - still annotates its own read.
     /// `written_registers` is the same authority the join merge uses, so a write
     /// form cannot be modelled here and missed there.
-    pub(super) fn apply_other_lift(&mut self, ins_src: &str, indent: usize) {
-        self.apply_other_lift_body(ins_src, indent);
+    pub(super) fn apply_other_lift(&mut self, block: &BasicBlock, at: usize, indent: usize) {
+        let ins_src = &block.instrs[at].src;
+        self.apply_other_lift_body(block, at, indent);
         if self.state.call_clobbers.is_empty() {
             return;
         }
@@ -341,7 +449,8 @@ impl<'a> FuncEmitter<'a> {
         }
     }
 
-    fn apply_other_lift_body(&mut self, ins_src: &str, indent: usize) {
+    fn apply_other_lift_body(&mut self, block: &BasicBlock, at: usize, indent: usize) {
+        let ins_src = &block.instrs[at].src;
         let (mnemonic, ops) = split_instruction(ins_src);
 
         match mnemonic.as_str() {
@@ -718,7 +827,8 @@ impl<'a> FuncEmitter<'a> {
                 self.apply_index_writeback(&ops);
             }
             "stur" | "str" | "strb" | "sturb" | "strh" | "sturh" if ops.len() >= 2 => {
-                self.emit_store(&ops[0], &ops[1], 0, indent);
+                let site = StoreSite { block, at, also_read: None };
+                self.emit_store(&ops[0], &ops[1], 0, site, indent);
                 self.apply_index_writeback(&ops);
             }
             // A store pair is two stores: `stp x1, x2, [x15, #0x10]` writes x1
@@ -733,8 +843,10 @@ impl<'a> FuncEmitter<'a> {
             "stp" if ops.len() >= 3 => {
                 if !is_frame_record_push(&ops) {
                     let stride = pair_stride(&ops[0]);
-                    self.emit_store(&ops[0], &ops[2], 0, indent);
-                    self.emit_store(&ops[1], &ops[2], stride, indent);
+                    let site = StoreSite { block, at, also_read: None };
+                    let first = StoreSite { also_read: Some(&ops[1]), ..site };
+                    self.emit_store(&ops[0], &ops[2], 0, first, indent);
+                    self.emit_store(&ops[1], &ops[2], stride, site, indent);
                 }
                 self.apply_index_writeback(&ops);
             }
@@ -867,6 +979,75 @@ impl<'a> FuncEmitter<'a> {
             }
         }
     }
+}
+
+/// Where a store is, for asking what is read after it.
+#[derive(Clone, Copy)]
+struct StoreSite<'b> {
+    block: &'b BasicBlock,
+    at: usize,
+    /// The other half of a pair store, which is read after the first half is
+    /// rendered although both belong to one instruction.
+    also_read: Option<&'b str>,
+}
+
+/// Whether `reg` is read by `instrs` before it is written, or `None` when they do
+/// neither. A call reads every argument register, because `emit_call` renders any
+/// of them that is bound.
+fn first_use_reads(instrs: &[LlirInstr], reg: &str) -> Option<bool> {
+    for ins in instrs {
+        let (mnemonic, ops) = split_instruction(&ins.src);
+        let written = written_registers(&mnemonic, &ops);
+        let read = match ins.op {
+            IROp::RuntimeCheck | IROp::Trap => continue,
+            IROp::Return => return Some(reg == "x0"),
+            IROp::Call => {
+                DART_ARGUMENT_REGISTERS.contains(&reg)
+                    || canonical_reg(&ins.target).as_deref() == Some(reg)
+            }
+            _ => {
+                let updates_first = mnemonic == "movk" || mnemonic.starts_with("bf");
+                let writes_first = ops.first().and_then(|o| canonical_reg(o)).as_ref()
+                    == written.last();
+                let destinations = match mnemonic.as_str() {
+                    "ldp" => 2,
+                    _ if written.is_empty() || updates_first || !writes_first => 0,
+                    _ => 1,
+                };
+                ops.iter()
+                    .skip(destinations)
+                    .flat_map(|op| op.split(|c: char| !c.is_ascii_alphanumeric()))
+                    .any(|token| canonical_reg(token).as_deref() == Some(reg))
+            }
+        };
+        if read {
+            return Some(true);
+        }
+        if ins.op == IROp::Call || written.iter().any(|w| w == reg) {
+            return Some(false);
+        }
+    }
+    None
+}
+
+/// Whether `instrs` read the flags before setting them again.
+fn reads_flags(instrs: &[LlirInstr]) -> bool {
+    for ins in instrs {
+        let (mnemonic, _) = split_instruction(&ins.src);
+        if mnemonic.starts_with("b.")
+            || mnemonic.starts_with("cs")
+            || matches!(
+                mnemonic.as_str(),
+                "cinc" | "cinv" | "cneg" | "ccmp" | "ccmn" | "fcsel" | "fccmp"
+            )
+        {
+            return true;
+        }
+        if ins.op == IROp::Call || writes_flags(&mnemonic) {
+            return false;
+        }
+    }
+    false
 }
 
 /// Whether a store pair is the frame record push, `stp x29, x30, [x15, #-0x10]!`.

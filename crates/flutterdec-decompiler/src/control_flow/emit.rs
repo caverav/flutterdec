@@ -375,7 +375,8 @@ impl<'a> FuncEmitter<'a> {
             return;
         };
         let named_target = named_indirect_target(&target);
-        let is_entry_point = is_field_access(&value);
+        let is_entry_point =
+            is_field_access(&value) || self.state.saved_fields.contains(&value);
         // The register's name when the expression is too long to print.
         let shown = match Self::capped_expr(&value) {
             Some(value) => self.display_indirect_target_value(value),

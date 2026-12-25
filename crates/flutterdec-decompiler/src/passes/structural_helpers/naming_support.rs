@@ -23,6 +23,45 @@ impl<'a> FuncEmitter<'a> {
         Some(out)
     }
 
+    pub(super) fn replace_identifier_token(line: &str, from: &str, to: &str) -> String {
+        if from.is_empty() || from == to {
+            return line.to_string();
+        }
+
+        let bytes = line.as_bytes();
+        let from_bytes = from.as_bytes();
+        let mut out: Vec<u8> = Vec::with_capacity(bytes.len() + to.len());
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if let Some(len) = Self::recovered_text_len(bytes, i) {
+                out.extend_from_slice(&bytes[i..i + len]);
+                i += len;
+                continue;
+            }
+            if i + from_bytes.len() <= bytes.len() && bytes[i..].starts_with(from_bytes) {
+                let prev_ok = if i == 0 {
+                    true
+                } else {
+                    !Self::is_ident_char(bytes[i - 1] as char)
+                };
+                let next_i = i + from_bytes.len();
+                let next_ok = if next_i >= bytes.len() {
+                    true
+                } else {
+                    !Self::is_ident_char(bytes[next_i] as char)
+                };
+                if prev_ok && next_ok {
+                    out.extend_from_slice(to.as_bytes());
+                    i += from_bytes.len();
+                    continue;
+                }
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        String::from_utf8(out).unwrap_or_else(|_| line.to_string())
+    }
+
     /// `code` holds one entry per line, already cut at its annotation and trimmed.
     /// The caller prepares it once because it asks about many identifiers.
     ///
@@ -570,6 +609,15 @@ mod naming_support_utf8_tests {
         assert_eq!(
             FuncEmitter::rename_identifiers("local_m88 = 0xa;", &renames),
             None
+        );
+    }
+
+    #[test]
+    fn replace_identifier_token_leaves_recovered_text_alone() {
+        let line = r#"arg0 = f("arg0 \" arg0", pool[7 /* field: Widget.arg0 */], arg0);"#;
+        assert_eq!(
+            FuncEmitter::replace_identifier_token(line, "arg0", "slot0"),
+            r#"slot0 = f("arg0 \" arg0", pool[7 /* field: Widget.arg0 */], slot0);"#
         );
     }
 
