@@ -449,6 +449,7 @@ impl<'a> FuncEmitter<'a> {
             let read = match ins.op {
                 IROp::RuntimeCheck | IROp::Trap => continue,
                 IROp::Return => return Some(reg == "x0"),
+                IROp::Call if canonical_reg(&ins.target).as_deref() == Some(reg) => true,
                 IROp::Call => {
                     if let Some(stub) = self.called_stub(&instrs[..at], &ins.target) {
                         if (stub.writes_result && reg == "x0")
@@ -459,7 +460,6 @@ impl<'a> FuncEmitter<'a> {
                         continue;
                     }
                     DART_ARGUMENT_REGISTERS.contains(&reg)
-                        || canonical_reg(&ins.target).as_deref() == Some(reg)
                 }
                 _ => {
                     let updates_first = mnemonic == "movk" || mnemonic.starts_with("bf");
