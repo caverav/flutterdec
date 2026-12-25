@@ -708,7 +708,8 @@ impl<'a> FuncEmitter<'a> {
                     // annotating it would report a loss that did not happen.
                     self.record_join_candidates(id, &preds, &written);
                 }
-                self.merge_state_at_join(&written);
+                let stored = self.places_stored_between(&preds, Some(id));
+                self.merge_state_at_join(&written, &stored);
                 // A loop header is not resolved here, for the same reason it is
                 // not captured here: `render_loop` resolved it before this merge,
                 // from the state its entries agree on and with the frame offset
@@ -865,7 +866,8 @@ impl<'a> FuncEmitter<'a> {
                         // neither arm redefined it.
                         let arms = arm_ends.iter().map(|(arm, _)| *arm).collect::<Vec<_>>();
                         let written = self.registers_written_between(&arms, Some(join));
-                        self.merge_state_at_join(&written);
+                        let stored = self.places_stored_between(&arms, Some(join));
+                        self.merge_state_at_join(&written, &stored);
                     }
                 }
             }
@@ -883,6 +885,7 @@ impl<'a> FuncEmitter<'a> {
         // The header is re-entered by the back edge, so only bindings the loop
         // body never writes survive into it, and the same holds after the loop.
         let written = self.registers_written_between(&[header], None);
+        let stored = self.places_stored_between(&[header], None);
         let entry_preds = self
             .regions
             .as_ref()
@@ -905,7 +908,7 @@ impl<'a> FuncEmitter<'a> {
         // the merge keeps still holds its value, so annotating it would report a
         // loss that did not happen.
         self.record_loop_entry_candidates(header, &written);
-        self.merge_state_at_join(&written);
+        self.merge_state_at_join(&written, &stored);
         let ok = self.render_sequence(header, loop_follow, indent + 1, depth + 1);
         self.loop_stack.pop();
         self.push_line(indent, "}");
@@ -913,7 +916,7 @@ impl<'a> FuncEmitter<'a> {
             return None;
         }
         self.state = state_before;
-        self.merge_state_at_join(&written);
+        self.merge_state_at_join(&written, &stored);
         // The loop may leave after any iteration, so the entry address holds past
         // it only on the paths that bring x15 back to it.
         if !self.loop_preserves_stack_pointer(header, header_frame) {
@@ -946,7 +949,7 @@ impl<'a> FuncEmitter<'a> {
                     }
                 }
                 IROp::RuntimeCheck | IROp::Trap => {}
-                IROp::Other => self.apply_other_lift(&ins.src, indent),
+                IROp::Other => self.apply_other_lift(block, at, indent),
                 IROp::Return => {
                     // An untracked x0 is unknown, not null: print the register
                     // like every other read, and show a pool constant's value.
@@ -1124,14 +1127,63 @@ impl<'a> FuncEmitter<'a> {
         written
     }
 
+    /// Places one store writes, without the base a path-independent answer cannot
+    /// name: any `.fN` may be the field another path reached through its own base.
+    fn stored_places(src: &str) -> Vec<String> {
+        let (mnemonic, ops) = split_instruction(src);
+        let (mem, second) = match mnemonic.as_str() {
+            "stur" | "str" | "strb" | "sturb" | "strh" | "sturh" if ops.len() >= 2 => {
+                (&ops[1], None)
+            }
+            "stp" if ops.len() >= 3 && !is_frame_record_push(&ops) => {
+                (&ops[2], Some(pair_stride(&ops[0])))
+            }
+            _ => return Vec::new(),
+        };
+        if parse_indexed_operand(mem).is_some() {
+            return vec!["[".to_string()];
+        }
+        let Some((base, off)) = parse_mem_operand(mem) else {
+            return Vec::new();
+        };
+        let place = |off: i64| match base.as_str() {
+            "x29" => local_name(off),
+            "x15" => "sp[".to_string(),
+            _ => Self::field_expr("", off),
+        };
+        std::iter::once(place(off))
+            .chain(second.map(|stride| place(off + stride)))
+            .collect()
+    }
+
     /// Registers written by any block reachable from `roots` before `stop`.
     ///
     /// A binding survives a merge only if no path into it redefines the
     /// register, which is exactly this set's complement.
     pub(crate) fn registers_written_between(&self, roots: &[usize], stop: Option<usize>) -> HashSet<String> {
-        let mut written = HashSet::new();
+        // The same rule `emit_flat` applies, so the two cannot disagree:
+        // `instruction_writes` counts a call's clobbers, which the lifter drops,
+        // as a write.
+        self.instructions_between(roots, stop)
+            .into_iter()
+            .flat_map(|ins| Self::instruction_writes(&ins.op, &ins.src))
+            .collect()
+    }
+
+    /// Places stored to by any block reachable from `roots` before `stop`, in the
+    /// form `mentions_place` matches against a register's value.
+    fn places_stored_between(&self, roots: &[usize], stop: Option<usize>) -> HashSet<String> {
+        self.instructions_between(roots, stop)
+            .into_iter()
+            .filter(|ins| matches!(ins.op, IROp::Other))
+            .flat_map(|ins| Self::stored_places(&ins.src))
+            .collect()
+    }
+
+    fn instructions_between(&self, roots: &[usize], stop: Option<usize>) -> Vec<&'a LlirInstr> {
+        let mut found = Vec::new();
         let Some(regions) = self.regions.as_ref() else {
-            return written;
+            return found;
         };
         let mut seen: HashSet<usize> = HashSet::new();
         let mut stack: Vec<usize> = roots.iter().copied().filter(|r| Some(*r) != stop).collect();
@@ -1140,18 +1192,14 @@ impl<'a> FuncEmitter<'a> {
             if Some(id) == stop || !seen.insert(id) {
                 continue;
             }
-            if let Some(block) = self.block_by_id.get(&id) {
-                for ins in &block.instrs {
-                    // The same rule `emit_flat` applies, so the two cannot
-                    // disagree: `instruction_writes` counts a call's clobbers,
-                    // which the lifter drops, as a write.
-                    written.extend(Self::instruction_writes(&ins.op, &ins.src));
-                }
+            if let Some(block) = self.block_by_id.get(&id).copied() {
+                found.extend(&block.instrs);
             }
             stack.extend(regions.successors(id).iter().copied());
         }
-        written
+        found
     }
+
     /// Keep this block's end state when it precedes a join that can be
     /// annotated.
     ///
@@ -2257,16 +2305,22 @@ impl<'a> FuncEmitter<'a> {
     /// where one of them left it unbound. A loop header drops it separately, in
     /// `render_loop`, where the loop does not bring the stack pointer back to
     /// its entry address.
-    fn merge_state_at_join(&mut self, written: &HashSet<String>) {
-        self.state.reg_values.retain(|reg, _| {
-            pinned_value(reg).is_some() || reg == "x15" || !written.contains(reg)
+    ///
+    /// A binding also goes when a path stored to the place its text names: the
+    /// register was not written, but the text no longer reads what it holds.
+    fn merge_state_at_join(&mut self, written: &HashSet<String>, stored: &HashSet<String>) {
+        let outdated = |value: &str| stored.iter().any(|place| mentions_place(value, place));
+        self.state.reg_values.retain(|reg, value| {
+            pinned_value(reg).is_some()
+                || reg == "x15"
+                || !(written.contains(reg) || outdated(value))
         });
         // A pre-call value describes one path. Past a merge that any path could
         // have written the register on, it describes no path in particular, and
         // an annotation carrying it would be a claim about the wrong one.
         self.state
             .call_clobbers
-            .retain(|reg, _| !written.contains(reg));
+            .retain(|reg, clobber| !(written.contains(reg) || outdated(&clobber.value)));
         self.state.last_cmp = None;
         self.state.selector_hints.clear();
     }

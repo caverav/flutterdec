@@ -7,3 +7,4 @@ include!("cfg_and_stack/join_capture.rs");
 include!("cfg_and_stack/order_totality.rs");
 include!("cfg_and_stack/exception_handlers.rs");
 include!("cfg_and_stack/structuring.rs");
+include!("cfg_and_stack/stored_over_values.rs");
