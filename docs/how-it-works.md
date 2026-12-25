@@ -778,6 +778,7 @@ The decompiler has two layers:
   - after `fcmp`, `lt`, `le`, `hi` and `hs` also hold when an operand is a NaN, and `<`, `<=`, `>` and `>=` do not, so they are written as the negated opposite: `b.le` is `!(a > b)`
   - after `fcmp`, `vs` holds when an operand is a NaN, so it is written `isNaN(a) || isNaN(b)`, without the operands that are numbers
 - double arithmetic, as operators and `sqrt(a)`, with `toDouble`, `toFloat32`, `truncateToInt`, `floorToInt`, `ceilToInt`, `bitsToDouble` and `doubleToBits` for the conversions; single-precision and vector arithmetic is not lifted, and its result keeps the register name
+- the result of a function, read from `x0`, or from `d0` when a path to a `ret` writes `d0` last: a function that returns an unboxed double leaves nothing meaningful in `x0`
 - basic memory and local handling
 - call emission for direct and indirect targets
 

@@ -303,6 +303,87 @@ pub(super) fn written_registers(mnemonic: &str, ops: &[String]) -> Vec<String> {
     written
 }
 
+/// The mnemonic and operands of an instruction. A pool load carries its operands
+/// alone.
+pub(super) fn instruction_parts(ins: &LlirInstr) -> (String, Vec<String>) {
+    match ins.op {
+        IROp::LoadPool => ("ldr".to_string(), split_operands(&ins.src)),
+        _ => split_instruction(&ins.src),
+    }
+}
+
+/// Whether an instruction that is not a call reads `reg`.
+pub(super) fn reads_register(mnemonic: &str, ops: &[String], reg: &str) -> bool {
+    if mnemonic == "eor" && ops.len() == 3 && ops[1] == ops[2] {
+        return false;
+    }
+    let written = written_registers(mnemonic, ops);
+    let updates_first = mnemonic == "movk" || mnemonic.starts_with("bf");
+    let writes_first = ops.first().and_then(|o| canonical_reg(o)).as_ref() == written.last();
+    let destinations = match mnemonic {
+        "ldp" => 2,
+        _ if written.is_empty() || updates_first || !writes_first => 0,
+        _ => 1,
+    };
+    ops.iter()
+        .skip(destinations)
+        .flat_map(|op| op.split(|c: char| !c.is_ascii_alphanumeric()))
+        .any(|token| canonical_reg(token).as_deref() == Some(reg))
+}
+
+/// The register a function leaves its result in: `d0` for an unboxed double, `x0`
+/// for the rest.
+///
+/// Nothing in the snapshot says which, but the compiler does not write a register
+/// nothing reads, so a `d0` written and not read again before a `ret` is the result.
+/// One such path decides for the function, unless another returns with `x0` written
+/// last or with neither written. A read of `d0` or a call says nothing either way.
+pub(super) fn result_register(ir: &FunctionIr) -> &'static str {
+    let mut preds: HashMap<usize, Vec<&BasicBlock>> = HashMap::new();
+    for block in &ir.blocks {
+        for succ in &block.succs {
+            preds.entry(*succ).or_default().push(block);
+        }
+    }
+    let mut pending: Vec<(&BasicBlock, usize)> = Vec::new();
+    for block in &ir.blocks {
+        if let Some(at) = block.instrs.iter().position(|ins| ins.op == IROp::Return) {
+            pending.push((block, at));
+        }
+    }
+    let mut seen: HashSet<usize> = HashSet::new();
+    let mut leaves_double = false;
+    'paths: while let Some((block, end)) = pending.pop() {
+        for ins in block.instrs[..end].iter().rev() {
+            if ins.op == IROp::Call {
+                continue 'paths;
+            }
+            let (mnemonic, ops) = instruction_parts(ins);
+            let written = written_registers(&mnemonic, &ops);
+            if written.iter().any(|reg| reg == "x0") {
+                return "x0";
+            }
+            if written.iter().any(|reg| reg == "d0") {
+                // A whole vector register is loaded only to restore a spilled one.
+                leaves_double |= !(mnemonic.starts_with("ld") && ops[0].starts_with('q'));
+                continue 'paths;
+            }
+            if reads_register(&mnemonic, &ops, "d0") {
+                continue 'paths;
+            }
+        }
+        if ir.blocks.first().is_some_and(|entry| entry.id == block.id) {
+            return "x0";
+        }
+        for pred in preds.get(&block.id).into_iter().flatten() {
+            if seen.insert(pred.id) {
+                pending.push((pred, pred.instrs.len()));
+            }
+        }
+    }
+    if leaves_double { "d0" } else { "x0" }
+}
+
 /// The base register a pre- or post-indexed memory operand writes back, with the
 /// displacement it adds when that displacement is an immediate.
 ///
