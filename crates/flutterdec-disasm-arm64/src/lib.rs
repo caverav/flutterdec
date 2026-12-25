@@ -3,12 +3,14 @@ use capstone::prelude::*;
 use flutterdec_adapter::model::{
     Code, Function, PoolEntryKind, PoolGeometry, PoolIndexSpace, ProgramModel, Provenance,
 };
+use parallel::{default_workers, parallel_map};
 use regex::Regex;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::LazyLock;
 
 pub mod hints;
+pub mod parallel;
 pub use hints::{Hint, HintKind, HintOrigin, HintProvenance, ProgramHints};
 
 #[derive(Debug, Clone, Serialize)]
@@ -256,30 +258,23 @@ fn annotation_for(mnemonic: &str, op_str: &str, pool: &mut PoolRefResolver) -> S
     String::new()
 }
 
+/// The bytes of `body` that lie inside the instructions image, or `None` when
+/// fewer than one word does.
+fn code_bytes<'a>(body: &Code, iso_instr: &'a [u8], iso_base_va: u64) -> Option<&'a [u8]> {
+    let rel = usize::try_from(body.range.start_va.checked_sub(iso_base_va)?).ok()?;
+    let available = iso_instr.get(rel..)?;
+    let requested = usize::try_from(body.range.size).unwrap_or(0);
+    let code = &available[..requested.min(available.len())];
+    (code.len() >= 4).then_some(code)
+}
+
 fn decode_function(
-    model: &ProgramModel,
-    func: &Function,
-    iso_instr: &[u8],
-    iso_base_va: u64,
+    candidate: &RankedCandidate<'_>,
+    code: &[u8],
     cs: Option<&Capstone>,
     pool_geometry: Option<PoolGeometry>,
-) -> Option<FunctionDisassembly> {
-    let body = model.code(func.code_id)?;
-    if body.range.start_va < iso_base_va {
-        return None;
-    }
-    let rel = (body.range.start_va - iso_base_va) as usize;
-    if rel >= iso_instr.len() {
-        return None;
-    }
-
-    let requested = usize::try_from(body.range.size).unwrap_or(0);
-    let size = requested.min(iso_instr.len() - rel);
-    if size < 4 {
-        return None;
-    }
-
-    let code = &iso_instr[rel..rel + size];
+) -> FunctionDisassembly {
+    let body = candidate.body;
     let mut instructions = Vec::new();
     let mut pool = PoolRefResolver::new(pool_geometry);
 
@@ -316,27 +311,20 @@ fn decode_function(
 
     // Fallback if capstone is unavailable or disassembly failed.
     if instructions.is_empty() {
-        let mut off = 0usize;
-        while off + 4 <= size {
-            let word = u32::from_le_bytes([
-                iso_instr[rel + off],
-                iso_instr[rel + off + 1],
-                iso_instr[rel + off + 2],
-                iso_instr[rel + off + 3],
-            ]);
-            instructions.push(data_word(body.range.start_va + off as u64, word));
-            off += 4;
+        for (index, word) in code.chunks_exact(4).enumerate() {
+            let word = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+            instructions.push(data_word(body.range.start_va + index as u64 * 4, word));
         }
     }
 
-    Some(FunctionDisassembly {
-        function_id: u64::from(func.id.0),
-        function_name: func.name_text().map(str::to_string),
-        owner_class: model.owner_name(func).map(str::to_string),
+    FunctionDisassembly {
+        function_id: u64::from(candidate.func.id.0),
+        function_name: candidate.func.name_text().map(str::to_string),
+        owner_class: candidate.owner_class.clone(),
         entry_va: body.range.start_va,
-        size: size as u64,
+        size: code.len() as u64,
         instructions,
-    })
+    }
 }
 
 /// The library URI a function's owning class belongs to, when both are known.
@@ -1453,11 +1441,8 @@ pub fn disassemble_program_with_priorities_and_package_hints(
     Vec<FunctionPriorityBreakdown>,
     usize,
 ) {
-    let mut out = Vec::new();
-    let mut priorities = Vec::new();
+    let mut selected = Vec::new();
     let mut attempted = HashSet::new();
-    let cs = build_capstone();
-    let pool_geometry = resolvable_pool_geometry(model);
     let ranked = rank_candidates(
         model,
         hints,
@@ -1485,7 +1470,7 @@ pub fn disassemble_program_with_priorities_and_package_hints(
         let mut deferred = Vec::new();
 
         for seed_entry_va in bootflow_seed_entry_vas {
-            if out.len() >= max {
+            if selected.len() >= max {
                 break;
             }
             let Some(candidate) = ranked
@@ -1495,16 +1480,8 @@ pub fn disassemble_program_with_priorities_and_package_hints(
                 continue;
             };
             attempted.insert(candidate.index);
-            if let Some(d) = decode_function(
-                model,
-                candidate.func,
-                iso_instr,
-                iso_base_va,
-                cs.as_ref(),
-                pool_geometry,
-            ) {
-                out.push(d);
-                priorities.push(to_breakdown(candidate));
+            if let Some(code) = code_bytes(candidate.body, iso_instr, iso_base_va) {
+                selected.push((candidate, code));
                 selected_entry_vas.insert(seed_entry_va);
                 *selected_name_counts
                     .entry(candidate.name_key())
@@ -1515,8 +1492,8 @@ pub fn disassemble_program_with_priorities_and_package_hints(
             }
         }
 
-        for candidate in ranked {
-            if out.len() >= max {
+        for candidate in &ranked {
+            if selected.len() >= max {
                 break;
             }
             if selected_entry_vas.contains(&candidate.entry_va()) {
@@ -1540,16 +1517,8 @@ pub fn disassemble_program_with_priorities_and_package_hints(
                 continue;
             }
             attempted.insert(candidate.index);
-            if let Some(d) = decode_function(
-                model,
-                candidate.func,
-                iso_instr,
-                iso_base_va,
-                cs.as_ref(),
-                pool_geometry,
-            ) {
-                out.push(d);
-                priorities.push(to_breakdown(&candidate));
+            if let Some(code) = code_bytes(candidate.body, iso_instr, iso_base_va) {
+                selected.push((candidate, code));
                 selected_entry_vas.insert(candidate.entry_va());
                 *selected_name_counts.entry(name_key).or_insert(0) += 1;
                 *selected_owner_name_counts
@@ -1559,43 +1528,38 @@ pub fn disassemble_program_with_priorities_and_package_hints(
         }
 
         for candidate in deferred {
-            if out.len() >= max {
+            if selected.len() >= max {
                 break;
             }
             if selected_entry_vas.contains(&candidate.entry_va()) {
                 continue;
             }
             attempted.insert(candidate.index);
-            if let Some(d) = decode_function(
-                model,
-                candidate.func,
-                iso_instr,
-                iso_base_va,
-                cs.as_ref(),
-                pool_geometry,
-            ) {
-                out.push(d);
-                priorities.push(to_breakdown(&candidate));
+            if let Some(code) = code_bytes(candidate.body, iso_instr, iso_base_va) {
+                selected.push((candidate, code));
                 selected_entry_vas.insert(candidate.entry_va());
             }
         }
     } else {
-        for candidate in ranked {
+        for candidate in &ranked {
             attempted.insert(candidate.index);
-            if let Some(d) = decode_function(
-                model,
-                candidate.func,
-                iso_instr,
-                iso_base_va,
-                cs.as_ref(),
-                pool_geometry,
-            ) {
-                out.push(d);
-                priorities.push(to_breakdown(&candidate));
+            if let Some(code) = code_bytes(candidate.body, iso_instr, iso_base_va) {
+                selected.push((candidate, code));
             }
         }
     }
 
+    let pool_geometry = resolvable_pool_geometry(model);
+    let out = parallel_map(
+        &selected,
+        default_workers(),
+        build_capstone,
+        |cs, (candidate, code)| decode_function(candidate, code, cs.as_ref(), pool_geometry),
+    );
+    let priorities = selected
+        .iter()
+        .map(|(candidate, _)| to_breakdown(candidate))
+        .collect();
     (out, priorities, attempted.len())
 }
 
