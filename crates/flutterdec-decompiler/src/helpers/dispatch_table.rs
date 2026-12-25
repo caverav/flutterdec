@@ -481,10 +481,11 @@ pub(super) fn written_registers(mnemonic: &str, ops: &[String]) -> Vec<String> {
 }
 
 /// The mnemonic and operands of an instruction. A pool load carries its operands
-/// alone.
+/// alone, and a runtime check has none: the program reads nothing that one changes.
 pub(super) fn instruction_parts(ins: &LlirInstr) -> (String, Vec<String>) {
     match ins.op {
         IROp::LoadPool => ("ldr".to_string(), split_operands(&ins.src)),
+        IROp::RuntimeCheck => Default::default(),
         _ => split_instruction(&ins.src),
     }
 }

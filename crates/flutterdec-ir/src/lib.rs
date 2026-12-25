@@ -2,6 +2,7 @@ use flutterdec_disasm_arm64::parallel::{default_workers, parallel_map};
 use flutterdec_disasm_arm64::{AsmInstruction, FunctionDisassembly};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub enum IROp {
@@ -96,6 +97,93 @@ fn monomorphic_check_len(instrs: &[AsmInstruction]) -> usize {
         .map_or(0, |branch| branch + 1)
 }
 
+/// The write barrier whose mask test is at `tst_idx`, up to where the program goes on.
+///
+/// `Assembler::StoreBarrier` and `ArrayStoreBarrier` put it after a store of a
+/// reference, for the garbage collector:
+///
+/// ```text
+///   tbz   w0, #0, done        ; a Smi needs none. Absent if the value cannot be one
+///   ldurb w16, [x1, #-1]      ; header of the object
+///   ldurb w17, [x0, #-1]      ; header of the value
+///   and   x16, x17, x16, lsr #2
+///   tst   x16, x28, lsr #32   ; the upper half of HEAP_BITS is the barrier mask
+///   b.eq  done
+///   bl    <barrier stub>      ; or through a Thread slot, or between spills
+/// done:
+/// ```
+///
+/// The stub changes no register that the code after it reads.
+fn write_barrier_at(instrs: &[AsmInstruction], tst_idx: usize) -> Option<Range<usize>> {
+    let start = tst_idx.checked_sub(3)?;
+    let [object_tags, value_tags, combine, test, skip, guarded @ ..] = instrs.get(start..)? else {
+        return None;
+    };
+    let shape = [object_tags, value_tags, combine, test, skip].map(|ins| ins.mnemonic.as_str());
+    let object = object_tags.op_str.strip_prefix("w16, [x")?;
+    let value = value_tags.op_str.strip_prefix("w17, [x")?;
+    let value = value.strip_suffix(", #-1]")?;
+    if shape != ["ldurb", "ldurb", "and", "tst", "b.eq"]
+        || !object.ends_with(", #-1]")
+        || combine.op_str != "x16, x17, x16, lsr #2"
+        || test.op_str != "x16, x28, lsr #32"
+    {
+        return None;
+    }
+    let done = parse_target_hex(&skip.op_str)?;
+    let len = guarded.iter().position(|ins| ins.va == done)?;
+    if !only_calls_a_stub(&guarded[..len]) {
+        return None;
+    }
+    let smi_test = start.checked_sub(1).filter(|at| {
+        let ins = &instrs[*at];
+        ins.mnemonic == "tbz"
+            && ins.op_str.starts_with(&format!("w{value}, #0, "))
+            && parse_target_hex(&ins.op_str) == Some(done)
+    });
+    Some(smi_test.unwrap_or(start)..start + shape.len() + len)
+}
+
+/// Whether the instructions are one call, direct or through a `Thread` slot, between
+/// pushes and the pops that undo them, and the copies that set up a pushed register.
+fn only_calls_a_stub(mut instrs: &[AsmInstruction]) -> bool {
+    let mut pushed = Vec::new();
+    while let [push, inner @ .., pop] = instrs {
+        let op_str = push.op_str.strip_suffix("]!");
+        let Some((registers, size)) = op_str.and_then(|op| op.split_once(", [x15, #-")) else {
+            break;
+        };
+        let undoes = [("str", "ldr"), ("stp", "ldp")]
+            .contains(&(push.mnemonic.as_str(), pop.mnemonic.as_str()));
+        if !undoes || pop.op_str != format!("{registers}, [x15], #{size}") {
+            return false;
+        }
+        pushed.extend(registers.split(", "));
+        instrs = inner;
+    }
+    while let [copy, rest @ ..] = instrs {
+        let into = copy.op_str.split(", ").next().unwrap_or_default();
+        if copy.mnemonic != "mov" || !pushed.contains(&into) {
+            break;
+        }
+        instrs = rest;
+    }
+    match instrs {
+        [call] => call.mnemonic == "bl",
+        [load, call] => {
+            load.mnemonic == "ldr"
+                && load.op_str.starts_with("x30, [x26, #")
+                && call.mnemonic == "blr"
+                && call.op_str == "x30"
+        }
+        _ => false,
+    }
+}
+
+fn is_call(mnemonic: &str) -> bool {
+    matches!(mnemonic, "bl" | "blr")
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct LlirInstr {
     pub va: u64,
@@ -149,6 +237,9 @@ fn llir_from_disasm(d: &FunctionDisassembly) -> Vec<LlirInstr> {
                 runtime_check[i] = Some("stack-overflow check");
             }
         }
+        if let Some(group) = write_barrier_at(&d.instructions, idx) {
+            runtime_check[group].fill(Some("write barrier"));
+        }
     }
 
     d.instructions
@@ -171,17 +262,17 @@ fn llir_from_disasm(d: &FunctionDisassembly) -> Vec<LlirInstr> {
                     // Retained so the slow path it branches to can be
                     // identified and dropped without a blanket reachability
                     // prune, which would also delete code the adapter merged in
-                    // from neighbouring functions.
-                    target: ins.op_str.clone(),
+                    // from neighbouring functions. A call has no such path.
+                    target: if is_call(&ins.mnemonic) {
+                        String::new()
+                    } else {
+                        ins.op_str.clone()
+                    },
                 };
             }
 
             match ins.mnemonic.as_str() {
-                "bl" => {
-                    op = IROp::Call;
-                    target = ins.op_str.clone();
-                }
-                "blr" => {
+                m if is_call(m) => {
                     op = IROp::Call;
                     target = ins.op_str.clone();
                 }
@@ -636,6 +727,96 @@ mod tests {
         let mut no_miss_branch = instructions;
         no_miss_branch[5] = ins(0x5014, "b.ne", "#0x5020");
         assert_eq!(ops(no_miss_branch), [IROp::Other, IROp::Jump]);
+    }
+
+    /// Every form LocalSend 1.17.0 has, with and without the Smi test, and groups that
+    /// are not the barrier.
+    #[test]
+    fn a_write_barrier_is_left_out() {
+        let group = [
+            ("tbz", "w0, #0, #0x2000"),
+            ("ldurb", "w16, [x1, #-1]"),
+            ("ldurb", "w17, [x0, #-1]"),
+            ("and", "x16, x17, x16, lsr #2"),
+            ("tst", "x16, x28, lsr #32"),
+            ("b.eq", "#0x2000"),
+        ];
+        let ops = |group: &[(&str, &str)], guarded: &[(&str, &str)]| {
+            let body = [&[("stur", "w0, [x1, #7]")], group, guarded, &[("ret", "")]].concat();
+            let entry_va = 0x2004 - 4 * body.len() as u64;
+            let instructions = (entry_va..)
+                .step_by(4)
+                .zip(&body)
+                .map(|(va, (mnemonic, op_str))| ins(va, mnemonic, op_str))
+                .collect();
+            let ir = build_function_ir(&FunctionDisassembly {
+                function_id: 14,
+                function_name: Some("stores".to_string()),
+                owner_class: None,
+                entry_va,
+                size: 4 * body.len() as u64,
+                instructions,
+            });
+            let ops = ir.blocks.iter().flat_map(|block| &block.instrs);
+            ops.map(|ins| ins.op.clone()).collect::<Vec<_>>()
+        };
+
+        let stub = ("bl", "#0xd50264");
+        let (spill, reload) = (("str", "x30, [x15, #-8]!"), ("ldr", "x30, [x15], #8"));
+        let (push, pop) = (
+            ("stp", "x0, x2, [x15, #-0x10]!"),
+            ("ldp", "x0, x2, [x15], #0x10"),
+        );
+        let (object, value) = (("mov", "x2, x0"), ("mov", "x0, x22"));
+        let (load, call) = (("ldr", "x30, [x26, #0x620]"), ("blr", "x30"));
+        for guarded in [
+            &[stub][..],
+            &[spill, stub, reload],
+            &[load, call],
+            &[push, object, value, load, call, pop],
+            &[spill, push, object, value, load, call, pop, reload],
+        ] {
+            for group in [&group[..], &group[1..]] {
+                let mut left = vec![IROp::RuntimeCheck; group.len() + guarded.len()];
+                left.insert(0, IROp::Other);
+                left.push(IROp::Return);
+                assert_eq!(ops(group, guarded), left, "{guarded:?}");
+            }
+        }
+
+        for (at, op_str) in [
+            (1, "w16, [x1, #7]"),
+            (2, "w17, [x0, #7]"),
+            (3, "x16, x17, x16, lsr #1"),
+            (4, "x16, #1"),
+            (4, "x17, x28, lsr #32"),
+            (5, "#0x3000"),
+        ] {
+            let mut other = group;
+            other[at].1 = op_str;
+            let kept = ops(&other, &[stub]);
+            assert!(!kept.contains(&IROp::RuntimeCheck), "{op_str}");
+        }
+        let store = ("stur", "w2, [x3, #7]");
+        for guarded in [
+            &[spill, reload][..],
+            &[stub, stub],
+            &[stub, store],
+            &[spill, stub, pop],
+            &[spill, stub],
+            &[value, stub],
+            &[("ldr", "x30, [x1, #7]"), call],
+        ] {
+            let kept = ops(&group, guarded);
+            assert!(!kept.contains(&IROp::RuntimeCheck), "{guarded:?}");
+        }
+        for other_test in ["w0, #1, #0x2000", "w2, #0, #0x2000", "w0, #0, #0x3000"] {
+            let mut other = group;
+            other[0].1 = other_test;
+            let left = ops(&other, &[stub]);
+            assert_eq!(left[1], IROp::Branch, "{other_test}");
+            assert_eq!(left[2..8], vec![IROp::RuntimeCheck; 6], "{other_test}");
+        }
     }
 
     /// Nothing runs past a `brk`. Treated as an ordinary instruction it falls

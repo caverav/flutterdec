@@ -78,8 +78,7 @@ fn only_the_push_of_a_float_register_is_left_out() {
     assert!(out.contains("= slot2;"), "{out}");
 }
 
-/// A slow path that only calls such a stub, as a write barrier or a stack check
-/// does, takes no register with it past the merge.
+/// A slow path that only calls such a stub takes no register with it past the merge.
 #[test]
 fn a_register_keeps_its_value_past_a_stub_that_saves_registers() {
     let returned = |register: &str, writes_result, preserves_registers| {
@@ -128,5 +127,37 @@ fn a_register_keeps_its_value_past_a_stub_that_saves_registers() {
             kept,
             "{register} {writes_result} {preserves_registers}\n{out}"
         );
+    }
+}
+
+/// The barriers that push registers around their call, before a `ret` and in a loop.
+#[test]
+fn a_write_barrier_changes_no_register() {
+    for guarded in [
+        "str x30, [x15, #-8]!; bl #0x9000; ldr x30, [x15], #8",
+        "stp x0, x2, [x15, #-0x10]!; mov x2, x1; mov x0, x5; \
+         ldr x30, [x26, #0x620]; blr x30; ldp x0, x2, [x15], #0x10",
+    ] {
+        let store = |done: usize| {
+            format!(
+                "stur w5, [x1, #7]; ldurb w16, [x1, #-1]; ldurb w17, [x5, #-1]; \
+                 and x16, x17, x16, lsr #2; tst x16, x28, lsr #32; b.eq #{done:#x}; {guarded}"
+            )
+        };
+        let printed =
+            |code: &str| emit_pseudocode(&assembled(0x1000, code), &HashMap::new()).source;
+
+        let done = 0x1020 + 4 * guarded.split("; ").count();
+        let out = printed(&format!("mov x0, x2; cbz x3, #{done:#x}; {}; ret", store(done)));
+        assert_eq!(out.matches("return slot1;").count(), 1, "{out}");
+
+        let done = done + 4;
+        let out = printed(&format!(
+            "sub x15, x15, #0x10; str x2, [x15, #8]; cbz x3, #{:#x}; {}; b #0x1004; ret",
+            done + 4,
+            store(done)
+        ));
+        assert!(out.contains("while (true) {"), "{out}");
+        assert!(out.contains("sp[-8] = slot1;"), "{out}");
     }
 }
