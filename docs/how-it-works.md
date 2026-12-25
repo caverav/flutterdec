@@ -532,7 +532,7 @@ between `fork` and `exec` and writes one fixed-size record of per-control outcom
 through a close-on-exec pipe; the host turns that record into a containment report where
 each control is either `applied` with its bound or `unavailable` with the reason. The
 report appears in `flutterdec info --json` as `adapter_containment` and in
-`report.json` under `adapter_selection.containment`.
+`report.json` under `adapter_selection.provider.containment`.
 
 Platform differences are stated rather than smoothed over. Darwin does not enforce
 `RLIMIT_AS`, offers no network namespace, and gives no cheap way to observe the per-user
