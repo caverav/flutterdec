@@ -118,15 +118,17 @@ packaged adapters under `share/flutterdec`:
 ```bash
 # Linux x86_64
 curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-alpha.5/flutterdec-v0.1.0-alpha.5-Linux-X64.tar.gz
-tar -xzf flutterdec-v0.1.0-alpha.5-Linux-X64.tar.gz
+mkdir -p flutterdec-v0.1.0-alpha.5
+tar -xzf flutterdec-v0.1.0-alpha.5-Linux-X64.tar.gz -C flutterdec-v0.1.0-alpha.5
 
 # macOS Apple Silicon
 curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-alpha.5/flutterdec-v0.1.0-alpha.5-macOS-ARM64.tar.gz
-tar -xzf flutterdec-v0.1.0-alpha.5-macOS-ARM64.tar.gz
+mkdir -p flutterdec-v0.1.0-alpha.5
+tar -xzf flutterdec-v0.1.0-alpha.5-macOS-ARM64.tar.gz -C flutterdec-v0.1.0-alpha.5
 
 # install both directories, then verify
 sudo mkdir -p /usr/local
-sudo cp -R bin share /usr/local/
+sudo cp -R flutterdec-v0.1.0-alpha.5/bin flutterdec-v0.1.0-alpha.5/share /usr/local/
 flutterdec --version
 ```
 
