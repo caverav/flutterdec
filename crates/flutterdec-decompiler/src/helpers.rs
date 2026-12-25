@@ -1,5 +1,5 @@
 use super::{Comparison, ComparisonKind, LiftState};
-use flutterdec_ir::FunctionIr;
+use flutterdec_ir::{BasicBlock, FunctionIr, IROp, LlirInstr};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 include!("helpers/annotation.rs");

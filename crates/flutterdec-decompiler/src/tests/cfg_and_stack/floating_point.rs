@@ -162,3 +162,41 @@ fn an_arm_that_only_computes_a_double_says_so() {
     assert!(out.contains("// 1 instructions not lifted"), "{out}");
     assert!(out.contains("slot0.f8 = d0;"), "{out}");
 }
+
+#[test]
+fn a_function_that_leaves_a_double_returns_it() {
+    let returned = |sources: &[&str]| {
+        let lines: Vec<&str> = sources.iter().copied().chain(["ret"]).collect();
+        stored_over(vec![blk(0, 0x1000, lines_at(0x1000, &lines), vec![])])
+    };
+    for (sources, expected) in [
+        (["mov x0, x1", "fmov d0, #2.00000000"].as_slice(), "return 2.0;"),
+        (&["fmov d0, #2.00000000", "fadd d0, d0, d1"], "return (2.0 + d1);"),
+        (&["fmul s0, s1, s2"], "return d0;"),
+        (&["fmov d0, #2.00000000", "mov x0, x1"], "return slot0;"),
+        (&["mov x0, x1", "fmov d0, #2.00000000", "stur d0, [x0, #7]"], "return slot0;"),
+        (&["mov x0, x1", "ldr q0, [x15], #0x10"], "return slot0;"),
+        (&["mov x0, x1", "fmov d1, #2.00000000"], "return slot0;"),
+    ] {
+        let out = returned(sources);
+        assert!(out.contains(expected), "{sources:?}: `{expected}`\n{out}");
+    }
+}
+
+#[test]
+fn every_return_of_a_function_agrees_on_the_register() {
+    let arms = |other: &[&str]| {
+        let other: Vec<&str> = other.iter().copied().chain(["ret"]).collect();
+        stored_over(vec![
+            blk(0, 0x1000, lines_at(0x1000, &["cbz x2, 0x1100"]), vec![1, 2]),
+            blk(1, 0x1004, lines_at(0x1004, &["fmov d0, #2.00000000", "ret"]), vec![]),
+            blk(2, 0x1100, lines_at(0x1100, &other), vec![]),
+        ])
+    };
+    let out = arms(&["bl 0x9000"]);
+    assert!(out.contains("return 2.0;") && out.contains("return t1;"), "{out}");
+    let out = arms(&["fmov d0, #1.00000000", "stur d0, [x1, #7]"]);
+    assert!(out.contains("return 2.0;") && out.contains("return 1.0;"), "{out}");
+    let out = arms(&["mov x0, x1"]);
+    assert!(!out.contains("return 2.0;") && out.contains("return slot0;"), "{out}");
+}

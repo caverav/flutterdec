@@ -444,15 +444,11 @@ impl<'a> FuncEmitter<'a> {
     /// of them that is bound. A runtime stub gets no argument list, so it reads none.
     fn first_use_reads(&self, instrs: &[LlirInstr], from: usize, reg: &str) -> Option<bool> {
         for (at, ins) in instrs.iter().enumerate().skip(from) {
-            // A pool load carries its operands alone, without the mnemonic.
-            let (mnemonic, ops) = match ins.op {
-                IROp::LoadPool => ("ldr".to_string(), split_operands(&ins.src)),
-                _ => split_instruction(&ins.src),
-            };
+            let (mnemonic, ops) = instruction_parts(ins);
             let written = written_registers(&mnemonic, &ops);
             let read = match ins.op {
                 IROp::RuntimeCheck | IROp::Trap => continue,
-                IROp::Return => return Some(reg == "x0"),
+                IROp::Return => return Some(reg == self.result_register),
                 IROp::Call if canonical_reg(&ins.target).as_deref() == Some(reg) => true,
                 IROp::Call => {
                     if let Some(stub) = self.called_stub(&instrs[..at], &ins.target) {
@@ -465,20 +461,7 @@ impl<'a> FuncEmitter<'a> {
                     }
                     DART_ARGUMENT_REGISTERS.contains(&reg)
                 }
-                _ => {
-                    let updates_first = mnemonic == "movk" || mnemonic.starts_with("bf");
-                    let writes_first = ops.first().and_then(|o| canonical_reg(o)).as_ref()
-                        == written.last();
-                    let destinations = match mnemonic.as_str() {
-                        "ldp" => 2,
-                        _ if written.is_empty() || updates_first || !writes_first => 0,
-                        _ => 1,
-                    };
-                    ops.iter()
-                        .skip(destinations)
-                        .flat_map(|op| op.split(|c: char| !c.is_ascii_alphanumeric()))
-                        .any(|token| canonical_reg(token).as_deref() == Some(reg))
-                }
+                _ => reads_register(&mnemonic, &ops, reg),
             };
             if read {
                 return Some(true);

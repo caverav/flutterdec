@@ -163,6 +163,7 @@ struct FuncEmitter<'a> {
     block_by_id: HashMap<usize, &'a BasicBlock>,
     va_to_id: HashMap<u64, usize>,
     dispatch_calls: HashMap<u64, DispatchCall>,
+    result_register: &'static str,
     regions: Option<Regions>,
     /// Monotonic across the whole function. Kept off `LiftState` so restoring a
     /// saved state cannot re-issue a name that already denotes another value.
@@ -350,6 +351,7 @@ impl<'a> FuncEmitter<'a> {
             block_by_id,
             va_to_id,
             dispatch_calls: dispatch_table_calls(ir),
+            result_register: result_register(ir),
             regions: None,
             call_index: 0,
             structured_emitted: HashSet::new(),

@@ -354,9 +354,9 @@ impl<'a> FuncEmitter<'a> {
                     IROp::RuntimeCheck | IROp::Trap => {}
                     IROp::Other => self.apply_other_lift(block, at, 1),
                     IROp::Return => {
-                        // An untracked x0 is unknown, not null: print the
+                        // An untracked result is unknown, not null: print the
                         // register like every other read.
-                        let ret = self.lookup_reg("x0");
+                        let ret = self.lookup_reg(self.result_register);
                         self.push_line(1, &format!("return {};", ret));
                         terminated = true;
                         break;

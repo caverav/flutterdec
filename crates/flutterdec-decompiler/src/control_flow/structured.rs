@@ -698,14 +698,14 @@ impl<'a> FuncEmitter<'a> {
             }
 
             // A `return` is repeated in each arm that reaches it, so the state
-            // here is that arm's own and still knows what x0 holds. A value that
+            // here is that arm's own and still knows what the result register holds. A value that
             // names a register is left to the merge: the register may have been
             // written again since the value was computed.
             let keeps_result = self.only_returns(id)
                 && self
                     .state
                     .reg_values
-                    .get("x0")
+                    .get(self.result_register)
                     .is_some_and(|value| !names_a_register(value));
             let is_join = regions.is_join(id) && !keeps_result;
             // A natural loop header can also be a join - reached from two arms
@@ -780,12 +780,13 @@ impl<'a> FuncEmitter<'a> {
                         region_follow = None;
                     }
                     let join = region_follow;
-                    // No single name covers the value of x0 past arms that set it
+                    // No single name covers the result past arms that set it
                     // differently, so each arm gets the `return` instead.
                     let arms: Vec<usize> = [taken, not_taken].into_iter().flatten().collect();
                     let arms_return = join.is_some_and(|join| {
                         self.only_returns(join)
-                            && self.registers_written_between(&arms, Some(join)).contains("x0")
+                            && self.registers_written_between(&arms, Some(join))
+                                .contains(self.result_register)
                     });
                     if arms_return {
                         region_follow = None;
@@ -971,9 +972,9 @@ impl<'a> FuncEmitter<'a> {
                 IROp::RuntimeCheck | IROp::Trap => {}
                 IROp::Other => self.apply_other_lift(block, at, indent),
                 IROp::Return => {
-                    // An untracked x0 is unknown, not null: print the register
+                    // An untracked result is unknown, not null: print the register
                     // like every other read, and show a pool constant's value.
-                    let ret = self.lookup_reg("x0");
+                    let ret = self.lookup_reg(self.result_register);
                     self.push_line(indent, &format!("return {};", ret));
                     return Flow::Ends;
                 }
