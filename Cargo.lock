@@ -393,6 +393,7 @@ dependencies = [
 name = "flutterdec-decompiler"
 version = "0.1.0-alpha.4"
 dependencies = [
+ "flutterdec-disasm-arm64",
  "flutterdec-ir",
  "serde",
  "serde_json",

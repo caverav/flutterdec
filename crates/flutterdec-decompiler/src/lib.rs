@@ -1,8 +1,8 @@
+use flutterdec_disasm_arm64::parallel::{default_workers, parallel_map};
 use flutterdec_ir::{BasicBlock, FunctionIr, IROp};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PseudocodeArtifact {
@@ -595,24 +595,20 @@ pub fn emit_program_with_runtime_stubs(
     pool_semantic_hints: &HashMap<u64, PoolSemanticHint>,
     runtime_stubs: &HashMap<u64, RuntimeStubEffect>,
 ) -> Vec<PseudocodeArtifact> {
-    let workers = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(1);
     emit_program_with_workers(
         ir,
         symbol_names,
         pool_value_hints,
         pool_semantic_hints,
         runtime_stubs,
-        workers,
+        default_workers(),
     )
 }
 
 /// As `emit_program_with_runtime_stubs`, with the worker count passed in so the
 /// parallel path can be exercised at more than one width. Emitting a function
-/// touches nothing another function reads, so the order the workers finish in
-/// does not matter; the index is carried along and IR order restored, so the
-/// returned list and the audit stream written from it do not depend on
+/// touches nothing another function reads, and `parallel_map` keeps IR order, so
+/// the returned list and the audit stream written from it do not depend on
 /// scheduling.
 fn emit_program_with_workers(
     ir: &[FunctionIr],
@@ -622,7 +618,6 @@ fn emit_program_with_workers(
     runtime_stubs: &HashMap<u64, RuntimeStubEffect>,
     workers: usize,
 ) -> Vec<PseudocodeArtifact> {
-    let workers = workers.min(ir.len()).max(1);
     // Every function reads the same three tables, so they are borrowed rather
     // than deep-copied into each emitter.
     let emit = |f: &FunctionIr| {
@@ -632,42 +627,10 @@ fn emit_program_with_workers(
         emitter.runtime_stubs = Cow::Borrowed(runtime_stubs);
         emitter.emit_with_provenance()
     };
-    let (artifacts, provenance): (Vec<_>, Vec<_>) = if workers <= 1 {
-        ir.iter().map(&emit).unzip()
-    } else {
-        let next = AtomicUsize::new(0);
-        let mut emitted = std::thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(workers);
-            for _ in 0..workers {
-                handles.push(scope.spawn(|| {
-                    let mut done = Vec::new();
-                    loop {
-                        let index = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(f) = ir.get(index) else {
-                            break;
-                        };
-                        let (artifact, provenance) = emit(f);
-                        done.push((index, artifact, provenance));
-                    }
-                    done
-                }));
-            }
-            let mut emitted = Vec::with_capacity(ir.len());
-            for handle in handles {
-                emitted.extend(
-                    handle
-                        .join()
-                        .unwrap_or_else(|payload| std::panic::resume_unwind(payload)),
-                );
-            }
-            emitted
-        });
-        emitted.sort_unstable_by_key(|(index, _, _)| *index);
-        emitted
+    let (artifacts, provenance): (Vec<_>, Vec<_>) =
+        parallel_map(ir, workers, || (), |_, f| emit(f))
             .into_iter()
-            .map(|(_, artifact, provenance)| (artifact, provenance))
-            .unzip()
-    };
+            .unzip();
     if audit_enabled() {
         for (artifact, provenance) in artifacts.iter().zip(&provenance) {
             for site in provenance {
