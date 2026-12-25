@@ -403,20 +403,18 @@ impl<'a> FuncEmitter<'a> {
             return false;
         }
         site.also_read.and_then(canonical_reg).as_deref() == Some(reg)
-            || self.first_use_after(site, |instrs| {
-                first_use_reads(instrs, reg, &self.runtime_stubs)
-            })
+            || self.first_use_after(site, |instrs, from| self.first_use_reads(instrs, from, reg))
     }
 
     /// Whether some path from `site` reaches a read before a write. `first_use`
-    /// answers for the instructions of one block, and `None` sends the search on
-    /// to its successors.
+    /// answers for one block from the given index on, and `None` sends the search
+    /// on to its successors.
     fn first_use_after(
         &self,
         site: StoreSite<'_>,
-        first_use: impl Fn(&[LlirInstr]) -> Option<bool>,
+        first_use: impl Fn(&[LlirInstr], usize) -> Option<bool>,
     ) -> bool {
-        if let Some(read) = first_use(&site.block.instrs[site.at + 1..]) {
+        if let Some(read) = first_use(&site.block.instrs, site.at + 1) {
             return read;
         }
         let mut seen: HashSet<usize> = HashSet::new();
@@ -428,13 +426,98 @@ impl<'a> FuncEmitter<'a> {
             let Some(block) = self.block_by_id.get(&id) else {
                 continue;
             };
-            match first_use(&block.instrs) {
+            match first_use(&block.instrs, 0) {
                 Some(true) => return true,
                 Some(false) => {}
                 None => pending.extend(&block.succs),
             }
         }
         false
+    }
+
+    /// Whether `reg` is read by `instrs[from..]` before it is written, or `None` when
+    /// they do neither. A call reads every argument register, because `emit_call` renders any
+    /// of them that is bound. A runtime stub gets no argument list, so it reads none.
+    fn first_use_reads(&self, instrs: &[LlirInstr], from: usize, reg: &str) -> Option<bool> {
+        for (at, ins) in instrs.iter().enumerate().skip(from) {
+            // A pool load carries its operands alone, without the mnemonic.
+            let (mnemonic, ops) = match ins.op {
+                IROp::LoadPool => ("ldr".to_string(), split_operands(&ins.src)),
+                _ => split_instruction(&ins.src),
+            };
+            let written = written_registers(&mnemonic, &ops);
+            let read = match ins.op {
+                IROp::RuntimeCheck | IROp::Trap => continue,
+                IROp::Return => return Some(reg == "x0"),
+                IROp::Call => {
+                    if let Some(stub) = self.called_stub(&instrs[..at], &ins.target) {
+                        if (stub.writes_result && reg == "x0")
+                            || (!stub.preserves_registers && CALL_CLOBBERED_REGISTERS.contains(&reg))
+                        {
+                            return Some(false);
+                        }
+                        continue;
+                    }
+                    DART_ARGUMENT_REGISTERS.contains(&reg)
+                        || canonical_reg(&ins.target).as_deref() == Some(reg)
+                }
+                _ => {
+                    let updates_first = mnemonic == "movk" || mnemonic.starts_with("bf");
+                    let writes_first = ops.first().and_then(|o| canonical_reg(o)).as_ref()
+                        == written.last();
+                    let destinations = match mnemonic.as_str() {
+                        "ldp" => 2,
+                        _ if written.is_empty() || updates_first || !writes_first => 0,
+                        _ => 1,
+                    };
+                    ops.iter()
+                        .skip(destinations)
+                        .flat_map(|op| op.split(|c: char| !c.is_ascii_alphanumeric()))
+                        .any(|token| canonical_reg(token).as_deref() == Some(reg))
+                }
+            };
+            if read {
+                return Some(true);
+            }
+            if written.iter().any(|w| w == reg)
+                || (ins.op == IROp::Call && CALL_CLOBBERED_REGISTERS.contains(&reg))
+            {
+                return Some(false);
+            }
+        }
+        None
+    }
+
+    /// The runtime stub a call goes to. `before` is the block up to the call, where
+    /// a register target is followed back to the pool slot it was loaded from.
+    fn called_stub(&self, before: &[LlirInstr], target: &str) -> Option<RuntimeStubEffect> {
+        let mut target = normalize_target(target);
+        if let Some(hex) = target.strip_prefix("0x") {
+            let va = u64::from_str_radix(hex, 16).ok()?;
+            return self.runtime_stubs.get(&va).copied();
+        }
+        for ins in before.iter().rev() {
+            if ins.op == IROp::LoadPool {
+                let ops = split_operands(&ins.src);
+                if ops.first().and_then(|o| canonical_reg(o)).as_ref() == Some(&target) {
+                    let (_, va) = self.resolve_indirect_target_symbol_call_name(&ins.target)?;
+                    return self.runtime_stubs.get(&va).copied();
+                }
+                continue;
+            }
+            if ins.op == IROp::Call {
+                return None;
+            }
+            let (mnemonic, ops) = split_instruction(&ins.src);
+            if !written_registers(&mnemonic, &ops).contains(&target) {
+                continue;
+            }
+            if !matches!(mnemonic.as_str(), "ldr" | "ldur") {
+                return None;
+            }
+            target = canonical_reg(ops.get(1)?.trim_start_matches('[').split(',').next()?)?;
+        }
+        None
     }
 
     /// Lift one non-terminator instruction, then retire any pre-call value it
@@ -1006,69 +1089,9 @@ struct StoreSite<'b> {
     also_read: Option<&'b str>,
 }
 
-/// Whether `reg` is read by `instrs` before it is written, or `None` when they do
-/// neither. A call reads every argument register, because `emit_call` renders any
-/// of them that is bound. A runtime stub gets no argument list, so it reads none.
-fn first_use_reads(
-    instrs: &[LlirInstr],
-    reg: &str,
-    runtime_stubs: &HashMap<u64, RuntimeStubEffect>,
-) -> Option<bool> {
-    for ins in instrs {
-        // A pool load carries its operands alone, without the mnemonic.
-        let (mnemonic, ops) = match ins.op {
-            IROp::LoadPool => ("ldr".to_string(), split_operands(&ins.src)),
-            _ => split_instruction(&ins.src),
-        };
-        let written = written_registers(&mnemonic, &ops);
-        let read = match ins.op {
-            IROp::RuntimeCheck | IROp::Trap => continue,
-            IROp::Return => return Some(reg == "x0"),
-            IROp::Call => {
-                let stub = u64::from_str_radix(normalize_target(&ins.target).trim_start_matches("0x"), 16)
-                    .ok()
-                    .and_then(|va| runtime_stubs.get(&va));
-                if let Some(stub) = stub {
-                    if (stub.writes_result && reg == "x0")
-                        || (!stub.preserves_registers && CALL_CLOBBERED_REGISTERS.contains(&reg))
-                    {
-                        return Some(false);
-                    }
-                    continue;
-                }
-                DART_ARGUMENT_REGISTERS.contains(&reg)
-                    || canonical_reg(&ins.target).as_deref() == Some(reg)
-            }
-            _ => {
-                let updates_first = mnemonic == "movk" || mnemonic.starts_with("bf");
-                let writes_first = ops.first().and_then(|o| canonical_reg(o)).as_ref()
-                    == written.last();
-                let destinations = match mnemonic.as_str() {
-                    "ldp" => 2,
-                    _ if written.is_empty() || updates_first || !writes_first => 0,
-                    _ => 1,
-                };
-                ops.iter()
-                    .skip(destinations)
-                    .flat_map(|op| op.split(|c: char| !c.is_ascii_alphanumeric()))
-                    .any(|token| canonical_reg(token).as_deref() == Some(reg))
-            }
-        };
-        if read {
-            return Some(true);
-        }
-        if written.iter().any(|w| w == reg)
-            || (ins.op == IROp::Call && CALL_CLOBBERED_REGISTERS.contains(&reg))
-        {
-            return Some(false);
-        }
-    }
-    None
-}
-
 /// `first_use_reads` for the flags, which no call preserves.
-fn first_use_reads_flags(instrs: &[LlirInstr]) -> Option<bool> {
-    for ins in instrs {
+fn first_use_reads_flags(instrs: &[LlirInstr], from: usize) -> Option<bool> {
+    for ins in &instrs[from..] {
         let (mnemonic, _) = split_instruction(&ins.src);
         if mnemonic.starts_with("b.")
             || mnemonic.starts_with("cs")
