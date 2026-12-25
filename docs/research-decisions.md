@@ -4,7 +4,7 @@
 - Core language: Rust for stronger typing and safer low-level handling.
 - Adapter language: Python for fast per-hash parser updates.
 - Scope baseline: Android ARM64 AOT static-first, correctness prioritized over breadth.
-- Quality gates: strict defaults to prevent low-confidence pseudocode output.
+- Quality gates: every run measures, and only a limit set on the command line fails it. Fixed defaults failed good runs, because the counts grow with the app.
 - Pseudocode quality: instruction-stream semantics (Dart ABI idioms, dispatch-table
   selectors, single-emission structuring) are recovered independently of snapshot
   metadata, and joined to it by integer keys rather than reimplemented. See

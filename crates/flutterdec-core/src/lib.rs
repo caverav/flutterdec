@@ -69,10 +69,12 @@ pub struct DecompileOptions {
     pub focus: Option<String>,
     pub function_target: Option<FunctionTarget>,
     pub max_functions: Option<usize>,
-    pub max_placeholder_ifs: usize,
-    pub max_unresolved_cf: usize,
-    pub max_indirect_call_ratio: f64,
-    pub min_disassembly_ratio: f64,
+    /// The quality gates. `None` measures without judging: no single limit fits
+    /// every app, so only a caller who set one can fail on it.
+    pub max_placeholder_ifs: Option<usize>,
+    pub max_unresolved_cf: Option<usize>,
+    pub max_indirect_call_ratio: Option<f64>,
+    pub min_disassembly_ratio: Option<f64>,
     pub function_scope: FunctionScope,
     pub app_packages: Vec<String>,
     pub adapter_backend: AdapterBackend,
@@ -82,6 +84,15 @@ pub struct DecompileOptions {
     pub require_snapshot_hash_match: bool,
     pub analysis_profile: DecompileAnalysisProfile,
     pub engine_options: DecompileEngineOptions,
+}
+
+impl DecompileOptions {
+    fn sets_a_quality_gate(&self) -> bool {
+        self.max_placeholder_ifs.is_some()
+            || self.max_unresolved_cf.is_some()
+            || self.max_indirect_call_ratio.is_some()
+            || self.min_disassembly_ratio.is_some()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -496,6 +507,8 @@ fn registry_error_category(error: &RegistryError) -> &'static str {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct QualityReport {
+    /// `strict` when the run set at least one quality gate, `report-only` when
+    /// it set none and `passed` therefore judged nothing.
     pub mode: String,
     pub passed: bool,
     pub failures: Vec<String>,

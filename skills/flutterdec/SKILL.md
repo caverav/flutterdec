@@ -31,7 +31,7 @@ flutterdec decompile app.apk -o out
 | 0 | Success |
 | 1 | Failure. `error category:` on stderr names the cause |
 | 2 | Invalid arguments |
-| 3 | A quality gate failed, but the output was written and can be read. Report which gate failed. There is no need to rerun with other limits unless the user wants the gate to pass |
+| 3 | A quality gate set on the command line failed, but the output was written and can be read. Report which gate failed. No gate is set by default, so do not add limits unless the user asks for them |
 
 The default scope leaves out Flutter and Dart internals. Add `--function-scope all` only if they matter.
 

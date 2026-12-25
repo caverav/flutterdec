@@ -11,7 +11,7 @@ and `flutterdec --version` reports the build you are running.
 | `0` | success |
 | `1` | the command failed; see [Error categories](#error-categories) |
 | `2` | invalid arguments, reported by the argument parser before any command runs |
-| `3` | `decompile` wrote every artifact and a quality gate failed |
+| `3` | `decompile` wrote every artifact and missed a quality gate set on the command line |
 | `4` | `adapter list` found an entry that is `missing` or `corrupt` |
 
 ## `flutterdec info`
@@ -107,10 +107,13 @@ Symbol ingestion:
 
 Quality-gate options:
 
-- `--max-placeholder-ifs <N>` (default `0`)
-- `--max-unresolved-cf <N>` (default `0`)
-- `--max-indirect-call-ratio <R>` (default `0.30`)
-- `--min-disassembly-ratio <R>` (default `0.80`)
+- `--max-placeholder-ifs <N>`: most placeholder `if` statements
+- `--max-unresolved-cf <N>`: most unresolved control-flow edges
+- `--max-indirect-call-ratio <R>`: largest fraction of calls that stay indirect
+- `--min-disassembly-ratio <R>`: smallest fraction of functions that must decode
+
+None is set by default. A run that sets none exits 0 whatever it measured, and `quality.json` then
+has `mode` `report-only` instead of `strict`, so its `passed: true` judged nothing.
 
 A failed gate exits 3 after every artifact is written, and stderr lists the measured value of each
 failed gate as the flag that would accept it.

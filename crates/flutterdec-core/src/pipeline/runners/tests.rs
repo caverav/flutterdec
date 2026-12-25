@@ -322,7 +322,7 @@
         };
 
         let opt = DecompileOptions {
-            max_placeholder_ifs: 0,
+            max_placeholder_ifs: Some(0),
             ..ratio_gated_options(0.80)
         };
 
@@ -368,9 +368,9 @@
         report.unresolved_cf = 7;
         report.indirect_call_ratio = 2.0 / 3.0;
         let strict = DecompileOptions {
-            max_placeholder_ifs: 0,
-            max_unresolved_cf: 0,
-            max_indirect_call_ratio: 0.3,
+            max_placeholder_ifs: Some(0),
+            max_unresolved_cf: Some(0),
+            max_indirect_call_ratio: Some(0.3),
             ..ratio_gated_options(1.0)
         };
 
@@ -389,12 +389,21 @@
             ]
         );
         let accepted = DecompileOptions {
-            max_placeholder_ifs: 3,
-            max_unresolved_cf: 7,
-            max_indirect_call_ratio: 0.6666666666666666,
+            max_placeholder_ifs: Some(3),
+            max_unresolved_cf: Some(7),
+            max_indirect_call_ratio: Some(0.6666666666666666),
             ..ratio_gated_options(0.6666666666666666)
         };
         assert!(tripped_gates(&report, &accepted).is_empty());
+
+        let no_limits = DecompileOptions {
+            min_disassembly_ratio: None,
+            ..ratio_gated_options(1.0)
+        };
+        assert!(
+            tripped_gates(&report, &no_limits).is_empty(),
+            "a gate nobody set failed the run"
+        );
     }
 
     #[test]
@@ -421,7 +430,7 @@
             capped.disassembly_ratio, 1.0,
             "every function handed to the decoder was decoded"
         );
-        assert!(capped.passed, "the default gate rejects its own capped run");
+        assert!(capped.passed, "the gate rejects a capped run that decoded everything");
 
         let uncapped = quality_from_artifacts(&model, &[], &opt, 10, 100);
 
@@ -429,8 +438,7 @@
         assert!(!uncapped.passed, "a 10 of 100 miss must still fail the gate");
     }
 
-    /// The four thresholds `quality_from_artifacts` reads, with every gate but
-    /// the disassembly ratio held open so a case asserts one thing.
+    /// Only the disassembly ratio gate is set, so a case asserts one thing.
     fn ratio_gated_options(min_disassembly_ratio: f64) -> DecompileOptions {
         DecompileOptions {
             out_dir: std::path::PathBuf::from("out"),
@@ -447,10 +455,10 @@
             focus: None,
             function_target: None,
             max_functions: None,
-            max_placeholder_ifs: usize::MAX,
-            max_unresolved_cf: usize::MAX,
-            max_indirect_call_ratio: 1.0,
-            min_disassembly_ratio,
+            max_placeholder_ifs: None,
+            max_unresolved_cf: None,
+            max_indirect_call_ratio: None,
+            min_disassembly_ratio: Some(min_disassembly_ratio),
             function_scope: FunctionScope::All,
             app_packages: Vec::new(),
             adapter_backend: AdapterBackend::Internal,

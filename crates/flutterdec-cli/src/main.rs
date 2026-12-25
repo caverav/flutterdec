@@ -48,7 +48,7 @@ Exit status:
   0  success
   1  the command failed
   2  invalid arguments
-  3  decompile wrote every artifact, but a quality gate failed
+  3  decompile wrote every artifact, but missed a quality gate set on the command line
   4  adapter list found an installed adapter that is missing or corrupt
 
 Full reference: https://github.com/caverav/flutterdec/blob/main/docs/cli-reference.md")]
@@ -251,37 +251,17 @@ which override whichever profile is selected."
     analysis_profile: AnalysisProfileArg,
 
     /// Fail if more than N placeholder `if` statements are emitted
-    #[arg(
-        long,
-        default_value_t = 0,
-        value_name = "N",
-        help_heading = "Quality gates"
-    )]
-    max_placeholder_ifs: usize,
+    #[arg(long, value_name = "N", help_heading = "Quality gates")]
+    max_placeholder_ifs: Option<usize>,
     /// Fail if more than N control-flow edges stay unresolved
-    #[arg(
-        long,
-        default_value_t = 0,
-        value_name = "N",
-        help_heading = "Quality gates"
-    )]
-    max_unresolved_cf: usize,
+    #[arg(long, value_name = "N", help_heading = "Quality gates")]
+    max_unresolved_cf: Option<usize>,
     /// Fail if the indirect-call ratio exceeds this fraction
-    #[arg(
-        long,
-        default_value_t = 0.30,
-        value_name = "RATIO",
-        help_heading = "Quality gates"
-    )]
-    max_indirect_call_ratio: f64,
+    #[arg(long, value_name = "RATIO", help_heading = "Quality gates")]
+    max_indirect_call_ratio: Option<f64>,
     /// Fail if the successfully disassembled fraction falls below this
-    #[arg(
-        long,
-        default_value_t = 0.80,
-        value_name = "RATIO",
-        help_heading = "Quality gates"
-    )]
-    min_disassembly_ratio: f64,
+    #[arg(long, value_name = "RATIO", help_heading = "Quality gates")]
+    min_disassembly_ratio: Option<f64>,
 
     /// Force canonical model symbol naming on
     #[arg(
@@ -997,7 +977,11 @@ fn print_quality(quality: &QualityReport, out_dir: &Path, json: bool) -> Result<
     }
     println!(
         "quality gates: {}",
-        if quality.passed { "passed" } else { "failed" }
+        match (quality.mode.as_str(), quality.passed) {
+            ("report-only", _) => "none set",
+            (_, true) => "passed",
+            (_, false) => "failed",
+        }
     );
     println!("functions: {}", quality.function_count);
     println!(
