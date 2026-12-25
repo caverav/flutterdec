@@ -80,7 +80,7 @@ sequenceDiagram
 - loader always runs
 - the snapshot identity is gated first: a non-FullAOT, scanned-hash, or unsupported-target
   snapshot reports why it was refused and no manifest, path, or adapter is touched
-- adapter runs only if the identity cleared that gate and one is installed for the hash
+- adapter runs only if the identity cleared that gate and a record authorizes one for the hash; it is installed first when the store lacks it
 - APK inputs also run Android startup evidence extraction from `classes*.dex` and surface summary counts in JSON output
 - no disassembly, no IR, no pseudocode writing
 
@@ -347,8 +347,9 @@ Each compatibility record also lists the backends its adapter serves in
 reference producer. The host compares a pinned backend against that list before it
 resolves an artifact or spawns anything, so `--adapter-backend serwalker` is never
 handed to a producer whose only possible answer is a refusal. `auto` runs the
-record's adapter when the store ledger records it as installed for that record, and
-otherwise recovers in core as described below. The host refuses an `auto` result that
+record's adapter, installing it first when the store ledger does not record it as
+installed for that record, and recovers in core as described below when that is not
+possible. The host refuses an `auto` result that
 resolved a backend the record does not list. `internal` is core's own recovery and no
 record can list it, so an adapter never answers with it.
 
@@ -360,17 +361,18 @@ Serwalker is a separate protocol-v1 executable selected by an exact registry rec
 and the default backend wherever such a record exists. The checked-in registry pins
 each Serwalker profile but not the executable, whose bytes only exist once a package
 is built: packaging bundles it at `share/flutterdec/artifacts/flutterdec-serwalker`
-and writes its digest into the staged registry, and `adapter install` publishes that
+and writes its digest into the staged registry, and installing publishes that
 bundled file. The host stages the verified profile bytes at `in/profile.json`; the
 adapter checks them against the compatibility binding before decoding. No filename-based recipe
 discovery is used for an authorized adapter invocation.
 
 External selection can end without an adapter to run: the identity gate refused the snapshot, no
 compatibility record covers it, a record exists but not for this target or
-feature tuple, or a record authorizes an artifact the
-store ledger does not record as installed for it. Under `auto`, an adapter that runs
+feature tuple, or a record authorizes an artifact that is not installed and could not be
+installed, for example because the store is read-only. Under `auto`, an adapter that runs
 and reports `backend_unavailable` ends the same way: it drives external tools, none of
-them is installed or configured, and nothing looked at the snapshot. None of those is a fact about a
+them is installed or configured, and nothing looked at the snapshot. So does one that exits 127
+without a result, because its interpreter is missing. None of those is a fact about a
 broken installation, and none of them is a reason to stop.
 
 Core recovers what instruction bytes can support: code ranges from Dart frame
@@ -391,13 +393,18 @@ The conditions that stay loud are the ones about the installation rather than
 about the snapshot: a malformed registry, two records claiming one snapshot, a
 record that fails its own invariants, a profile that does not verify, an
 artifact whose bytes are not the authorized bytes, and any adapter that was
-authorized, spawned, and then failed for a reason other than `backend_unavailable`.
+authorized, spawned, and then failed for a reason other than those two.
 Ambiguity belongs on that list rather than with the unsupported-snapshot reasons: it
 says the registry cannot name a parser for a snapshot the host may well have one for,
 so recovering heuristically would answer a broken install with a plausible-looking
 result.
 A pinned external backend is also refused rather than answered, for the same
 reason the protocol refuses substitution inside a run.
+
+Automatic installation follows the same split. A run installs what the store never had
+and what an earlier record authorized, because the ledger shows both. A file that differs
+from what a current ledger entry claims was changed by something other than flutterdec, so the run stops
+instead of overwriting it.
 
 ### Adapter execution containment
 
@@ -992,8 +999,8 @@ File naming convention:
 `info`:
 
 - always runs loader
-- checks whether adapter is installed
-- optionally runs adapter to populate counts
+- installs the authorized adapter when the store lacks it
+- runs it to populate counts
 - does not create output directories
 
 `decompile`:
@@ -1024,9 +1031,8 @@ This split is intentional. It lets you improve one stage without destabilizing t
 3. run:
 
 ```bash
-flutterdec adapter install --dart-hash <hash>
-flutterdec adapter list
 flutterdec decompile app.apk -o out
+flutterdec adapter list
 ```
 
 4. inspect:
@@ -1051,7 +1057,8 @@ If output quality is poor:
 
 Symptom: `info` reports `adapter installed: false`
 
-- run `flutterdec adapter install --dart-hash <hash>`
+- read `provider.core_fallback_detail` in `info --json`, which says why the automatic install failed
+- run `flutterdec adapter install --dart-hash <hash>` after fixing it
 - verify with `flutterdec adapter list`; the row must read `state=verified`
 - `state=missing` or `state=corrupt` means the store holds an install it cannot back, and
   `adapter list` exits 4; reinstall

@@ -268,6 +268,12 @@ Arguments:
 
 ## `flutterdec adapter`
 
+`info`, `decompile` and `diff` install the authorized adapter themselves when the store lacks it or
+holds one from an earlier record, with the same checks as `adapter install`, and print
+`installed adapter <ID> for snapshot <HASH> in <STORE>` on stderr. Use `adapter install` to do it ahead
+of time, to publish an artifact with `--from`, or to replace an installed file that was altered, which
+a run refuses with `registry_artifact_rejected` instead of overwriting.
+
 Install:
 
 ```bash
@@ -332,8 +338,8 @@ separate, installed Serwalker executable; its exact registry record pins the art
 profile and input identity. See [Serwalker adapter setup](serwalker-adapter.md).
 
 When nothing can parse a snapshot, core recovers what it can from the instruction
-bytes. `core_fallback_reason` says which of these it was. An adapter ran only in the
-last one, which reports `adapter_executed: true`:
+bytes. `core_fallback_reason` says which of these it was. An adapter was started only in
+the last one, which reports `adapter_executed: true`:
 
 | reason | meaning |
 | --- | --- |
@@ -341,8 +347,8 @@ last one, which reports `adapter_executed: true`:
 | `identity_rejected` | not a FullAOT snapshot, or the hash did not come from a header |
 | `no_compatibility_record` | the identity is exact and no record covers it |
 | `compatibility_unsupported` | a record exists for the hash but not for this target or feature tuple |
-| `adapter_not_installed` | a record authorizes an artifact and none is installed |
-| `adapter_backend_unavailable` | the authorized adapter ran under `auto` and none of the tools it drives is installed or configured |
+| `adapter_not_installed` | a record authorizes an artifact that is not installed and could not be installed for this run; `core_fallback_detail` says why |
+| `adapter_backend_unavailable` | the authorized adapter was started under `auto` and its interpreter, or every tool it drives, is not installed or configured |
 
 What core recovery produces: ARM64 code candidates from frame prologues and
 call targets, every one of them `heuristic` and unnamed. What it
@@ -352,7 +358,7 @@ with a diagnostic saying why.
 
 A malformed registry, two records claiming one snapshot (`registry_ambiguous`),
 a record that fails its own invariants, a profile that does not verify, and an
-artifact whose bytes are not the ones the registry authorized are *not* fallback
+artifact whose bytes, installed or packaged, are not the ones the registry authorized are *not* fallback
 conditions. They are integrity failures of the
 installation and they stop the command. So does an adapter that was authorized,
 spawned, and then failed for any reason but the last one in the table.
@@ -409,7 +415,7 @@ are reported as text on stderr only.
   `adapter_result_mismatch`, `adapter_model_path_mismatch`,
   `adapter_reported_failure`, `adapter_model_rejected`,
   `containment_unreported`, `adapter_io`
-- installing into or reading the adapter store: `store_invalid_input`,
+- installing into or reading the adapter store, including the install a run makes: `store_invalid_input`,
   `store_no_record`, `store_ambiguous`, `store_incompatible`,
   `store_artifact_source_rejected`, `store_artifact_digest_mismatch`,
   `store_path_rejected`, `store_profile_rejected`, `store_state_malformed`,
