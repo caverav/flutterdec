@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+mimalloc.workspace = true
 serde_json.workspace = true
 flutterdec-core = { path = "../flutterdec-core" }
 flutterdec-adapter = { path = "../flutterdec-adapter" }
