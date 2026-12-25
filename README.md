@@ -110,23 +110,23 @@ Update later with `nix profile upgrade flutterdec`.
 Download the archive for your platform from the
 [Releases page](https://github.com/caverav/flutterdec/releases): Linux x86_64 or macOS Apple
 Silicon. The current prerelease is
-[`v0.1.0-alpha.5`](https://github.com/caverav/flutterdec/releases/tag/v0.1.0-alpha.5).
+[`v0.1.0-alpha.6`](https://github.com/caverav/flutterdec/releases/tag/v0.1.0-alpha.6).
 
 The archive holds `bin/flutterdec` plus the compatibility registry, the runtime profiles and the
 packaged adapters under `share/flutterdec`:
 
 ```bash
 # Linux x86_64
-curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-alpha.5/flutterdec-v0.1.0-alpha.5-Linux-X64.tar.gz &&
-  mkdir flutterdec-v0.1.0-alpha.5 &&
-  tar -xzf flutterdec-v0.1.0-alpha.5-Linux-X64.tar.gz -C flutterdec-v0.1.0-alpha.5 &&
-  sudo cp -R flutterdec-v0.1.0-alpha.5/bin flutterdec-v0.1.0-alpha.5/share /usr/local/
+curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-alpha.6/flutterdec-v0.1.0-alpha.6-Linux-X64.tar.gz &&
+  mkdir flutterdec-v0.1.0-alpha.6 &&
+  tar -xzf flutterdec-v0.1.0-alpha.6-Linux-X64.tar.gz -C flutterdec-v0.1.0-alpha.6 &&
+  sudo cp -R flutterdec-v0.1.0-alpha.6/bin flutterdec-v0.1.0-alpha.6/share /usr/local/
 
 # macOS Apple Silicon
-curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-alpha.5/flutterdec-v0.1.0-alpha.5-macOS-ARM64.tar.gz &&
-  mkdir flutterdec-v0.1.0-alpha.5 &&
-  tar -xzf flutterdec-v0.1.0-alpha.5-macOS-ARM64.tar.gz -C flutterdec-v0.1.0-alpha.5 &&
-  sudo cp -R flutterdec-v0.1.0-alpha.5/bin flutterdec-v0.1.0-alpha.5/share /usr/local/
+curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-alpha.6/flutterdec-v0.1.0-alpha.6-macOS-ARM64.tar.gz &&
+  mkdir flutterdec-v0.1.0-alpha.6 &&
+  tar -xzf flutterdec-v0.1.0-alpha.6-macOS-ARM64.tar.gz -C flutterdec-v0.1.0-alpha.6 &&
+  sudo cp -R flutterdec-v0.1.0-alpha.6/bin flutterdec-v0.1.0-alpha.6/share /usr/local/
 
 # verify
 flutterdec --version
@@ -741,7 +741,7 @@ change counts.
 ## Project status
 
 `flutterdec` is an alpha research tool. The current prerelease is
-[`v0.1.0-alpha.5`](https://github.com/caverav/flutterdec/releases/tag/v0.1.0-alpha.5).
+[`v0.1.0-alpha.6`](https://github.com/caverav/flutterdec/releases/tag/v0.1.0-alpha.6).
 
 **North star:** recover readable behavior from Flutter AOT ARM64 binaries with enough semantic
 structure that reverse-engineering decisions can be made from pseudocode and reports.
