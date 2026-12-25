@@ -496,6 +496,17 @@ fn register_tokens(line: &str) -> Vec<String> {
     tokens
 }
 
+/// Whether `value` reads an integer or a floating-point register by name.
+fn names_a_register(value: &str) -> bool {
+    FuncEmitter::code_identifiers(value).any(|(start, end)| {
+        let token = &value[start..end];
+        is_unrecovered_value_spelling(token)
+            || token
+                .strip_prefix(['b', 'h', 's', 'd', 'q', 'v'])
+                .is_some_and(|number| number.parse::<u8>().is_ok_and(|number| number < 32))
+    })
+}
+
 /// The x15 and x29 offsets from a loop header's entry address at one point in
 /// the loop, as far as the loop's own offset arithmetic follows them.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -686,7 +697,17 @@ impl<'a> FuncEmitter<'a> {
                 }
             }
 
-            let is_join = regions.is_join(id);
+            // A `return` is repeated in each arm that reaches it, so the state
+            // here is that arm's own and still knows what x0 holds. A value that
+            // names a register is left to the merge: the register may have been
+            // written again since the value was computed.
+            let keeps_result = self.only_returns(id)
+                && self
+                    .state
+                    .reg_values
+                    .get("x0")
+                    .is_some_and(|value| !names_a_register(value));
+            let is_join = regions.is_join(id) && !keeps_result;
             // A natural loop header can also be a join - reached from two arms
             // plus its back edge. It is a loop site, whatever its predecessor
             // count: the back-edge value is never rendered, so join semantics
@@ -758,6 +779,17 @@ impl<'a> FuncEmitter<'a> {
                     if region_follow == Some(id) {
                         region_follow = None;
                     }
+                    let join = region_follow;
+                    // No single name covers the value of x0 past arms that set it
+                    // differently, so each arm gets the `return` instead.
+                    let arms: Vec<usize> = [taken, not_taken].into_iter().flatten().collect();
+                    let arms_return = join.is_some_and(|join| {
+                        self.only_returns(join)
+                            && self.registers_written_between(&arms, Some(join)).contains("x0")
+                    });
+                    if arms_return {
+                        region_follow = None;
+                    }
 
                     // Each arm starts from the state at the branch, and neither
                     // arm's bindings escape it. Without this a value defined in
@@ -766,7 +798,6 @@ impl<'a> FuncEmitter<'a> {
                     // duplicating the continuation per path instead of merging.
                     let state_at_branch = self.state.clone();
                     let mut arm_ends = Vec::with_capacity(2);
-                    
 
                     // Arms are rendered into buffers so emptiness is decided on
                     // what they actually emit, which includes merge assignments.
@@ -813,10 +844,12 @@ impl<'a> FuncEmitter<'a> {
                     let mut taken_lines = taken_lines;
                     let mut else_lines = else_lines;
                     for (lines, arm) in [(&mut taken_lines, taken), (&mut else_lines, not_taken)] {
-                        if lines.iter().any(|line| line.trim() != NO_SUCCESSOR) {
+                        if lines.iter().map(|line| line.trim()).any(|line| {
+                            line != NO_SUCCESSOR && !(arms_return && line.starts_with("return "))
+                        }) {
                             continue;
                         }
-                        let unlifted = self.unlifted_on_arm(arm, region_follow);
+                        let unlifted = self.unlifted_on_arm(arm, join);
                         if unlifted > 0 {
                             self.unlifted_instructions += unlifted;
                             let note = format!(
@@ -1012,6 +1045,21 @@ impl<'a> FuncEmitter<'a> {
             }
             _ => Flow::Ends,
         }
+    }
+
+    /// Whether a block takes the frame down and returns, and does nothing else.
+    fn only_returns(&self, id: usize) -> bool {
+        let Some((last, rest)) = self.block_by_id.get(&id).and_then(|b| b.instrs.split_last())
+        else {
+            return false;
+        };
+        last.op == IROp::Return
+            && rest.iter().all(|ins| {
+                let written = Self::instruction_writes(&ins.op, &ins.src);
+                ins.op == IROp::Other
+                    && !written.is_empty()
+                    && written.iter().all(|reg| matches!(reg.as_str(), "x15" | "x29" | "x30"))
+            })
     }
 
     /// Whether a block already emitted may be emitted again, bounding how much
