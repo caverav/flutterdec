@@ -12,6 +12,10 @@ Inputs:
 - APK
 - `libapp.so`
 
+If the app ships as split APKs, use a universal APK if you can get one, or the `arm64-v8a` split, which holds
+`libapp.so`. Android startup analysis reads the DEX files, which are normally in the base APK, so it finds
+nothing in a split that has none.
+
 ## Install And Run
 
 If you want the shortest path:
@@ -116,6 +120,11 @@ Build a local release binary:
 nix develop -c cargo build -p flutterdec-cli --release
 ./target/release/flutterdec --help
 ```
+
+A plain `cargo build` bundles no Serwalker executable, so `adapter list` reports the Serwalker records
+as `incompatible` and `adapter install` refuses them. `nix run .` bundles it. To use Serwalker from a
+cargo build, stage a prefix as described in
+[Serwalker adapter](serwalker-adapter.md#shipped-records-and-packaging).
 
 ### Where Adapters Live
 
@@ -350,11 +359,20 @@ An adapter runs as a bounded one-shot job: a private working directory with read
 inputs, an allowlisted environment, an overall deadline, capped output, its own process
 group, and CPU, file size, address space, process count and descriptor limits, plus
 network isolation where the host permits it. `adapter_containment` in `info --json` and
-`adapter_selection.containment` in `report.json` say which of those were actually
+`adapter_selection.provider.containment` in `report.json` say which of those were actually
 established; a control the host could not establish is reported `unavailable` with a
 reason rather than claimed.
 
-Backend choice decides how much is actually recovered. Internal recovery scans
+Backend choice decides how much is actually recovered:
+
+| Backend | Function names | Classes | ObjectPool |
+| --- | --- | --- | --- |
+| `internal` | none; code ranges are unnamed | none | unavailable |
+| `serwalker` | read from the snapshot; stub names derived from class names and ObjectStore fields | snapshot classes and their relationships | real slots, hardware index space |
+| `r2flutter` | exact, from the AOT instruction table | yes, without library attribution | real slots, hardware index space |
+| `blutter` | heuristic, scraped from Blutter's rendered source | yes | `pp.txt` entries, ordinal index space |
+
+Internal recovery scans
 instruction bytes for code candidates with no names, classes or object pool. Its
 `model_capabilities` report `function_names: unavailable` and
 `pool_index_space: unavailable`. Serwalker and r2flutter deserialize the snapshot
@@ -460,7 +478,6 @@ Most users should start by reading:
 - `report.json.android_startup`
 - `quality.json`
 
-
 ## Reading Value Annotations In The Pseudocode
 
 A register whose binding the decompiler could not carry through a control-flow merge renders as a bare
@@ -491,3 +508,37 @@ Two properties are worth relying on:
 Absence of an annotation means the value was not recovered, not that the register is unimportant. Most bare
 `regN` occurrences carry no annotation: see `docs/research-pseudocode-quality.md` R29 for the measured
 coverage per site and its limits.
+
+## Troubleshooting
+
+### The pseudocode has no function names
+
+Names come from the adapter. If `adapter_selection.provider.resolved_backend` in `report.json` is `internal`,
+nothing parsed the snapshot, and `core_fallback_reason` under `adapter_selection.provider` says why. See
+[Core recovery](cli-reference.md#core-recovery) for the reasons.
+
+### String literals are missing
+
+Two things commonly leave `pool[N]` references unresolved:
+
+- The run used `--analysis-profile light`, which turns pool hints off. Use the default `balanced` profile, or
+  add `--with-pool-value-hints`.
+- The backend did not recover the real `ObjectPool` layout. In `report.json`,
+  `pool_metadata.index_space_authoritative` is `false` and `pool_metadata.hints_suppressed_reason` says why.
+
+### `adapter install` refuses the snapshot hash
+
+The registry has no record for that snapshot, or the record does not serve this host. `decompile` still
+runs, with core recovery, under the default `--adapter-backend auto`. With `serwalker`, `blutter` or
+`r2-flutter` pinned it fails instead. If the error says the adapter "is pinned when a package bundles it", this build
+bundles no Serwalker executable: see [Other Ways To Run It](#other-ways-to-run-it).
+
+### `adapter list` exits 4 after an upgrade
+
+Each release ships a Serwalker build with a new digest, so the adapter the previous version installed
+reads as `corrupt` until the next `info`, `decompile` or `diff` of that snapshot replaces it.
+
+### A run stops with `registry_artifact_rejected`
+
+The installed adapter was changed after it was installed. A run never overwrites it, so find out why it
+changed and then reinstall it with `flutterdec adapter install --dart-hash <HASH>`.

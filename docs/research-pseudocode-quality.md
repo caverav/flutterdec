@@ -1535,10 +1535,6 @@ Blast radius if anyone tries: about ten assertions in
 `:626`, where `call_fallback` diagnostics classify on the `dispatch.invoke(...)`
 string.
 
-Consequence for the showcase: `docs/assets/readme-src/` shows `dispatch.minWidth`,
-which the pipeline cannot currently produce on a stripped APK. The `/* lsl #2 */`
-in the same asset was impossible for a different reason and is corrected.
-
 
 ## R15. A stub call is not a Dart call, and the difference was 24% of the output
 

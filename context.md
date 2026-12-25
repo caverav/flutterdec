@@ -197,9 +197,6 @@ Current scope:
   pool (the Blutter bridge) produces no pool literals instead of plausible wrong ones;
   `report.json.pool_metadata` reports `index_space_authoritative`, the geometry, and
   `hints_suppressed_reason`
-- known follow-up: the README pipeline showcase assets (`docs/assets/readme/zedsecure-*`)
-  were produced before this fix and show pool mappings from the old index space; they need
-  regenerating against the ZedSecure APK before they can be trusted as evidence
 - artifact file names cap the sanitized function-name stem at 160 bytes; recovered Dart
   names reach 305 bytes on real binaries and previously aborted the whole run with
   `File name too long (os error 36)` as soon as an adapter returned real names
