@@ -13,12 +13,9 @@ If the output directory already exists, start at step 3.
 flutterdec info app.apk --json
 ```
 
-This reports the Dart snapshot hash and whether an adapter for it is installed. If one is available but not
-installed, install it. Without an adapter, flutterdec recovers machine code only and most names are missing.
-
-```bash
-flutterdec adapter install --dart-hash <HASH>
-```
+This reports the Dart snapshot hash and installs the adapter for it if flutterdec ships one. If
+`provider.core_fallback_reason` is not null, no adapter parsed the snapshot: flutterdec recovers machine code only,
+most names are missing, and `provider.core_fallback_detail` says why.
 
 ## 2. Decompile
 

@@ -144,10 +144,18 @@ So a release binary works from any directory, installing an adapter never dirtie
 same install is visible to `info`, `decompile`, `diff` and `adapter list` in the same environment. If you
 want a throwaway store, point `FLUTTERDEC_ADAPTER_STORE` at a temporary directory.
 
-Install once per snapshot hash, from anywhere:
+`info`, `decompile` and `diff` install the adapter a snapshot needs when the store lacks it, or holds
+the one an earlier flutterdec version installed. They copy it from the package data, never from the
+network, and print one line on stderr. `--adapter-backend internal` never touches the store.
+
+A run does not overwrite an installed file that was changed afterwards: it stops with
+`registry_artifact_rejected` until you reinstall. When the store cannot be written, `auto` continues
+with machine-code-only recovery, and `core_fallback_detail` says why the install failed.
+
+To install ahead of time, for example into an image whose store will be read-only:
 
 ```bash
-flutterdec info ./sample.apk --json      # read snapshot_hash
+flutterdec info ./sample.apk --json --adapter-backend internal      # read snapshot_hash
 flutterdec adapter install --dart-hash <HASH>
 flutterdec adapter list
 ```
@@ -200,20 +208,13 @@ If adapter metadata is available, `info` also reports:
 - `adapter_containment` (which execution controls were established for the adapter
   process, each `applied` with its bound or `unavailable` with the reason)
 
-2. Install the adapter for the detected Dart hash:
-
-```bash
-flutterdec adapter install --dart-hash <HASH>
-flutterdec adapter list
-```
-
-3. Decompile:
+2. Decompile:
 
 ```bash
 flutterdec decompile ./sample.apk -o ./out
 ```
 
-4. Start with:
+3. Start with:
 
 - `out/lib/**/*.dart` and `out/packages/**/lib/**/*.dart`
 - `out/index.json`
@@ -330,7 +331,7 @@ flutterdec decompile ./sample.apk -o ./out --analysis-profile light
 
 Adapter backend options:
 
-- `--adapter-backend auto` (default): run the adapter the registry authorizes for the snapshot (Serwalker, the native parser, wherever it is registered), or machine-code-only recovery when none is authorized and installed, or when none of the tools it drives is installed or configured
+- `--adapter-backend auto` (default): run the adapter the registry authorizes for the snapshot (Serwalker, the native parser, wherever it is registered), installing it when needed, or machine-code-only recovery when none is authorized, when it cannot be installed, or when none of the tools it drives is installed or configured
 - `--adapter-backend internal`: force machine-code-only recovery without profile lookup or snapshot deserialization
 - `--adapter-backend serwalker`: require Serwalker with no fallback
 - `--adapter-backend blutter`: require Blutter bridge backend with no fallback

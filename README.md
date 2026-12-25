@@ -22,8 +22,8 @@ is never executed.
 If you remember only three commands:
 
 1. `flutterdec info` tells you what the target is.
-2. `flutterdec adapter install` gives the decompiler real Dart names for that target.
-3. `flutterdec decompile` produces the pseudocode and reports.
+2. `flutterdec decompile` produces the pseudocode and reports.
+3. `flutterdec functions` finds a function in the result, and `flutterdec show` prints it.
 
 ## Contents
 
@@ -164,10 +164,10 @@ paths; replace them with your own.
 flutterdec info ./app.apk --json
 ```
 
-`info` reads the snapshot identity out of the header, with no adapter installed and no
-disassembly. It tells you what you need next:
+`info` reads the snapshot identity out of the header, without disassembly. It tells you what you
+need next:
 
-- `snapshot_hash`: the identity of the compiled Dart snapshot, and the value `adapter install` takes
+- `snapshot_hash`: the identity of the compiled Dart snapshot
 - `arch` and `snapshot_features`: the target architecture and the engine build characteristics
 - `registry_record_present` and the `compatibility` block: whether a known adapter covers this app,
   and if not, why (`identity_rejection`)
@@ -180,34 +180,11 @@ package counts and compatibility warnings too.
 The `dart_aliases`, `dart_version`, and `dart_tag_style` fields describe the matched registry
 record. Aliases are provenance labels and never select a parser or profile; `dart_version` is a
 display value (`unverified` when the record carries aliases, `unavailable` when it carries none);
-all three are `null` when no record matches or its adapter is not installed.
+all three are `null` when no record matches or its adapter could not be installed.
 
-No adapter is needed for this step. `--json` prints the full report; omit it for a plain-text
-summary.
+`--json` prints the full report; omit it for a plain-text summary.
 
-### Step 2: Install the adapter (recommended)
-
-```bash
-flutterdec adapter install --dart-hash <snapshot_hash from step 1>
-flutterdec adapter list
-```
-
-An *adapter* is a small, hash-specific parser that knows how one Dart snapshot version lays out
-libraries, classes, function names, and the object pool. Installing the adapter for your target is
-what turns anonymous ARM64 into named, readable code. For a snapshot Serwalker supports, this
-publishes the Serwalker executable bundled with flutterdec.
-
-- `adapter install` refuses a hash the compatibility registry has no record for, a record that does
-  not serve this host, and any artifact whose bytes do not match the digest and size the record
-  declares. Installs are atomic, safe to run concurrently, and report `already-installed` when the
-  store is already correct.
-- `adapter list` reports a verified state per record: `verified`, `missing`, `corrupt`,
-  `incompatible`, or `unavailable`. It exits `4` when the store holds an install it cannot back.
-
-If no record covers your hash, skip this step. `decompile` still runs using core recovery and says
-so in `report.json`; see [Fallbacks and core recovery](#fallbacks-and-core-recovery).
-
-### Step 3: Decompile
+### Step 2: Decompile
 
 ```bash
 flutterdec decompile ./app.apk -o ./out
@@ -216,7 +193,16 @@ flutterdec decompile ./app.apk -o ./out
 By default this focuses on app-owned code (`--function-scope app-unknown`) and excludes Flutter and
 Dart framework internals.
 
-### Step 4: Read the results
+An *adapter* is a small, hash-specific parser that knows how one Dart snapshot version lays out
+libraries, classes, function names, and the object pool. It is what turns anonymous ARM64 into named,
+readable code. The first `info`, `decompile`, or `diff` that needs one installs it from the files
+flutterdec ships with, without network access, and says so on stderr. For a snapshot Serwalker
+supports, that is the bundled Serwalker executable.
+
+If no record covers your hash, `decompile` still runs using core recovery and says so in
+`report.json`; see [Fallbacks and core recovery](#fallbacks-and-core-recovery).
+
+### Step 3: Read the results
 
 Start with these files, in this order:
 
@@ -311,14 +297,14 @@ The backend that parses the snapshot decides how much is actually recovered:
 Serwalker is flutterdec's native snapshot parser and the default backend. Release archives and the
 Nix package bundle it, and the shipped registry authorizes it for the exact snapshot identities it
 has profiles for: currently Dart 3.11.1 and the Dart 3.5.0 snapshot of the LocalSend 1.17.0
-fixture, both ARM64 with compressed pointers. Install it once per hash with `adapter install`, and
-`--adapter-backend auto` (the default) runs it.
+fixture, both ARM64 with compressed pointers. `--adapter-backend auto` (the default) installs it when
+needed and runs it.
 
 `auto` runs whichever adapter the compatibility record for the snapshot authorizes, or permits
-machine-code-only recovery when no adapter is authorized and installed, or when none of the external
-tools it drives is installed or configured.
+machine-code-only recovery when no adapter is authorized, when it cannot be installed, or when none of
+the external tools it drives is installed or configured.
 `--adapter-backend internal` always requests that recovery directly: it never runs Serwalker,
-loads a parsing profile, or requires an adapter installation.
+loads a parsing profile, or touches the adapter store.
 `--adapter-backend serwalker`, `blutter`, and `r2-flutter` pin a parser choice. Each record lists the
 backends its adapter serves, and a pinned backend the record does not list is refused before anything
 runs, without heuristic substitution. Serwalker runs as a separate protocol-v1 executable with a
@@ -357,6 +343,10 @@ that parses Dart AOT snapshots directly. It needs radare2 available at build tim
 - in `nix develop`, `FLUTTERDEC_BLUTTER_CMD` is exported automatically to a Nix-managed wrapper;
   run it directly with `nix run .#blutter-bridge -- --help`
 
+Both run inside the reference producer. For a snapshot that producer serves, currently the Dart 3.9.0
+record, `auto` uses either tool as soon as it finds it, and a tool that starts and fails stops the
+command. Pass `--adapter-backend internal` to decompile without them.
+
 </details>
 
 ### Fallbacks and core recovery
@@ -371,8 +361,8 @@ with a diagnostic for each. `core_fallback_reason` says which condition caused i
 
 Two things are *not* fallback conditions and stop the command instead: integrity failures of the
 installation (a malformed registry, an ambiguous record, an artifact that fails its digest or
-profile check), and an adapter that was authorized, ran, and then failed for any reason other than
-`backend_unavailable` under `auto`. A pinned external backend is refused by name rather than answered by core
+profile check), and an adapter that was authorized, ran, and then failed under `auto` for any reason
+other than missing tools or a missing interpreter. A pinned external backend is refused by name rather than answered by core
 recovery: requesting `serwalker`, `blutter`, or `r2-flutter` does not authorize substitution with
 instruction scanning.
 
@@ -484,7 +474,7 @@ Each toggle has a `--with-*` and a `--no-*` form, and overrides whichever
 | `flutterdec functions <DIR> [--name <TEXT>]` | Search the functions a decompile wrote |
 | `flutterdec show <DIR> <TARGET>` | Print the pseudocode of one of them |
 | `flutterdec diff --old <IN> --new <IN> -o <DIR>` | Compare two builds at recovered-function level |
-| `flutterdec adapter install --dart-hash <HASH>` | Install the registry-verified adapter for a snapshot hash |
+| `flutterdec adapter install --dart-hash <HASH>` | Install the registry-verified adapter for a snapshot hash ahead of the first run |
 | `flutterdec adapter list` | Show install state per known adapter record |
 | `flutterdec map-symbols --stripped <ELF> --unstripped <ELF> -o <DIR>` | Derive symbol names from a strip pair |
 | `flutterdec engine-fingerprint <ELF>` | Identify the Flutter engine build from an `libflutter.so` |
@@ -610,8 +600,10 @@ directory.
 
 This is expected after upgrading flutterdec: each release and each Nix rebuild ships a Serwalker
 build with a new digest, so a Serwalker adapter installed by the previous version reads as
-`corrupt`, and `info` and `decompile` refuse it with `registry_artifact_rejected`, until it is
-reinstalled.
+`corrupt` until the next `info` or `decompile` of that snapshot replaces it.
+
+If `info` or `decompile` stops with `registry_artifact_rejected`, the installed file was changed
+after it was installed. A run never overwrites it, so reinstall it once you know why it changed.
 
 </details>
 

@@ -31,13 +31,11 @@ package is built, and they differ per host and toolchain. Packaging fills that i
 `scripts/stage-release-prefix.sh` (release archives) and the Nix package run the
 `bundle_registry` example, which copies the built executable to
 `share/flutterdec/artifacts/flutterdec-serwalker` and writes its size and SHA-256 as
-the host variant of every Serwalker record in the staged registry. `adapter install`
-publishes that bundled file into the store:
+the host variant of every Serwalker record in the staged registry. The first run that
+needs it publishes that bundled file into the store:
 
 ```sh
-flutterdec info /path/to/libapp.so --json      # read snapshot_hash
-flutterdec adapter install --dart-hash 78da37fed6bf1489361a312568249f3f
-flutterdec decompile /path/to/libapp.so -o out  # auto runs Serwalker
+flutterdec decompile /path/to/libapp.so -o out  # auto installs and runs Serwalker
 ```
 
 A plain `cargo build` checkout has no bundled executable, so `adapter list` reports
@@ -48,18 +46,14 @@ the bundled path from source, stage a prefix and use the CLI inside it:
 cargo build -p flutterdec-cli -p flutterdec-serwalker --release --bins \
   --example bundle_registry
 scripts/stage-release-prefix.sh target/release/flutterdec /tmp/flutterdec-prefix
-/tmp/flutterdec-prefix/bin/flutterdec adapter install --dart-hash FULL_HASH
+/tmp/flutterdec-prefix/bin/flutterdec decompile /path/to/libapp.so -o out
 ```
 
-Rebuilding the adapter changes its digest: stage again and reinstall.
+Rebuilding the adapter changes its digest, so stage again after a rebuild.
 
-The same holds for every flutterdec upgrade. Each release archive and each Nix
-rebuild ships a Serwalker build with a new digest. Until
-`flutterdec adapter install --dart-hash <hash>` runs again for each Serwalker hash
-that was installed, `adapter list` reports it `corrupt` (exit 4) and `info` and
-`decompile` refuse it with `registry_artifact_rejected`. An install of
-`80a49c7111088100a233b2ae788e1f48` made by an earlier release, which served that
-hash with the reference producer, needs the same reinstall.
+Each release archive and each Nix rebuild ships a Serwalker build with a new digest. After an
+upgrade, `adapter list` reports the installed build as `corrupt` (exit 4) until the next `info`,
+`decompile` or `diff` of that snapshot replaces it.
 
 ## Local experimental setup
 
