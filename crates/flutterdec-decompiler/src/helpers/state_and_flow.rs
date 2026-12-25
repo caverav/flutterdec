@@ -106,6 +106,12 @@ pub(super) const CALL_CLOBBERED_REGISTERS: &[&str] = &[
 /// `kReservedCpuRegisters` holds TMP, TMP2, R18 and LR.
 pub(super) const STUB_SCRATCH_REGISTERS: &[&str] = &["x16", "x17", "x18", "x30"];
 
+/// Whether an ordinary call may leave another value in `reg`. Dart code keeps no
+/// floating-point register across a call.
+pub(super) fn is_clobbered_by_call(reg: &str) -> bool {
+    CALL_CLOBBERED_REGISTERS.contains(&reg) || is_float_reg(reg)
+}
+
 pub(super) fn init_state() -> LiftState {
     let mut s = LiftState::default();
     // Incoming arguments, in `DartCallingConvention` order. x0 is the return
@@ -126,11 +132,27 @@ pub(super) fn init_state() -> LiftState {
 
 pub(super) fn cond_from_cmp(branch: &str, cmp: &Comparison) -> Option<String> {
     // After an `fcmp` with a NaN operand these hold, and no Dart operator but `!=` does.
-    if matches!(cmp.kind, ComparisonKind::Floats)
-        && matches!(branch, "b.lt" | "b.le" | "b.hi" | "b.hs")
-    {
-        let opposite = invert_cond(branch.strip_prefix("b.")?)?;
-        return cond_from_cmp(&format!("b.{opposite}"), cmp).map(|cond| format!("!({cond})"));
+    if matches!(cmp.kind, ComparisonKind::Floats) {
+        match branch {
+            "b.lt" | "b.le" | "b.hi" | "b.hs" => {
+                let opposite = invert_cond(branch.strip_prefix("b.")?)?;
+                return cond_from_cmp(&format!("b.{opposite}"), cmp)
+                    .map(|cond| format!("!({cond})"));
+            }
+            // V is set when the operands are unordered, that is, one is a NaN.
+            "b.vs" => {
+                let is_number = |operand: &str| operand.parse::<f64>().is_ok();
+                return Some(if cmp.lhs == cmp.rhs || is_number(&cmp.rhs) {
+                    format!("isNaN({})", cmp.lhs)
+                } else if is_number(&cmp.lhs) {
+                    format!("isNaN({})", cmp.rhs)
+                } else {
+                    format!("isNaN({}) || isNaN({})", cmp.lhs, cmp.rhs)
+                });
+            }
+            "b.vc" => return cond_from_cmp("b.vs", cmp).map(|cond| format!("!({cond})")),
+            _ => {}
+        }
     }
     let (op, unsigned) = match branch {
         "b.eq" => ("==", None),

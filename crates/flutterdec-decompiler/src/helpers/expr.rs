@@ -20,6 +20,18 @@ pub(super) fn parse_expr_int(expr: &str) -> Option<i64> {
     parse_int(t)
 }
 
+/// A double as Dart writes it.
+pub(super) fn fmt_double(v: f64) -> String {
+    if v.is_nan() {
+        "double.nan".to_string()
+    } else if v.is_infinite() {
+        let name = if v > 0.0 { "infinity" } else { "negativeInfinity" };
+        format!("double.{name}")
+    } else {
+        format!("{v:?}")
+    }
+}
+
 pub(super) fn fmt_int(v: i64) -> String {
     if v < 0 {
         // `-v` overflows for `i64::MIN`, which is reachable: a `movk` into the

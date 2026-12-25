@@ -100,7 +100,7 @@ fn data_word(va: u64, word: u32) -> AsmInstruction {
 
 /// `ldr xN, [x27, #imm]`: a pool load off the object-pool register directly.
 static POOL_DIRECT_LOAD_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[wx]\d+,\s*\[(x\d+)(?:,\s*#?(0x[0-9a-fA-F]+|[0-9]+))?\]$").unwrap()
+    Regex::new(r"^[wxd]\d+,\s*\[(x\d+)(?:,\s*#?(0x[0-9a-fA-F]+|[0-9]+))?\]$").unwrap()
 });
 
 /// `add xD, x27, #K` / `add xD, x27, #K, lsl #S`: materialise a pool "page" base.
@@ -1849,6 +1849,12 @@ mod tests {
         pub const ADD_X0_PP_PAGE_0X23: u32 = 0x9140_8F60;
         /// `ldr x0, [x0, #0xa90]`: completes the page pair, displacement 0x23a90.
         pub const LDR_X0_X0_0XA90: u32 = 0xF945_4800;
+        /// `ldr d1, [x27, #0xc80]`: direct load of a double.
+        pub const LDR_D1_PP_0XC80: u32 = 0xFD46_4361;
+        /// `add x17, x27, #0x2e, lsl #12`: page base at PP + 0x2e000.
+        pub const ADD_X17_PP_PAGE_0X2E: u32 = 0x9140_BB71;
+        /// `ldr d1, [x17, #0x58]`: completes the page pair, displacement 0x2e058.
+        pub const LDR_D1_X17_0X58: u32 = 0xFD40_2E21;
         pub const RET: u32 = 0xD65F_03C0;
         /// `br x16`
         pub const BR_X16: u32 = 0xD61F_0200;
@@ -1924,6 +1930,30 @@ mod tests {
         );
         // (0x23 << 12) + 0xa90 == 0x23a90; (0x23a90 - 0x10) / 8 == 18256.
         assert_eq!(out[1].1, "pool[18256]");
+    }
+
+    #[test]
+    fn a_pool_load_into_a_float_register_resolves() {
+        let out = annotations_for_words(
+            &[
+                pool_words::LDR_D1_PP_0XC80,
+                pool_words::ADD_X17_PP_PAGE_0X2E,
+                pool_words::LDR_D1_X17_0X58,
+                pool_words::RET,
+            ],
+            Some(ARM64_POOL_GEOMETRY),
+        );
+        assert_eq!(
+            out[0].0, "ldr d1, [x27, #0xc80]",
+            "encoding drifted: {out:?}"
+        );
+        assert_eq!(
+            out[2].0, "ldr d1, [x17, #0x58]",
+            "encoding drifted: {out:?}"
+        );
+        // (0xc80 - 0x10) / 8 == 398 and (0x2e058 - 0x10) / 8 == 23561.
+        assert_eq!(out[0].1, "pool[398]");
+        assert_eq!(out[2].1, "pool[23561]");
     }
 
     #[test]

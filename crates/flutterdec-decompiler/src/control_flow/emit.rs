@@ -530,7 +530,7 @@ impl<'a> FuncEmitter<'a> {
                     ),
                 );
                 self.clobber_call_registers(va);
-                self.state.reg_values.insert("x0".to_string(), tname);
+                self.bind_call_result(tname);
                 return;
             }
             let named_target = named_indirect_target(&target);
@@ -757,7 +757,7 @@ impl<'a> FuncEmitter<'a> {
             );
         }
         self.clobber_call_registers(va);
-        self.state.reg_values.insert("x0".to_string(), tname);
+        self.bind_call_result(tname);
     }
 
     /// Emits a call into a known runtime stub, modelled from the SDK rather than
@@ -799,6 +799,13 @@ impl<'a> FuncEmitter<'a> {
         }
     }
 
+    /// Name the result in both return registers. An unboxed double comes back in `d0` and
+    /// anything else in `x0`, and the caller reads only the one the callee set.
+    fn bind_call_result(&mut self, name: String) {
+        self.state.reg_values.insert("d0".to_string(), name.clone());
+        self.state.reg_values.insert("x0".to_string(), name);
+    }
+
     /// Drop the bindings a call does not preserve.
     ///
     /// Called after the arguments, selector context and callee target have all
@@ -812,9 +819,9 @@ impl<'a> FuncEmitter<'a> {
     /// binary.
     fn clobber_call_registers(&mut self, call_va: u64) {
         self.record_pre_call_snapshot(call_va);
-        for reg in CALL_CLOBBERED_REGISTERS {
-            self.state.reg_values.remove(*reg);
-        }
+        self.state
+            .reg_values
+            .retain(|reg, _| !is_clobbered_by_call(reg));
         // NZCV is caller-saved, so a call does not preserve the comparison
         // either. Left set, `cmp` then a call then `b.eq` rendered the pre-call
         // comparison as the condition, which is the same stale-flag class as an
