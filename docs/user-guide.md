@@ -395,7 +395,8 @@ Per-feature toggles:
 
 ## Quality Gates
 
-Decompile quality checks are controlled by:
+Every run writes its measurements to `quality.json`. None of them fails the run unless you set a
+limit with one of:
 
 - `--max-placeholder-ifs`
 - `--max-unresolved-cf`

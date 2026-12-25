@@ -91,25 +91,25 @@ struct TrippedGate {
 
 fn tripped_gates(report: &QualityReport, opt: &DecompileOptions) -> Vec<TrippedGate> {
     let mut tripped = Vec::new();
-    if report.placeholder_ifs > opt.max_placeholder_ifs {
+    if opt.max_placeholder_ifs.is_some_and(|max| report.placeholder_ifs > max) {
         tripped.push(TrippedGate {
             reason: "placeholder if-count exceeded threshold",
             measured_limit: format!("--max-placeholder-ifs {}", report.placeholder_ifs),
         });
     }
-    if report.unresolved_cf > opt.max_unresolved_cf {
+    if opt.max_unresolved_cf.is_some_and(|max| report.unresolved_cf > max) {
         tripped.push(TrippedGate {
             reason: "unresolved control-flow count exceeded threshold",
             measured_limit: format!("--max-unresolved-cf {}", report.unresolved_cf),
         });
     }
-    if report.indirect_call_ratio > opt.max_indirect_call_ratio {
+    if opt.max_indirect_call_ratio.is_some_and(|max| report.indirect_call_ratio > max) {
         tripped.push(TrippedGate {
             reason: "indirect call ratio exceeded threshold",
             measured_limit: format!("--max-indirect-call-ratio {}", report.indirect_call_ratio),
         });
     }
-    if report.disassembly_ratio < opt.min_disassembly_ratio {
+    if opt.min_disassembly_ratio.is_some_and(|min| report.disassembly_ratio < min) {
         tripped.push(TrippedGate {
             reason: "disassembly ratio below threshold",
             measured_limit: format!("--min-disassembly-ratio {}", report.disassembly_ratio),
@@ -186,7 +186,12 @@ fn quality_from_artifacts(
     };
 
     let mut report = QualityReport {
-        mode: "strict".to_string(),
+        mode: if opt.sets_a_quality_gate() {
+            "strict"
+        } else {
+            "report-only"
+        }
+        .to_string(),
         passed: true,
         failures: Vec::new(),
         function_count,

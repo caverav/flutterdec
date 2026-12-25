@@ -229,22 +229,22 @@ npx skills add caverav/flutterdec
 ### About exit code 3
 
 > [!IMPORTANT]
-> **If `decompile` exits 3, a quality gate tripped and your artifacts are still written.** Nothing
-> is missing; the gate is reporting a quality measurement, not a failure to decompile.
+> **If `decompile` exits 3, a quality gate you set tripped and your artifacts are still written.**
+> Nothing is missing; the gate is reporting a quality measurement, not a failure to decompile.
 
-Each gate compares one number in `out/quality.json` with a threshold. The failure prints the limits
-your own run measured, ready to pass back. Setting a threshold from that measurement is the point: a
-huge round number silences the gate permanently, whereas a real one still fails when the count
-**rises**, which is the only thing the gate is useful for. Keep the strict defaults in CI.
+No gate is set by default: every run writes its measurements to `out/quality.json`, and only a limit
+you pass can fail it. Each gate compares one of those numbers with your limit, which is useful in CI
+to notice when recovery gets worse. Take the limit from a run you accept: a huge round number never
+fails, whereas a measured one fails when the count **rises**.
 
 ```bash
-flutterdec decompile ./app.apk -o ./out            # exits 3 if a gate trips, writes everything either way
-flutterdec decompile ./app.apk -o ./out --max-unresolved-cf <the number it printed>
+flutterdec decompile ./app.apk -o ./out            # measures, sets no gate
+flutterdec decompile ./app.apk -o ./out --max-unresolved-cf <the number it measured>
 ```
 
 The gates are `--max-placeholder-ifs`, `--max-unresolved-cf`, `--max-indirect-call-ratio`, and
-`--min-disassembly-ratio`. See the [CLI reference](docs/cli-reference.md) for their defaults and for
-`--split-records`.
+`--min-disassembly-ratio`. See the [CLI reference](docs/cli-reference.md) for what each one limits
+and for `--split-records`.
 
 ## How it works
 
@@ -546,7 +546,7 @@ Not sure where to start? Pick a file by question:
 <details>
 <summary><strong><code>decompile</code> exited 3. Did it fail?</strong></summary>
 
-No. That is the quality gate reporting a measurement, and all artifacts were written. See
+No. A quality gate set on the command line tripped, and all artifacts were written. See
 [About exit code 3](#about-exit-code-3) for how to read your own numbers
 and set honest thresholds.
 

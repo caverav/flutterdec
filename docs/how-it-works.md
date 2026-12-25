@@ -87,7 +87,7 @@ sequenceDiagram
 2. `decompile`
 - full path from loader to pseudocode and quality gates
 - writes artifacts under output directory
-- may fail after writing artifacts if quality gates fail
+- fails after writing artifacts if the run set a quality gate and missed it
 - supports `--target` to narrow output to one function by id or entry VA
 - target mode can override scope filtering when the function is not in the selected scope, and records this in `report.json.target_selection.scope_overridden`
 - supports analysis-engine profiles: `balanced` (default) and `light`
@@ -900,7 +900,7 @@ Current metrics include:
 - `omitted_path_markers`
 - `loop_backedge_markers`
 
-The run fails when thresholds are violated.
+The run fails when it violates a limit set on the command line.
 
 `report.json` also includes a `semantic_rewrite` aggregate section with direct/indirect/fallback/target-va-symbol counts and ratios.
 `report.json` also includes a `semantic_intent` aggregate section with framework/stdlib/runtime/native counts, selector-tagged count, and constructor-call count.
@@ -922,7 +922,7 @@ Gate mapping to CLI options:
 - `--max-indirect-call-ratio` -> max allowed `indirect_call_ratio`
 - `--min-disassembly-ratio` -> min allowed `disassembly_ratio`
 
-Default strict profile comes from CLI defaults in `DecompileCmd`.
+No gate is set by default. `mode` is `strict` when the run set at least one and `report-only` when it set none.
 
 Interpretation guidance:
 
@@ -1007,7 +1007,7 @@ File naming convention:
 
 - runs full pipeline
 - always writes output artifacts
-- enforces quality gates at end
+- enforces the quality gates the run set, at the end
 
 ## Mental model for extension
 

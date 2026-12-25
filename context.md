@@ -17,7 +17,7 @@ This repository keeps the research conclusions directly in this document. The im
 - the novel part is the decompiler pipeline from machine code to readable pseudo Dart
 - adapter based parsing is the safest way to survive Dart and Flutter version churn
 - runtime and dynamic instrumentation are useful as optional fallback, not as the default path
-- strict quality gates are necessary to stop unreadable pseudocode from looking "done"
+- quality measurements in every run are necessary to stop unreadable pseudocode from looking "done"
 
 That is why this codebase separates snapshot extraction from decompilation logic. We can swap parsing adapters without rewriting the decompiler core.
 
@@ -154,7 +154,7 @@ Readability wins over low level fidelity when there is a tradeoff. For example:
 
 ## Quality gates and metrics
 
-The CLI writes `quality.json` and fails the run when strict thresholds are violated. The report tracks:
+The CLI writes `quality.json` and fails the run when it violates a limit set on the command line. The report tracks:
 
 - disassembly coverage ratio
 - unresolved control flow count

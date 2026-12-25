@@ -253,9 +253,8 @@ fn a_failed_quality_gate_reports_its_own_error_category() {
     let out = out_dir(&prefix, "gated");
     let out_arg = out.to_str().expect("path").to_string();
 
-    // Every other gate is held open, and no ratio can reach the threshold, so
-    // the condition under test is a gate failure and nothing else - including
-    // whatever the internal recovery happens to emit.
+    // No ratio can reach the threshold, so the condition under test is a gate
+    // failure whatever the internal recovery happens to emit.
     let decompile = prefix.run(&[
         "decompile",
         &input,
@@ -263,12 +262,6 @@ fn a_failed_quality_gate_reports_its_own_error_category() {
         &out_arg,
         "--function-scope",
         "all",
-        "--max-placeholder-ifs",
-        "999999",
-        "--max-unresolved-cf",
-        "999999",
-        "--max-indirect-call-ratio",
-        "1.0",
         "--min-disassembly-ratio",
         "2.0",
         "--json",
@@ -788,6 +781,32 @@ fn decompile_prints_a_summary_unless_json_is_requested() {
     let machine = prefix.run(&args);
     assert_eq!(code(&machine), 0, "{}", stderr(&machine));
     assert_eq!(json(&machine), read_json(&out.join("quality.json")));
+    assert_eq!(json(&machine)["mode"], text("strict"));
+}
+
+#[test]
+fn a_run_that_sets_no_limit_claims_no_gate_result() {
+    let prefix = Prefix::answering();
+    let input = write_libapp(&prefix, "unknown.so", UNKNOWN_HASH);
+    let out = out_dir(&prefix, "out");
+    let out_arg = out.to_str().expect("path").to_string();
+
+    let plain = prefix.run(&[
+        "decompile",
+        &input,
+        "-o",
+        &out_arg,
+        "--function-scope",
+        "all",
+    ]);
+
+    assert_eq!(code(&plain), 0, "{}", stderr(&plain));
+    let summary = stdout(&plain);
+    assert!(summary.contains("quality gates: none set"), "{summary}");
+    assert_eq!(
+        read_json(&out.join("quality.json"))["mode"],
+        text("report-only")
+    );
 }
 
 #[test]
