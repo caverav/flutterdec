@@ -604,8 +604,8 @@ impl RegistrySelection {
             )));
         }
         let path = resolve_contained(root, &variant.path, "adapter artifact")?;
-        // Every upgrade that ships a new adapter build lands here until the
-        // operator reinstalls, so the refusal names the remedy.
+        // A run installs what is absent or superseded but never replaces a
+        // file that was altered in place, so the refusal names the remedy.
         verify_file(
             &path,
             variant.size,

@@ -680,8 +680,8 @@ fn a_prefix_without_package_data_says_so_instead_of_guessing() {
 
 /// `info` and `decompile` have to resolve the same registry, the same profile,
 /// and the same store as `adapter install` and `adapter list`, or the store is
-/// only a bookkeeping exercise. The proof is behavioral: the installed artifact
-/// in *this* store is the file they execute.
+/// only a bookkeeping exercise. The proof is behavioral: the artifact each run
+/// installs in *its* store is the file it executes.
 #[test]
 fn info_and_decompile_resolve_the_same_registry_profile_and_store() {
     let prefix = Prefix::new();
@@ -689,118 +689,216 @@ fn info_and_decompile_resolve_the_same_registry_profile_and_store() {
     fs::write(&libapp, synthetic_libapp(HASH, FEATURES)).expect("write libapp");
     let input = libapp.to_str().expect("path").to_string();
 
-    let before = prefix.run(&["info", &input, "--json"]);
-    assert_eq!(code(&before), 0, "{}", stderr(&before));
-    let report = json(&before);
-    assert_eq!(report["snapshot_hash"], text(HASH));
-    assert_eq!(report["registry_record_present"], Value::Bool(true));
-    assert_eq!(
-        report["adapter_installed"],
-        Value::Bool(false),
-        "an empty store reported an installed adapter"
-    );
-    assert!(
-        !prefix.marker.exists(),
-        "info ran an adapter that was never installed"
-    );
-
-    let install = prefix.install();
-    assert_eq!(code(&install), 0, "{}", stderr(&install));
     // The fixture producer exits without writing a result, so this run fails.
     // That is the point: the artifact in *this* store is the one that ran, and
     // `info` reports the failure rather than printing a report that looks like
     // a snapshot with nothing in it.
-    let after = prefix.run(&["info", &input, "--json"]);
-    assert_ne!(code(&after), 0, "a producer that answered nothing exited 0");
+    let info = prefix.run(&["info", &input, "--json"]);
+    assert_ne!(code(&info), 0, "a producer that answered nothing exited 0");
     assert!(
-        stderr(&after).contains("error category: adapter_no_result"),
+        stderr(&info).contains("error category: adapter_no_result"),
         "info did not name the failure category: {}",
-        stderr(&after)
+        stderr(&info)
     );
-    let report = json(&after);
+    let report = json(&info);
+    assert_eq!(report["snapshot_hash"], text(HASH));
+    assert_eq!(report["registry_record_present"], Value::Bool(true));
     assert_eq!(
         report["adapter_installed"],
         Value::Bool(true),
-        "info did not see the install: {}",
-        stdout(&after)
+        "info did not see its own install: {report:#}"
     );
     assert_eq!(
         report["adapter_error_category"],
         text("adapter_no_result"),
-        "info swallowed the adapter failure: {}",
-        stdout(&after)
-    );
-    assert_eq!(
-        report["compatibility_record_sha256"],
-        json(&install)["record"]["compatibility_record_sha256"],
-        "info and install disagree about the compatibility record"
+        "info swallowed the adapter failure: {report:#}"
     );
     assert!(
         prefix.marker.exists(),
         "info did not execute the artifact from the resolved store"
     );
-
-    // Point the same binary at an empty store: the install is invisible again,
-    // which is only true if `info` reads the resolved store rather than a path
-    // fixed at build time.
-    fs::remove_file(&prefix.marker).expect("remove marker");
-    let elsewhere = prefix.run_with(
-        &[(
-            "FLUTTERDEC_ADAPTER_STORE",
-            prefix.root().join("nowhere").to_str().expect("path"),
-        )],
-        &["info", &input, "--json"],
-    );
-    assert_eq!(code(&elsewhere), 0, "{}", stderr(&elsewhere));
-    assert_eq!(json(&elsewhere)["adapter_installed"], Value::Bool(false));
-    assert!(
-        !prefix.marker.exists(),
-        "info ran an artifact from another store"
-    );
-
-    // `decompile` resolves the same two locations. With no store there is
-    // nothing to execute, so core recovers the program and names the reason;
-    // with the install the artifact runs. The two arms differ in exactly one
-    // observable: whether the fixture producer's marker appears.
-    let out = prefix.root().join("out");
-    let out_arg = out.to_str().expect("path").to_string();
-    let empty = prefix.run_with(
-        &[(
-            "FLUTTERDEC_ADAPTER_STORE",
-            prefix.root().join("nowhere").to_str().expect("path"),
-        )],
-        &[
-            "decompile",
-            &input,
-            "-o",
-            &out_arg,
-            "--function-scope",
-            "all",
-            "--min-disassembly-ratio",
-            "0.0",
-        ],
-    );
-    assert_eq!(code(&empty), 0, "{}", stderr(&empty));
-    let summary: Value =
-        serde_json::from_slice(&fs::read(out.join("report.json")).expect("read report"))
-            .expect("report JSON");
     assert_eq!(
-        summary["adapter_selection"]["provider"]["core_fallback_reason"],
-        text("adapter_not_installed"),
-        "decompile did not look for the artifact in the resolved store: {}",
-        stderr(&empty)
+        store_files(&prefix.store()),
+        prefix.settled_store_files(),
+        "info did not install into the resolved store"
     );
-    assert!(
-        !prefix.marker.exists(),
-        "decompile ran an uninstalled artifact"
+    let install = json(&prefix.install());
+    assert_eq!(
+        install["idempotent"],
+        Value::Bool(true),
+        "`adapter install` disagrees with what info installed: {install:#}"
+    );
+    assert_eq!(
+        report["compatibility_record_sha256"], install["record"]["compatibility_record_sha256"],
+        "info and install disagree about the compatibility record"
     );
 
-    let installed = prefix.run(&["decompile", &input, "-o", &out_arg]);
-    assert_ne!(code(&installed), 0, "the fixture producer emits no model");
+    // `decompile` against another store installs and runs from that one, which
+    // is only true if it reads the resolved store rather than a fixed path.
+    fs::remove_file(&prefix.marker).expect("remove marker");
+    let elsewhere = prefix.root().join("elsewhere");
+    let out = prefix.root().join("out");
+    let decompile = prefix.run_with(
+        &[(
+            "FLUTTERDEC_ADAPTER_STORE",
+            elsewhere.to_str().expect("path"),
+        )],
+        &["decompile", &input, "-o", out.to_str().expect("path")],
+    );
+    assert_ne!(code(&decompile), 0, "the fixture producer emits no model");
     assert!(
         prefix.marker.exists(),
         "decompile did not execute the artifact from the resolved store: {}",
-        stderr(&installed)
+        stderr(&decompile)
+    );
+    assert!(
+        elsewhere.join(ARTIFACT_RELATIVE).is_file(),
+        "decompile installed into another store"
+    );
+}
+
+/// The registry authorizes the adapter and the package holds its bytes, so a run
+/// that needs it does not stop to have the operator copy one to the other. It
+/// says so once, on stderr, and `internal` still never touches the store.
+#[test]
+fn a_run_installs_the_adapter_it_needs() {
+    let prefix = Prefix::answering();
+    let libapp = prefix.root().join("libapp.so");
+    fs::write(&libapp, synthetic_libapp(HASH, FEATURES)).expect("write libapp");
+    let input = libapp.to_str().expect("path");
+    let info = |args: &[&str]| prefix.run(&[&["info", input, "--json"], args].concat());
+
+    let internal = info(&["--adapter-backend", "internal"]);
+    assert_eq!(code(&internal), 0, "{}", stderr(&internal));
+    assert!(
+        !prefix.store().exists(),
+        "an internal run touched the adapter store"
+    );
+
+    let first = info(&[]);
+    assert_eq!(code(&first), 0, "{}", stderr(&first));
+    let report = json(&first);
+    assert_eq!(
+        report["provider"]["adapter_executed"],
+        Value::Bool(true),
+        "{report:#}"
+    );
+    assert_eq!(report["adapter_installed"], Value::Bool(true));
+    assert_eq!(
+        stderr(&first),
+        format!(
+            "installed adapter fixture-artifact for snapshot {HASH} in {}\n",
+            prefix.store().display()
+        )
+    );
+    assert_eq!(
+        row_for(&json(&prefix.list()), HASH)["state"],
+        text("verified")
+    );
+
+    let second = info(&[]);
+    assert_eq!(code(&second), 0);
+    assert_eq!(stderr(&second), "", "an installed adapter was reinstalled");
+
+    // An artifact that was deleted is absent, not altered.
+    fs::remove_file(prefix.artifact()).expect("delete the installed artifact");
+    let third = info(&["--adapter-backend", "blutter"]);
+    assert_eq!(code(&third), 0, "{}", stderr(&third));
+    assert_eq!(json(&third)["resolved_backend"], text("blutter"));
+    assert_eq!(prefix.spawns(), 3);
+}
+
+/// A store that cannot be written leaves a run where it was without the attempt,
+/// and the report says what stopped the install.
+#[test]
+fn a_run_that_cannot_install_recovers_and_says_why() {
+    let prefix = Prefix::answering();
+    let libapp = prefix.root().join("libapp.so");
+    fs::write(&libapp, synthetic_libapp(HASH, FEATURES)).expect("write libapp");
+    let input = libapp.to_str().expect("path");
+    // Below a regular file, so that it fails for root too.
+    let store = libapp.join("store");
+    let env = [("FLUTTERDEC_ADAPTER_STORE", store.to_str().expect("path"))];
+
+    let auto = prefix.run_with(&env, &["info", input, "--json"]);
+    assert_eq!(code(&auto), 0, "{}", stderr(&auto));
+    let report = json(&auto);
+    assert_eq!(
+        report["provider"]["core_fallback_reason"],
+        text("adapter_not_installed"),
+        "{report:#}"
+    );
+    let detail = report["provider"]["core_fallback_detail"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        detail.contains("automatic install failed: adapter store I/O failed: create store"),
+        "{detail}"
+    );
+    assert_eq!(report["adapter_installed"], Value::Bool(false));
+
+    let pinned = prefix.run_with(
+        &env,
+        &["info", input, "--json", "--adapter-backend", "blutter"],
+    );
+    assert_ne!(code(&pinned), 0, "a pinned backend was substituted");
+    assert_eq!(
+        json(&pinned)["adapter_error_category"],
+        text("adapter_not_installed")
+    );
+    assert_eq!(prefix.spawns(), 0);
+}
+
+/// A package whose artifact is not the one its registry authorizes is a broken
+/// installation. Core recovery would answer it with a plausible-looking result.
+#[test]
+fn a_run_refuses_package_bytes_the_record_does_not_authorize() {
+    let prefix = Prefix::answering();
+    fs::write(prefix.producer(), "#!/bin/sh\nexit 0\n").expect("rewrite producer");
+    let libapp = prefix.root().join("libapp.so");
+    fs::write(&libapp, synthetic_libapp(HASH, FEATURES)).expect("write libapp");
+
+    let info = prefix.run(&["info", libapp.to_str().expect("path"), "--json"]);
+    assert_ne!(code(&info), 0, "unauthorized bytes were recovered from");
+    assert_eq!(
+        json(&info)["adapter_error_category"],
+        text("store_artifact_digest_mismatch"),
+        "{}",
+        stdout(&info)
+    );
+    assert!(store_files(&prefix.store()).is_empty());
+}
+
+/// An adapter whose interpreter this host lacks parsed nothing, which is what an
+/// adapter with no tool to drive reports, so `auto` treats both alike.
+#[test]
+fn an_adapter_whose_interpreter_is_missing_is_answered_by_core_recovery() {
+    let prefix = Prefix::with_producer("#!/usr/bin/env flutterdec-no-such-interpreter\n");
+    let libapp = prefix.root().join("libapp.so");
+    fs::write(&libapp, synthetic_libapp(HASH, FEATURES)).expect("write libapp");
+    let input = libapp.to_str().expect("path");
+
+    let auto = prefix.run(&["info", input, "--json"]);
+    assert_eq!(code(&auto), 0, "{}", stderr(&auto));
+    let provider = &json(&auto)["provider"];
+    assert_eq!(
+        provider["core_fallback_reason"],
+        text("adapter_backend_unavailable"),
+        "{provider:#}"
+    );
+    assert!(
+        provider["core_fallback_detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("flutterdec-no-such-interpreter")),
+        "{provider:#}"
+    );
+    assert!(!provider["containment"].is_null(), "{provider:#}");
+
+    let pinned = prefix.run(&["info", input, "--json", "--adapter-backend", "blutter"]);
+    assert_ne!(code(&pinned), 0, "a pinned backend was substituted");
+    assert_eq!(
+        json(&pinned)["adapter_error_category"],
+        text("adapter_no_result")
     );
 }
 
@@ -939,16 +1037,16 @@ fn installing_a_record_only_a_package_can_supply_says_so() {
     );
 }
 
-/// An installed adapter whose bytes are no longer the ones the record declares,
-/// which is what every upgrade that ships a new adapter build looks like, is
-/// refused with the command that fixes it, and reinstalling does fix it.
+/// An installed adapter that was altered in place is refused with the command
+/// that fixes it, and reinstalling does fix it. A run does not repair it on its
+/// own, because the operator should know that something changed the file.
 #[test]
-fn a_superseded_install_is_refused_with_the_reinstall_command() {
+fn an_altered_install_is_refused_with_the_reinstall_command() {
     let prefix = Prefix::answering();
     let install = prefix.install();
     assert_eq!(code(&install), 0, "install failed: {}", stderr(&install));
     let mut bytes = fs::read(prefix.artifact()).expect("read installed artifact");
-    bytes.extend_from_slice(b"\n# a previous build\n");
+    bytes.extend_from_slice(b"\n# altered\n");
     fs::set_permissions(prefix.artifact(), fs::Permissions::from_mode(0o755)).expect("chmod");
     fs::write(prefix.artifact(), &bytes).expect("rewrite installed artifact");
 
@@ -969,7 +1067,7 @@ fn a_superseded_install_is_refused_with_the_reinstall_command() {
         )),
         "{error}"
     );
-    assert_eq!(prefix.spawns(), 0, "a superseded adapter was executed");
+    assert_eq!(prefix.spawns(), 0, "an altered adapter was executed");
 
     let reinstall = prefix.install();
     assert_eq!(
@@ -985,6 +1083,60 @@ fn a_superseded_install_is_refused_with_the_reinstall_command() {
         Value::Bool(true),
         "{report:#}"
     );
+}
+
+/// Every upgrade that ships a new adapter build supersedes the installed one.
+/// The next run replaces it, and the replacement ends the other install that
+/// shared the old file instead of leaving a claim that reads as corruption.
+#[test]
+fn a_superseded_install_is_replaced_by_the_next_run() {
+    let prefix = Prefix::answering();
+    edit_registry(&prefix, |registry| {
+        let mut other = registry["records"][0].clone();
+        other["snapshot_hash"] = text(OTHER_HASH);
+        registry["records"]
+            .as_array_mut()
+            .expect("records")
+            .push(other);
+    });
+    for hash in [HASH, OTHER_HASH] {
+        let install = prefix.run(&["adapter", "install", "--dart-hash", hash]);
+        assert_eq!(code(&install), 0, "install failed: {}", stderr(&install));
+    }
+
+    let mut producer = fs::read(prefix.producer()).expect("read producer");
+    producer.extend_from_slice(b"\n# the next build\n");
+    fs::write(prefix.producer(), &producer).expect("ship a new producer");
+    edit_registry(&prefix, |registry| {
+        for record in registry["records"].as_array_mut().expect("records") {
+            record["artifact"]["variants"][0]["size"] = Value::from(producer.len());
+            record["artifact"]["variants"][0]["sha256"] = text(&digest(&producer));
+        }
+    });
+
+    for (hash, other_state) in [(HASH, "unavailable"), (OTHER_HASH, "verified")] {
+        let libapp = prefix.root().join(format!("{hash}.so"));
+        fs::write(&libapp, synthetic_libapp(hash, FEATURES)).expect("write libapp");
+        let info = prefix.run(&["info", libapp.to_str().expect("path"), "--json"]);
+        assert_eq!(code(&info), 0, "{}", stderr(&info));
+        assert!(
+            stderr(&info).starts_with("installed adapter fixture-artifact"),
+            "{}",
+            stderr(&info)
+        );
+        assert_eq!(
+            json(&info)["provider"]["artifact_sha256"],
+            text(&digest(&producer))
+        );
+        let list = prefix.list();
+        assert_eq!(code(&list), 0, "{}", stdout(&list));
+        assert_eq!(row_for(&json(&list), hash)["state"], text("verified"));
+        assert_eq!(
+            row_for(&json(&list), OTHER_HASH)["state"],
+            text(other_state)
+        );
+    }
+    assert_eq!(prefix.spawns(), 2);
 }
 
 /// The store ledger, as JSON, for an observation to be reported alongside.
@@ -1077,7 +1229,11 @@ fn an_install_for_one_record_does_not_authorize_another_sharing_its_artifact() {
     fs::write(&libapp, synthetic_libapp(HASH, FEATURES)).expect("write libapp");
     let input = libapp.to_str().expect("path").to_string();
 
-    let info = prefix.run(&["info", &input, "--json"]);
+    // The run would install for this record itself, so that is made to fail.
+    let info = prefix.run_with(
+        &[("FLUTTERDEC_INSTALL_FAIL_BEFORE", "lock")],
+        &["info", &input, "--json"],
+    );
     let report = json(&info);
     assert_eq!(
         report["snapshot_hash"],

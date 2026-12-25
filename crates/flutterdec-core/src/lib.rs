@@ -9,7 +9,7 @@ use flutterdec_adapter::model::{
 };
 use flutterdec_adapter::primitives::Sha256Digest;
 use flutterdec_adapter::protocol::{AdapterErrorCode, BackendId, FallbackReason, RequestedBackend};
-use flutterdec_adapter::store::{self, EntryState, StoreEntry};
+use flutterdec_adapter::store::{self, EntryState, StoreEntry, StoreError};
 use flutterdec_adapter::validate;
 use flutterdec_adapter::{
     run_adapter, AdapterInput, AdapterRegionInput, ContainmentReport, HostAuthorization, HostError,

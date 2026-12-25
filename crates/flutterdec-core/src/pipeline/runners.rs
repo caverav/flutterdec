@@ -991,25 +991,15 @@ pub fn run_info(
     let mut bundle =
         load_snapshot_bundle_with_optional_apk_session(input_path, apk_session.as_ref())?;
     let identity_rejection = bundle.identity.exact_selection_key().err();
-    // Which record the registry holds, and whether its artifact is installed,
-    // are both pre-spawn facts. `info` establishes them without executing
-    // anything so that they are still reportable when the run that follows
-    // fails, and skips the probe entirely for an identity that may not select.
+    // Which record the registry holds is a pre-spawn fact. `info` establishes it
+    // without executing anything so that it is still reportable when the run
+    // that follows fails, and skips the probe entirely for an identity that may
+    // not select.
     let selection = if identity_rejection.is_none() && adapter_backend != AdapterBackend::Internal {
         select_registry(layout, &bundle).ok()
     } else {
         None
     };
-    // Both halves, because neither answers alone: the ledger says an adapter was
-    // installed for this record, and resolving says the file it named is still
-    // there. Reporting only the second called a record installed whenever some
-    // other record's install happened to publish the same artifact path.
-    let adapter_installed = selection.as_ref().is_some_and(|selection| {
-        selection
-            .resolve_current_artifact(layout.store_dir())
-            .is_ok()
-            && store::installed_for(layout.store_dir(), selection.record()).is_ok()
-    });
     let manifest_inspection = if let Some(apk) = apk_session.as_ref() {
         inspect_android_manifest_from_apk_session(apk)
     } else {
@@ -1032,6 +1022,16 @@ pub fn run_info(
     // dropped: an `info` that silently omits the model fields looks exactly
     // like a snapshot with nothing in it.
     let loaded = load_program(layout, &mut bundle, adapter_backend, adapter_timeout_seconds);
+    // Both halves, because neither answers alone: the ledger says an adapter was
+    // installed for this record, and resolving says the file it named is still
+    // there. Reporting only the second called a record installed whenever some
+    // other record's install happened to publish the same artifact path.
+    let adapter_installed = selection.as_ref().is_some_and(|selection| {
+        selection
+            .resolve_current_artifact(layout.store_dir())
+            .is_ok()
+            && store::installed_for(layout.store_dir(), selection.record()).is_ok()
+    });
     let mut out = InfoOutput {
         input_path: bundle.input_path.display().to_string(),
         libapp_path: bundle.libapp_path.display().to_string(),
@@ -1092,7 +1092,6 @@ pub fn run_info(
 
     let provider = provider_report(&loaded, &bundle, adapter_backend);
     let model = &loaded.model;
-    out.adapter_installed = adapter_installed;
     out.resolved_backend = Some(provider.resolved_backend.clone());
     out.backend_fallback_reason = provider.backend_fallback_reason.clone();
     out.producer_id = Some(provider.producer_id.clone());

@@ -373,6 +373,43 @@ fn recover_or_refuse(
     load_core_fallback(bundle, reason, Some(detail), record)
 }
 
+/// Install the adapter `record` authorizes when the store lacks it.
+///
+/// This reads only the package's own files, never the network. Returns why the
+/// install could not be made when that is a fact about this host, such as a
+/// read-only store: the run then continues as it would without the attempt.
+/// Package bytes the record does not authorize are an error, as a broken
+/// registry is.
+fn install_if_needed(layout: &Layout, record: &CompatibilityRecord) -> Result<Option<String>> {
+    if !store::needs_install(layout.store_dir(), record) {
+        return Ok(None);
+    }
+    match store::install_record(layout, record, None) {
+        Ok(installation) => {
+            if !installation.idempotent {
+                eprintln!(
+                    "installed adapter {} for snapshot {} in {}",
+                    record.artifact.id,
+                    record.snapshot_hash,
+                    installation.store_dir.display()
+                );
+            }
+            Ok(None)
+        }
+        Err(
+            error @ (StoreError::Io(_)
+            | StoreError::Injected(_)
+            | StoreError::Source(_)
+            | StoreError::Incompatible(_)),
+        ) => Ok(Some(error.to_string())),
+        Err(error) => Err(anyhow::Error::new(error).context("automatic adapter install refused")),
+    }
+}
+
+/// Exit status of a command whose interpreter was not found, as `env` and the
+/// shell report it.
+const INTERPRETER_NOT_FOUND: i32 = 127;
+
 /// Decide what produces the model, then produce it.
 ///
 /// The order is the contract. The identity gate runs before the registry is
@@ -436,10 +473,22 @@ fn load_program(
             ),
         ));
     }
+    let install_failure = install_if_needed(layout, selection.record())?;
+    let explain = |detail: String| match &install_failure {
+        Some(failure) => format!("{detail}; automatic install failed: {failure}"),
+        None => detail,
+    };
     let artifact = match selection.resolve_current_artifact(layout.store_dir()) {
         Ok(artifact) => artifact,
         Err(error) => {
-            return recover_or_refuse(bundle, backend, error, Some(selection.record().clone()))
+            let error = match error {
+                RegistryError::ArtifactAbsent(detail) => {
+                    RegistryError::ArtifactAbsent(explain(detail))
+                }
+                RegistryError::Artifact(detail) => RegistryError::Artifact(explain(detail)),
+                other => other,
+            };
+            return recover_or_refuse(bundle, backend, error, Some(selection.record().clone()));
         }
     };
     // Resolving the artifact answers "is there a file where this record says",
@@ -455,6 +504,7 @@ fn load_program(
         // A ledger that claims nothing is an absent install, which is a fact
         // about this host and recoverable. A ledger that contradicts the record
         // is a broken installation, which stays loud.
+        let detail = explain(detail);
         let error = match state {
             EntryState::Unavailable | EntryState::Missing => RegistryError::ArtifactAbsent(detail),
             EntryState::Verified | EntryState::Corrupt | EntryState::Incompatible => {
@@ -534,13 +584,22 @@ fn load_program(
     ) {
         Ok(run) => run,
         // Nothing looked at the snapshot, so this is the not-installed case one
-        // level down: the adapter is here and the tools it drives are not.
-        Err(HostError::AdapterFailed {
-            code: AdapterErrorCode::BackendUnavailable,
-            message,
-            containment,
-            ..
-        }) if backend == AdapterBackend::Auto => {
+        // level down: the adapter is here and the tools it drives, or the
+        // interpreter it is written for, are not.
+        Err(
+            HostError::AdapterFailed {
+                code: AdapterErrorCode::BackendUnavailable,
+                message,
+                containment,
+                ..
+            }
+            | HostError::NoResult {
+                exit_code: INTERPRETER_NOT_FOUND,
+                stderr: message,
+                containment,
+                ..
+            },
+        ) if backend == AdapterBackend::Auto => {
             bundle.dart_profile = None;
             return Ok(LoadedProgram {
                 adapter_exec: Some(artifact),
@@ -548,7 +607,7 @@ fn load_program(
                 ..load_core_fallback(
                     bundle,
                     CoreFallbackReason::AdapterBackendUnavailable,
-                    Some(message.replace('\n', " ")),
+                    Some(message.trim_end().replace('\n', " ")),
                     Some(selection.record().clone()),
                 )?
             });

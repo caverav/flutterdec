@@ -31,10 +31,9 @@ never executed.
 
 Typical flow:
   1. flutterdec info <APK>                    inspect the target
-  2. flutterdec adapter install --dart-hash <HASH>  install the matching adapter
-  3. flutterdec decompile <APK> -o <DIR>      recover pseudocode
-  4. flutterdec functions <DIR> --name <TEXT> find a recovered function
-  5. flutterdec show <DIR> id:<N>             read it")]
+  2. flutterdec decompile <APK> -o <DIR>      recover pseudocode
+  3. flutterdec functions <DIR> --name <TEXT> find a recovered function
+  4. flutterdec show <DIR> id:<N>             read it")]
 #[command(after_help = "\
 Examples:
   flutterdec info ./sample.apk --json
@@ -219,9 +218,10 @@ further within a scope."
 Which snapshot adapter backend to use.
 
 The compatibility registry decides which adapter may parse a snapshot. auto
-runs it: Serwalker, the native parser bundled with flutterdec, for every
-snapshot it is registered for, and machine-code-only recovery when no adapter
-is authorized and installed. A pinned serwalker, blutter or r2-flutter fails
+runs it, installing it from the package first when needed: Serwalker, the
+native parser bundled with flutterdec, for every snapshot it is registered for.
+It uses machine-code-only recovery when no adapter is authorized, when it
+cannot be installed, or when the tools it drives are missing. A pinned serwalker, blutter or r2-flutter fails
 instead when the authorized adapter does not serve that backend.
 
 blutter and r2-flutter run inside the reference producer, which finds them
@@ -548,7 +548,8 @@ struct MapSymbolsCmd {
 
 #[derive(Subcommand, Debug)]
 enum AdapterSubcommand {
-    /// Install the adapter a compatibility record authorizes for a snapshot hash
+    /// Install the adapter a compatibility record authorizes for a snapshot hash,
+    /// which info, decompile and diff otherwise do on first use
     Install(AdapterInstallCmd),
     /// Report the verified state of every authorized adapter
     List(AdapterListCmd),
