@@ -175,7 +175,6 @@ fn format_quality_gate_failure_message(
     report: &QualityReport,
     opt: &DecompileOptions,
     input_path: &Path,
-    resolved_backend: Option<AdapterBackend>,
     core_fallback: Option<CoreFallbackReason>,
     symbol_quality_counts: &SymbolQualityCounts,
 ) -> String {
@@ -207,9 +206,7 @@ fn format_quality_gate_failure_message(
         // core-recovered list is prologue guesses. Saying which fallback ran is
         // the difference between "your snapshot decompiles badly" and "nothing
         // parsed your snapshot".
-        notes.push(format!("no adapter ran ({}): {}", reason, reason.detail()));
-    } else if resolved_backend == Some(AdapterBackend::Internal) {
-        notes.push("resolved backend is internal; see model capabilities for recovered metadata".to_string());
+        notes.push(format!("no adapter model ({}): {}", reason, reason.detail()));
     }
     if symbol_quality_counts.placeholder > 0
         && symbol_quality_counts.exact == 0
@@ -2359,7 +2356,6 @@ pub fn run_decompile(
             &report,
             opt,
             input_path,
-            Some(resolved_backend),
             core_fallback,
             &symbol_quality_counts,
         );

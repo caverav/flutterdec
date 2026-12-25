@@ -318,7 +318,7 @@ fn an_exact_snapshot_runs_the_authorized_adapter_and_reports_the_binding() {
     let provider = json(&info)["provider"].clone();
     assert_eq!(provider["adapter_executed"], Value::Bool(true));
     assert_eq!(provider["core_fallback_reason"], Value::Null);
-    assert_eq!(provider["resolved_backend"], text("internal"));
+    assert_eq!(provider["resolved_backend"], text("blutter"));
     assert_eq!(provider["requested_backend"], text("auto"));
     assert_eq!(provider["backend_mismatch"], Value::Bool(false));
     assert_eq!(provider["registry_record_present"], Value::Bool(true));

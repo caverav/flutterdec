@@ -111,8 +111,7 @@ pub struct CompatibilityRecord {
     /// The host refuses a pinned backend the record does not list before it
     /// spawns anything, so `--adapter-backend serwalker` cannot be handed to a
     /// producer that only knows Blutter and r2flutter. Under `auto` it refuses
-    /// a result that resolved anything else, except the producer's own
-    /// `internal` scan.
+    /// a result that resolved anything else.
     pub backends: Vec<String>,
     pub profile: ProfileReference,
     pub artifact: ArtifactReference,

@@ -34,7 +34,8 @@ pub const PROFILE_PATH: &str = "in/profile.json";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BackendId {
-    /// Heuristic recovery. No exact names or real pool.
+    /// Core's own machine-code recovery. No record can list it, so no adapter
+    /// may answer with it.
     Internal,
     Serwalker,
     Blutter,
@@ -223,6 +224,9 @@ pub enum AdapterErrorCode {
     UnsupportedModelVersion,
     /// The adapter has no parser for this snapshot identity.
     UnsupportedSnapshot,
+    /// No tool that could serve the requested backend is installed, so nothing
+    /// looked at the snapshot. A tool that ran and failed is `ParseFailed`.
+    BackendUnavailable,
     /// A declared input handle was not readable.
     InputMissing,
     /// An input's bytes did not match its declared digest or size.

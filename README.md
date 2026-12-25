@@ -320,7 +320,8 @@ fixture, both ARM64 with compressed pointers. Install it once per hash with `ada
 `--adapter-backend auto` (the default) runs it.
 
 `auto` runs whichever adapter the compatibility record for the snapshot authorizes, or permits
-machine-code-only recovery when no adapter is authorized and installed.
+machine-code-only recovery when no adapter is authorized and installed, or when none of the external
+tools it drives is installed or configured.
 `--adapter-backend internal` always requests that recovery directly: it never runs Serwalker,
 loads a parsing profile, or requires an adapter installation.
 `--adapter-backend serwalker`, `blutter`, and `r2-flutter` pin a parser choice. Each record lists the
@@ -365,19 +366,20 @@ that parses Dart AOT snapshots directly. It needs radare2 available at build tim
 
 ### Fallbacks and core recovery
 
-When nothing is authorized to parse a snapshot, the run does not end. Core recovers ARM64 code
-candidates from the instruction bytes, marks every one of them `heuristic` and unnamed, and leaves
+When nothing can parse a snapshot, the run does not end. Core recovers ARM64 code candidates
+from the instruction bytes, marks every one of them `heuristic` and unnamed, and leaves
 libraries, classes, function names, the original entry function, and the `ObjectPool` unavailable
 with a diagnostic for each. `core_fallback_reason` says which condition caused it
 (`internal_requested`, `identity_rejected`, `no_compatibility_record`,
-`compatibility_unsupported`, or `adapter_not_installed`). See
+`compatibility_unsupported`, `adapter_not_installed`, or `adapter_backend_unavailable`). See
 [Core recovery](docs/cli-reference.md#core-recovery) for the full table.
 
 Two things are *not* fallback conditions and stop the command instead: integrity failures of the
 installation (a malformed registry, an ambiguous record, an artifact that fails its digest or
-profile check), and an adapter that was authorized, ran, and then failed. A pinned external
-backend is refused by name rather than answered by core recovery: requesting `serwalker`,
-`blutter`, or `r2-flutter` does not authorize substitution with instruction scanning.
+profile check), and an adapter that was authorized, ran, and then failed for any reason other than
+`backend_unavailable` under `auto`. A pinned external backend is refused by name rather than answered by core
+recovery: requesting `serwalker`, `blutter`, or `r2-flutter` does not authorize substitution with
+instruction scanning.
 
 ## Common tasks
 
@@ -572,7 +574,7 @@ Names come from the adapter. Check `report.json.adapter_selection.resolved_backe
 - `r2flutter`: exact names from the AOT instruction table
 - `blutter`: heuristic names scraped from Blutter's rendered source
 - `serwalker`: names read from the snapshot, and stub names derived from class names and ObjectStore fields; code with neither has no name
-- core recovery or the external producer's instruction-scanning backend: names are unavailable
+- `internal` (core recovery): names are unavailable
 
 Check `provider.adapter_executed`, `core_fallback_reason`, `producer_id`, and the model capabilities
 to distinguish an authorized parser from heuristic recovery. `builtin_parser` remains null.

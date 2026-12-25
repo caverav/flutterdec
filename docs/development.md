@@ -21,8 +21,8 @@ export FLUTTERDEC_R2FLUTTER_BIN="$PWD/bin/r2flutter"
 ```
 
 It is the only backend that yields exact function names and a real `ObjectPool` index
-space, so it is worth having when working on the semantic/naming passes; the internal
-adapter cannot exercise them.
+space, so it is worth having when working on the semantic/naming passes; core recovery
+(`internal`) cannot exercise them.
 
 Common commands:
 

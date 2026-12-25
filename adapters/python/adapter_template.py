@@ -6,8 +6,8 @@ and writes a ProgramModel v5 plus a protocol v1 result. There is no v2-v4 path.
 
 The rule every backend here follows is that an unrecovered fact is absent, not
 invented. A function whose name was not recovered has no name; a class whose
-library was not recovered has no library; a producer that carved strings out of
-the data image says its pool indexes are ordinal and its index space is
+library was not recovered has no library; a producer that read pool strings out
+of a text dump says its pool indexes are ordinal and its index space is
 unavailable, rather than handing the host positions that look like `ObjectPool`
 entries. Every domain that came back empty carries a diagnostic saying so, so
 "nothing was there" and "we did not look" stay distinguishable.
@@ -16,13 +16,11 @@ from __future__ import annotations
 
 import argparse
 import fcntl
-import hashlib
 import json
 import os
 import re
 import shlex
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
@@ -32,9 +30,6 @@ from typing import Dict, List, Optional, Set, Tuple
 PROTOCOL_MAJOR = 1
 MODEL_VERSION = 5
 
-VM_DATA = "vm_data"
-ISOLATE_DATA = "isolate_data"
-VM_INSTRUCTIONS = "vm_instructions"
 ISOLATE_INSTRUCTIONS = "isolate_instructions"
 
 DOMAINS = (
@@ -56,7 +51,7 @@ DERIVED = "derived"
 HEURISTIC = "heuristic"
 
 # Mirrors `validate::CASE_INSENSITIVE_PLACEHOLDERS` and `EXACT_LOWERCASE_PLACEHOLDERS`.
-# A carved string that is one of these is an admission of ignorance wearing a
+# A recovered string that is one of these is an admission of ignorance wearing a
 # value's clothes, and the host rejects the whole model over one of them, so
 # they are filtered at the source.
 CASE_INSENSITIVE_PLACEHOLDERS = frozenset(
@@ -103,10 +98,6 @@ def _usable_value(text: str) -> bool:
 # --------------------------------------------------------------------------
 
 
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def _load_request(path: Path) -> dict:
     try:
         request = json.loads(path.read_text(encoding="utf-8"))
@@ -131,27 +122,6 @@ def _handle(request: dict, region: str) -> dict:
         if handle.get("region") == region:
             return handle
     raise ValueError(f"request omits input region {region}")
-
-
-def _read_region(request: dict, region: str) -> bytes:
-    handle = _handle(request, region)
-    path = Path(handle["path"])
-    try:
-        data = path.read_bytes()
-    except OSError as exc:
-        raise FileNotFoundError(f"input {region} is not readable: {exc}") from exc
-    # The digest is the point of the handle: without it "the adapter read the
-    # snapshot" only means "the adapter read a file".
-    if len(data) != handle["size"]:
-        raise ValueError(
-            f"input {region} is {len(data)} bytes, request declared {handle['size']}"
-        )
-    actual = _sha256(data)
-    if actual != handle["sha256"]:
-        raise ValueError(
-            f"input {region} digest {actual} does not match declared {handle['sha256']}"
-        )
-    return data
 
 
 def _model_regions(request: dict) -> List[dict]:
@@ -292,28 +262,6 @@ def _empty_pool() -> dict:
 # --------------------------------------------------------------------------
 
 
-def _extract_strings(data: bytes, min_len: int = 5, max_items: int = 20000) -> List[str]:
-    out: List[str] = []
-    for m in re.finditer(rb"[ -~]{%d,}" % min_len, data):
-        s = m.group(0).decode("utf-8", errors="ignore")
-        if len(s) > 220:
-            continue
-        if not _usable_value(s):
-            continue
-        out.append(s)
-        if len(out) >= max_items:
-            break
-
-    seen: Set[str] = set()
-    uniq: List[str] = []
-    for s in out:
-        if s in seen:
-            continue
-        seen.add(s)
-        uniq.append(s)
-    return uniq
-
-
 def _library_uris(strings: List[str]) -> List[str]:
     """Library URIs that appear as strings in the image.
 
@@ -374,149 +322,6 @@ def _sanitize_class_name(raw: str) -> Optional[str]:
     if not t or _is_placeholder(t):
         return None
     return t
-
-
-# --------------------------------------------------------------------------
-# internal backend: string carving plus prologue scanning
-# --------------------------------------------------------------------------
-
-
-def _decode_bl_target(pc: int, word: int) -> Optional[int]:
-    if ((word >> 26) & 0x3F) != 0b100101:
-        return None
-    imm26 = word & 0x03FFFFFF
-    if imm26 & (1 << 25):
-        imm26 -= 1 << 26
-    return pc + (imm26 << 2)
-
-
-def _is_frame_prologue(word: int) -> bool:
-    rt = word & 0x1F
-    rn = (word >> 5) & 0x1F
-    rt2 = (word >> 10) & 0x1F
-    is_store_pair = ((word >> 30) & 0x3) == 0b10
-    return is_store_pair and rt == 29 and rt2 == 30 and rn == 31
-
-
-def _recover_code_ranges(instr: bytes, base_va: int) -> List[dict]:
-    """Code ranges from frame prologues and call targets.
-
-    Every range here is a guess about where a function begins, so each one is
-    `heuristic` and none of them carries a name: there is no name evidence in a
-    prologue, and `sub_1234` was never one.
-    """
-    starts: Set[int] = set()
-    if base_va:
-        starts.add(base_va)
-
-    instr_len = len(instr)
-    hi = base_va + instr_len
-
-    prologues: Set[int] = set()
-    call_target_counts: Dict[int, int] = {}
-    for off in range(0, max(0, instr_len - 3), 4):
-        word = struct.unpack_from("<I", instr, off)[0]
-        pc = base_va + off
-        tgt = _decode_bl_target(pc, word)
-        if tgt is not None and base_va <= tgt < hi and (tgt - base_va) % 4 == 0:
-            call_target_counts[tgt] = call_target_counts.get(tgt, 0) + 1
-        if _is_frame_prologue(word):
-            prologues.add(base_va + off)
-
-    starts.update(prologues)
-    for tgt, count in call_target_counts.items():
-        if tgt in prologues or count >= 2:
-            starts.add(tgt)
-
-    sorted_starts = sorted(s for s in starts if base_va <= s < hi)
-    out: List[dict] = []
-    for i, start in enumerate(sorted_starts):
-        nxt = sorted_starts[i + 1] if i + 1 < len(sorted_starts) else hi
-        size = min(nxt - start, 0x8000)
-        if size <= 0:
-            continue
-        out.append(
-            {
-                "id": len(out),
-                "name": None,
-                "owner": None,
-                "code": {"start_va": int(start), "size": int(size)},
-                "code_section_va": int(base_va),
-                "provenance": HEURISTIC,
-            }
-        )
-    return out
-
-
-def _build_internal_model(request: dict) -> dict:
-    vm_data = _read_region(request, VM_DATA)
-    iso_data = _read_region(request, ISOLATE_DATA)
-    iso_instr = _read_region(request, ISOLATE_INSTRUCTIONS)
-    iso_va = _region_va(request, ISOLATE_INSTRUCTIONS)
-
-    strings = _extract_strings(vm_data + iso_data)
-    uris = _library_uris(strings)
-    functions = _recover_code_ranges(iso_instr, iso_va)
-    entries = [
-        {
-            "index": i,
-            "kind": "string",
-            "value": s,
-            "target_va": None,
-            "provenance": HEURISTIC,
-            "confidence": None,
-        }
-        for i, s in enumerate(strings)
-    ]
-
-    capabilities = {
-        "libraries": PARTIAL if uris else UNAVAILABLE,
-        "classes": UNAVAILABLE,
-        "class_relationships": UNAVAILABLE,
-        "functions": PARTIAL if functions else UNAVAILABLE,
-        "function_names": UNAVAILABLE,
-        "object_pool": PARTIAL if entries else UNAVAILABLE,
-        "pool_index_space": UNAVAILABLE,
-    }
-    diagnostics = [
-        _diagnostic(
-            "domain_not_recovered",
-            "this backend does not deserialize the snapshot, so no class table is reachable",
-            subject="classes",
-        ),
-        _diagnostic(
-            "domain_not_recovered",
-            "no function names are recoverable from instruction bytes alone",
-            subject="function_names",
-        ),
-        _diagnostic(
-            "domain_not_recovered",
-            "entries are carved strings in carve order, so no ObjectPool index space was established",
-            subject="pool_index_space",
-        ),
-    ]
-    if functions:
-        diagnostics.insert(
-            0,
-            _diagnostic(
-                "domain_heuristic_only",
-                "code ranges come from frame-prologue and call-target scanning, not from a snapshot parser",
-                subject="functions",
-            ),
-        )
-
-    return _build_model(
-        request,
-        capabilities,
-        libraries=[
-            {"id": i, "uri": uri, "display_name": None, "provenance": HEURISTIC}
-            for i, uri in enumerate(uris)
-        ],
-        classes=[],
-        functions=functions,
-        object_pool=_ordinal_pool(entries),
-        diagnostics=diagnostics,
-    )
 
 
 # --------------------------------------------------------------------------
@@ -939,7 +744,7 @@ def _r2flutter_json(runner: List[str], target: str, flag: str):
             timeout=_r2flutter_timeout(),
         )
     except OSError as exc:
-        raise BackendUnavailable(f"could not launch r2flutter ({' '.join(runner)}): {exc}") from exc
+        raise BackendFailed(f"could not launch r2flutter ({' '.join(runner)}): {exc}") from exc
     except subprocess.TimeoutExpired as exc:
         raise BackendFailed(f"r2flutter {flag} timed out after {exc.timeout}s") from exc
     if proc.returncode != 0:
@@ -1219,12 +1024,11 @@ def _build_r2flutter_model(request: dict, input_path: Optional[str],
 # entrypoint
 # --------------------------------------------------------------------------
 
-BACKEND_ORDER = ("r2flutter", "blutter", "internal")
+BACKEND_ORDER = ("r2flutter", "blutter")
 
 BUILDERS = {
     "r2flutter": _build_r2flutter_model,
     "blutter": _build_blutter_model,
-    "internal": lambda request, _input_path, _libapp_path: _build_internal_model(request),
 }
 
 
@@ -1272,13 +1076,14 @@ def entrypoint() -> int:
 
     fallback_reason: Optional[str] = None
     notes: List[dict] = []
-    last_error: Optional[Tuple[str, str]] = None
+    errors: List[str] = []
+    error_code = "backend_unavailable"
 
     for name in order:
         try:
             model = _run_backend(name, request, args.input_path, args.libapp_path)
         except BackendUnavailable as exc:
-            last_error = ("unsupported_snapshot", f"{name}: {exc}")
+            errors.append(f"{name}: {exc}")
             if requested == "auto" and fallback_reason is None:
                 fallback_reason = "backend_unavailable"
             notes.append(
@@ -1287,7 +1092,8 @@ def entrypoint() -> int:
             )
             continue
         except (BackendFailed, FileNotFoundError, ValueError, OSError) as exc:
-            last_error = ("parse_failed", f"{name}: {exc}")
+            errors.append(f"{name}: {exc}")
+            error_code = "parse_failed"
             if requested == "auto" and fallback_reason is None:
                 fallback_reason = "backend_failed"
             notes.append(
@@ -1316,8 +1122,8 @@ def entrypoint() -> int:
         )
         return 0
 
-    code, message = last_error or ("internal", "no backend ran")
-    _write_result(result_path, "failed", error={"code": code, "message": message},
+    _write_result(result_path, "failed",
+                  error={"code": error_code, "message": "; ".join(errors)},
                   diagnostics=notes)
     return 1
 

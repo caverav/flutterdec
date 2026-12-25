@@ -290,6 +290,7 @@ pub enum HostError {
         status: AdapterStatus,
         code: protocol::AdapterErrorCode,
         message: String,
+        containment: Box<ContainmentReport>,
     },
     /// The model contradicts a fact the host established before the run.
     ModelRejected(String),
@@ -455,6 +456,7 @@ impl fmt::Display for HostError {
                 status,
                 code,
                 message,
+                ..
             } => write!(
                 f,
                 "adapter reported {status:?} ({code:?}): {message}"
@@ -1221,16 +1223,12 @@ pub fn run_adapter(exec_path: &Path, input: &AdapterInput<'_>) -> Result<Adapter
         .validate_against(&request)
         .map_err(|err| HostError::ResultMismatch(err.to_string()))?;
     // `auto` lets the producer pick, but only among what the record authorizes.
-    // A pinned backend was already checked against the record before spawn, and
-    // `internal` is the producer's own machine-code scan, which every record
-    // permits.
     if let Some(resolved) = result.resolved_backend {
         let record = input.authorization.record;
-        if resolved != BackendId::Internal
-            && !record
-                .backends
-                .iter()
-                .any(|served| served == resolved.as_str())
+        if !record
+            .backends
+            .iter()
+            .any(|served| served == resolved.as_str())
         {
             return Err(HostError::ResultMismatch(format!(
                 "the adapter resolved backend {resolved}, which the record for {} does not serve ({})",
@@ -1249,6 +1247,7 @@ pub fn run_adapter(exec_path: &Path, input: &AdapterInput<'_>) -> Result<Adapter
             status: result.status,
             code: error.code,
             message: excerpt(error.message.as_bytes()),
+            containment: Box::new(containment),
         });
     }
 

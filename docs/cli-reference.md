@@ -331,9 +331,9 @@ a profile or registry, deserializes snapshot objects, or executes Serwalker. It 
 separate, installed Serwalker executable; its exact registry record pins the artifact,
 profile and input identity. See [Serwalker adapter setup](serwalker-adapter.md).
 
-When nothing is authorized to parse a snapshot, no adapter is executed and core
-recovers what it can from the instruction bytes. `core_fallback_reason` says
-which of these it was:
+When nothing can parse a snapshot, core recovers what it can from the instruction
+bytes. `core_fallback_reason` says which of these it was. An adapter ran only in the
+last one, which reports `adapter_executed: true`:
 
 | reason | meaning |
 | --- | --- |
@@ -342,6 +342,7 @@ which of these it was:
 | `no_compatibility_record` | the identity is exact and no record covers it |
 | `compatibility_unsupported` | a record exists for the hash but not for this target or feature tuple |
 | `adapter_not_installed` | a record authorizes an artifact and none is installed |
+| `adapter_backend_unavailable` | the authorized adapter ran under `auto` and none of the tools it drives is installed or configured |
 
 What core recovery produces: ARM64 code candidates from frame prologues and
 call targets, every one of them `heuristic` and unnamed. What it
@@ -354,7 +355,7 @@ a record that fails its own invariants, a profile that does not verify, and an
 artifact whose bytes are not the ones the registry authorized are *not* fallback
 conditions. They are integrity failures of the
 installation and they stop the command. So does an adapter that was authorized,
-spawned, and then failed.
+spawned, and then failed for any reason but the last one in the table.
 
 `--adapter-backend serwalker`, `--adapter-backend blutter`, and
 `--adapter-backend r2-flutter` are refused rather than answered by core recovery when
@@ -363,7 +364,8 @@ list does not name the pinned backend: Serwalker records serve `serwalker`, and 
 reference producer's records serve `blutter` and `r2flutter`. The refusal is decided
 before any artifact is resolved or spawned and reports `compatibility_unsupported`.
 A started parser that fails is also an error, including under `auto`; a parsing
-failure is not an unsupported-identity fallback.
+failure is not an unsupported-identity fallback. Pinning `blutter` or `r2-flutter`
+without the tool installed fails too, as `adapter_reported_failure`.
 
 ## Error categories
 

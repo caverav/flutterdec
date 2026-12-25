@@ -31,9 +31,6 @@ use tempfile::TempDir;
 const VM_INSTR_VA: u64 = 0x1000;
 const ISO_INSTR_VA: u64 = 0x2000;
 
-/// `stp x29, x30, [sp, #-16]!` then `ret`: the frame prologue the internal
-/// backend scans for, followed by something to end on.
-const PROLOGUE: [u8; 4] = 0xA9BF_7BFDu32.to_le_bytes();
 const RET: [u8; 4] = 0xD65F_03C0u32.to_le_bytes();
 
 fn repo_root() -> PathBuf {
@@ -41,24 +38,6 @@ fn repo_root() -> PathBuf {
         .join("../..")
         .canonicalize()
         .expect("canonicalize repo root")
-}
-
-/// The real producer, published as the artifact a registry record authorizes.
-fn install(identity: &SnapshotIdentity) -> support::Authorized {
-    install_named(identity, None)
-}
-
-/// Install under an arbitrary adapter file name.
-///
-/// Used to prove that a deliberately misleading filename changes nothing: the
-/// resolved backend comes from the protocol result, not from the path, and the
-/// record authorizes the path rather than the path authorizing itself.
-fn install_named(identity: &SnapshotIdentity, file_name: Option<&str>) -> support::Authorized {
-    support::Authorized::install_named(
-        &repo_root().join("adapters/python/adapter_template.py"),
-        identity,
-        file_name,
-    )
 }
 
 /// Install a producer that cannot discover any external backend.
@@ -106,7 +85,7 @@ struct Snapshot {
     isolate_instr: Vec<u8>,
 }
 
-/// Bytes with no printable runs and no ARM64 prologues: nothing to recover.
+/// Regions of the right shape that no backend here reads.
 fn empty_snapshot() -> Snapshot {
     Snapshot {
         vm_data: vec![0u8; 64],
@@ -237,30 +216,24 @@ fn assert_unavailable_domains_are_explained(model: &ProgramModel) {
 }
 
 #[test]
-fn a_snapshot_with_nothing_in_it_yields_unavailable_domains_and_no_invented_records() {
+fn a_domain_the_backend_does_not_find_is_unavailable_and_not_invented() {
     let identity = support::identity();
-    let installed = install(&identity);
-    let run = run(
-        &installed,
-        &identity,
-        &empty_snapshot(),
-        RequestedBackend::Fixed(BackendId::Internal),
-    )
-    .expect("internal backend runs on an empty snapshot");
+    let (installed, _dir, target) = install_with_fake_r2flutter(&identity, "[]", None);
+    let run = run_r2flutter(&installed, &identity, &empty_snapshot(), &target)
+        .expect("the r2flutter backend runs against the fake");
 
-    assert_eq!(run.resolved_backend, BackendId::Internal);
+    assert_eq!(run.resolved_backend, BackendId::R2Flutter);
     assert_eq!(run.fallback_reason, None);
 
     let model = &run.model;
     assert_no_fabrications(model);
     assert_unavailable_domains_are_explained(model);
 
-    // No library URI in the data image means no libraries, not one library named
-    // after an app that may not exist.
+    // No library URI means no libraries, not one library named after an app that
+    // may not exist.
     assert!(model.libraries.is_empty());
     assert_eq!(model.capabilities.libraries, CapabilityLevel::Unavailable);
 
-    // This backend does not deserialize the snapshot, so it has no class table.
     assert!(model.classes.is_empty());
     assert_eq!(model.capabilities.classes, CapabilityLevel::Unavailable);
     assert_eq!(
@@ -268,14 +241,7 @@ fn a_snapshot_with_nothing_in_it_yields_unavailable_domains_and_no_invented_reco
         CapabilityLevel::Unavailable
     );
 
-    // Names are never recoverable from instruction bytes alone.
-    assert_eq!(
-        model.capabilities.function_names,
-        CapabilityLevel::Unavailable
-    );
-    assert!(model.functions.iter().all(|f| f.name.is_none()));
-
-    // Carved strings are not an ObjectPool.
+    // The fake cannot reconstruct the pool image.
     assert_eq!(model.object_pool.index_space, PoolIndexSpace::Ordinal);
     assert!(model.object_pool.geometry.is_none());
     assert_eq!(
@@ -307,127 +273,16 @@ fn the_shipped_producer_runs_under_its_own_shebang() {
         shipped.as_bytes(),
         "the published producer is not the shipped one"
     );
-    let run = run(
+    // Without a target no backend can produce a model, whether or not this
+    // machine has one. The refusal is the producer's own, so it ran.
+    let err = run(
         &installed,
         &identity,
         &empty_snapshot(),
-        RequestedBackend::Fixed(BackendId::Internal),
+        RequestedBackend::Fixed(BackendId::R2Flutter),
     )
-    .expect("the shipped producer runs under its own shebang");
-    assert_eq!(run.resolved_backend, BackendId::Internal);
-}
-
-#[test]
-fn heuristic_code_ranges_are_labelled_heuristic_and_stay_unnamed() {
-    let identity = support::identity();
-    let installed = install(&identity);
-    let mut snapshot = empty_snapshot();
-    // Three prologues in the isolate instruction image, so the scanner has
-    // something to find and the domain comes back partial rather than empty.
-    snapshot.isolate_instr = [
-        PROLOGUE.as_slice(),
-        RET.as_slice(),
-        PROLOGUE.as_slice(),
-        RET.as_slice(),
-        PROLOGUE.as_slice(),
-        RET.as_slice(),
-    ]
-    .concat();
-
-    let run = run(
-        &installed,
-        &identity,
-        &snapshot,
-        RequestedBackend::Fixed(BackendId::Internal),
-    )
-    .expect("internal backend runs");
-    let model = &run.model;
-    assert_no_fabrications(model);
-    assert_unavailable_domains_are_explained(model);
-
-    assert!(
-        !model.functions.is_empty(),
-        "prologue scanning should recover code ranges"
-    );
-    assert_eq!(model.capabilities.functions, CapabilityLevel::Partial);
-    for function in &model.functions {
-        let code = model.code(function.code_id).expect("function code body");
-        assert_eq!(
-            code.provenance,
-            Provenance::Heuristic,
-            "a prologue guess is not an exact fact"
-        );
-        assert!(function.name.is_none());
-        assert!(function.owner.is_none());
-        assert_eq!(code.code_section_va, ISO_INSTR_VA);
-        assert!(code.range.size > 0);
-    }
-    assert!(
-        model
-            .diagnostics
-            .iter()
-            .any(|d| d.subject.as_deref() == Some("functions")),
-        "a heuristic-only domain has to say so: {:?}",
-        model.diagnostics
-    );
-}
-
-#[test]
-fn carved_strings_become_ordinal_pool_entries_never_hardware_ones() {
-    let identity = support::identity();
-    let installed = install(&identity);
-    let mut snapshot = empty_snapshot();
-    snapshot.isolate_data = b"package:sample/widgets/home.dart\0onPressed\0Scaffold\0".to_vec();
-
-    let run = run(
-        &installed,
-        &identity,
-        &snapshot,
-        RequestedBackend::Fixed(BackendId::Internal),
-    )
-    .expect("internal backend runs");
-    let model = &run.model;
-    assert_no_fabrications(model);
-    assert_unavailable_domains_are_explained(model);
-
-    // The carved URI becomes a library, but a heuristic one: it is a string that
-    // looks like a URI, not an entry read out of a library table.
-    assert_eq!(
-        model
-            .libraries
-            .iter()
-            .map(|l| l.uri.as_str())
-            .collect::<Vec<_>>(),
-        vec!["package:sample/widgets/home.dart"]
-    );
-    assert!(model
-        .libraries
-        .iter()
-        .all(|l| l.provenance == Provenance::Heuristic));
-    assert_eq!(model.capabilities.libraries, CapabilityLevel::Partial);
-
-    assert!(!model.object_pool.entries.is_empty());
-    assert_eq!(model.object_pool.index_space, PoolIndexSpace::Ordinal);
-    assert_eq!(
-        model.capabilities.pool_index_space,
-        CapabilityLevel::Unavailable
-    );
-    for entry in &model.object_pool.entries {
-        assert_eq!(entry.provenance, Provenance::Heuristic);
-        assert_eq!(entry.confidence, None);
-        assert_eq!(entry.target_va, None);
-    }
-    // Ascending, unique indexes: the host rejects anything else.
-    let indexes = model
-        .object_pool
-        .entries
-        .iter()
-        .map(|e| e.index)
-        .collect::<Vec<_>>();
-    let mut sorted = indexes.clone();
-    sorted.sort_unstable();
-    sorted.dedup();
-    assert_eq!(indexes, sorted);
+    .expect_err("there is no target to point r2flutter at");
+    assert!(err.contains("adapter reported"), "{err}");
 }
 
 #[test]
@@ -442,7 +297,7 @@ fn a_pinned_backend_that_cannot_run_fails_instead_of_falling_back() {
         &empty_snapshot(),
         RequestedBackend::Fixed(BackendId::R2Flutter),
     )
-    .expect_err("a pinned r2flutter run must not fall back to internal");
+    .expect_err("a pinned r2flutter run must not fall back");
     assert!(
         err.contains("r2flutter"),
         "the failure should name the backend that could not run: {err}"
@@ -450,22 +305,47 @@ fn a_pinned_backend_that_cannot_run_fails_instead_of_falling_back() {
 }
 
 #[test]
-fn auto_falls_back_to_internal_and_says_why() {
+fn auto_with_no_backend_installed_says_so_and_names_each_one() {
     let identity = support::identity();
     let installed = install_without_external_backends(&identity);
-    let run = run(
+    let err = run(
         &installed,
         &identity,
         &empty_snapshot(),
         RequestedBackend::Auto,
     )
-    .expect("auto reaches the internal backend");
+    .expect_err("there is no backend to run");
 
-    assert_eq!(run.resolved_backend, BackendId::Internal);
+    assert!(err.contains("BackendUnavailable"), "{err}");
     assert!(
-        run.fallback_reason.is_some(),
-        "auto that did not get its first choice has to say why"
+        err.contains("r2flutter: ") && err.contains("blutter: "),
+        "{err}"
     );
+}
+
+/// The host answers "nothing is installed" with its own recovery, so a backend
+/// that is there and fails must not be reported as that.
+#[test]
+fn a_backend_that_is_there_and_fails_is_not_reported_as_missing() {
+    let identity = support::identity();
+    let (installed, dir, target) = install_with_fake_r2flutter(&identity, "[]", None);
+    // No target, so the fake r2flutter is there and cannot be run.
+    let err = run(
+        &installed,
+        &identity,
+        &empty_snapshot(),
+        RequestedBackend::Auto,
+    )
+    .expect_err("no backend can run without a target");
+
+    assert!(err.contains("ParseFailed"), "{err}");
+    assert!(err.contains("r2flutter: "), "{err}");
+
+    fs::remove_file(dir.path().join("fake_r2flutter")).expect("remove the fake");
+    let err = run_r2flutter(&installed, &identity, &empty_snapshot(), &target)
+        .expect_err("the configured r2flutter does not exist");
+    assert!(err.contains("ParseFailed"), "{err}");
+    assert!(err.contains("could not launch r2flutter"), "{err}");
 }
 
 /// The resolved backend is a typed field on the protocol result. A filename that
@@ -474,22 +354,16 @@ fn auto_falls_back_to_internal_and_says_why() {
 fn a_misleading_adapter_filename_cannot_change_the_resolved_backend() {
     let identity = support::identity();
     for name in [
-        "r2flutter_serwalker_adapter",
         "blutter_bridge_model_v1",
-        "internal_but_actually_r2flutter",
+        "internal_adapter",
         "snapshot_serwalker",
     ] {
-        let installed = install_named(&identity, Some(name));
-        let run = run(
-            &installed,
-            &identity,
-            &empty_snapshot(),
-            RequestedBackend::Fixed(BackendId::Internal),
-        )
-        .expect("internal backend runs");
+        let (installed, _dir, target) = install_with_fake_r2flutter(&identity, "[]", Some(name));
+        let run = run_r2flutter(&installed, &identity, &empty_snapshot(), &target)
+            .expect("the r2flutter backend runs against the fake");
         assert_eq!(
             run.resolved_backend,
-            BackendId::Internal,
+            BackendId::R2Flutter,
             "adapter file named {name} changed the resolved backend"
         );
         assert_eq!(
@@ -540,7 +414,7 @@ pathlib.Path(args.result).write_text(json.dumps({
     "status": "ok",
     "model": request["output"],
     "error": None,
-    "resolved_backend": "internal",
+    "resolved_backend": "blutter",
     "fallback_reason": None,
     "diagnostics": []
 }))
@@ -556,7 +430,7 @@ pathlib.Path(args.result).write_text(json.dumps({
         &installed,
         &identity,
         &empty_snapshot(),
-        RequestedBackend::Fixed(BackendId::Internal),
+        RequestedBackend::Fixed(BackendId::Blutter),
     )
     .expect_err("a v3 document is not a v5 model");
     assert!(
@@ -654,23 +528,33 @@ asm.mkdir(parents=True, exist_ok=True)
     let input = root.join("app.apk");
     fs::write(&input, b"dummy").expect("write dummy input");
 
-    let run = run_adapter(
-        &installed.exec,
-        &AdapterInput {
-            identity: &identity,
-            authorization: installed.authorization(),
-            producer: installed.producer(),
-            compatibility: installed.binding(),
-            regions: regions(&snapshot),
-            input_path: Some(&input),
-            libapp: None,
-            requested_backend: RequestedBackend::Fixed(BackendId::Blutter),
-            limits: Limits::default(),
-        },
-    )
-    .map_err(|err| err.to_string())
-    .expect("blutter bridge runs");
+    let run = |requested_backend| {
+        run_adapter(
+            &installed.exec,
+            &AdapterInput {
+                identity: &identity,
+                authorization: installed.authorization(),
+                producer: installed.producer(),
+                compatibility: installed.binding(),
+                regions: regions(&snapshot),
+                input_path: Some(&input),
+                libapp: None,
+                requested_backend,
+                limits: Limits::default(),
+            },
+        )
+        .map_err(|err| err.to_string())
+        .expect("blutter bridge runs")
+    };
 
+    let auto = run(RequestedBackend::Auto);
+    assert_eq!(auto.resolved_backend, BackendId::Blutter);
+    assert!(
+        auto.fallback_reason.is_some(),
+        "auto that did not get its first choice has to say why"
+    );
+
+    let run = run(RequestedBackend::Fixed(BackendId::Blutter));
     assert_eq!(run.resolved_backend, BackendId::Blutter);
     let model = &run.model;
     assert_no_fabrications(model);
@@ -740,6 +624,7 @@ asm.mkdir(parents=True, exist_ok=True)
 fn install_with_fake_r2flutter(
     identity: &SnapshotIdentity,
     classes_json: &str,
+    file_name: Option<&str>,
 ) -> (support::Authorized, TempDir, PathBuf) {
     let dir = TempDir::new().expect("tempdir");
     let fake = dir.path().join("fake_r2flutter");
@@ -787,7 +672,8 @@ else:
 
     let target = dir.path().join("libapp.so");
     fs::write(&target, b"dummy").expect("write dummy target");
-    (support::Authorized::install(&wired, identity), dir, target)
+    let installed = support::Authorized::install_named(&wired, identity, file_name);
+    (installed, dir, target)
 }
 
 fn run_r2flutter(
@@ -826,6 +712,7 @@ fn a_structured_superclass_links_when_r2flutter_resolved_it_and_stays_null_when_
         {"name": "Widget", "super": {"ref": 12, "name": "StatefulWidget"}},
         {"name": "StatefulWidget"}
     ]"#,
+        None,
     );
     let run = run_r2flutter(&installed, &identity, &empty_snapshot(), &target)
         .expect("the r2flutter backend runs against the fake");
@@ -867,6 +754,7 @@ fn class_relationships_stay_unavailable_when_no_superclass_resolves() {
         {"name": "Child", "super": {"type_ref": 35836}},
         {"name": "Widget", "super": {"ref": 987}}
     ]"#,
+        None,
     );
     let run = run_r2flutter(&installed, &identity, &empty_snapshot(), &target)
         .expect("the r2flutter backend runs against the fake");
@@ -896,7 +784,7 @@ fn class_relationships_stay_unavailable_when_no_superclass_resolves() {
 #[test]
 fn auto_cannot_resolve_a_backend_the_record_does_not_serve() {
     let identity = support::identity();
-    let (installed, _dir, target) = install_with_fake_r2flutter(&identity, "[]");
+    let (installed, _dir, target) = install_with_fake_r2flutter(&identity, "[]", None);
     let run = |record: &flutterdec_adapter::registry::CompatibilityRecord| {
         run_adapter(
             &installed.exec,

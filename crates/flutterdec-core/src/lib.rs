@@ -8,7 +8,7 @@ use flutterdec_adapter::model::{
     ProgramModel, Provenance,
 };
 use flutterdec_adapter::primitives::Sha256Digest;
-use flutterdec_adapter::protocol::{BackendId, FallbackReason, RequestedBackend};
+use flutterdec_adapter::protocol::{AdapterErrorCode, BackendId, FallbackReason, RequestedBackend};
 use flutterdec_adapter::store::{self, EntryState, StoreEntry};
 use flutterdec_adapter::validate;
 use flutterdec_adapter::{
@@ -154,7 +154,8 @@ impl DecompileAnalysisProfile {
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 pub enum AdapterBackend {
     /// Run the adapter the registry authorizes for the snapshot, Serwalker
-    /// wherever it is registered, or machine-code-only recovery when none is.
+    /// wherever it is registered, or machine-code-only recovery when there is
+    /// none or it has no parser tool to run.
     Auto,
     /// Machine-code-only recovery. No semantic names or real ObjectPool.
     Internal,
@@ -331,8 +332,8 @@ pub struct ProviderReport {
     pub backend_mismatch: bool,
     /// Why a producer used a backend other than the one it prefers.
     pub backend_fallback_reason: Option<String>,
-    /// Why no adapter was executed at all. `Some` means zero adapter processes
-    /// existed for this input.
+    /// Why core recovered the program itself. `adapter_executed` says whether an
+    /// adapter ran before that.
     pub core_fallback_reason: Option<String>,
     /// The condition behind `core_fallback_reason`, verbatim.
     pub core_fallback_detail: Option<String>,

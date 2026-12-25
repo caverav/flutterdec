@@ -821,7 +821,7 @@ fn info_and_the_decompile_report_state_which_containment_controls_were_establish
     let report = json(&info);
     assert_eq!(
         report["resolved_backend"],
-        text("internal"),
+        text("blutter"),
         "the fixture producer did not run: {}",
         stdout(&info)
     );
