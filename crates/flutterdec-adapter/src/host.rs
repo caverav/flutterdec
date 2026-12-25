@@ -261,9 +261,10 @@ pub enum HostError {
     },
     /// The child exited nonzero without leaving a result document.
     NoResult {
-        status: String,
+        exit_code: i32,
         stdout: String,
         stderr: String,
+        containment: Box<ContainmentReport>,
     },
     /// A document the child wrote is larger than its cap.
     DocumentTooLarge {
@@ -427,12 +428,13 @@ impl fmt::Display for HostError {
                 "adapter died on signal {signal}\nstderr (bounded):\n{stderr}"
             ),
             Self::NoResult {
-                status,
+                exit_code,
                 stdout,
                 stderr,
+                ..
             } => write!(
                 f,
-                "adapter failed with status {status} and wrote no result document\nstdout (bounded):\n{stdout}\nstderr (bounded):\n{stderr}"
+                "adapter failed with exit code {exit_code} and wrote no result document\nstdout (bounded):\n{stdout}\nstderr (bounded):\n{stderr}"
             ),
             Self::DocumentTooLarge {
                 document,
@@ -1187,7 +1189,7 @@ pub fn run_adapter(exec_path: &Path, input: &AdapterInput<'_>) -> Result<Adapter
     prespawn_rendezvous()?;
     let execution = exec::run(command, &input.limits, std::sync::Arc::new(image))?;
     let containment = execution.containment;
-    match execution.completion {
+    let exit_code = match execution.completion {
         Completion::Timeout { after } => return Err(HostError::Timeout { after }),
         Completion::OutputLimit { stream, limit } => {
             return Err(HostError::OutputLimitExceeded { stream, limit })
@@ -1198,18 +1200,16 @@ pub fn run_adapter(exec_path: &Path, input: &AdapterInput<'_>) -> Result<Adapter
                 stderr: excerpt(&execution.stderr),
             })
         }
-        Completion::Exited { .. } => {}
-    }
+        Completion::Exited { code } => code,
+    };
 
     let result_path = work.join(RESULT_PATH);
     if !result_path.exists() {
         return Err(HostError::NoResult {
-            status: match execution.completion {
-                Completion::Exited { code } => format!("exit code {code}"),
-                _ => "terminated".to_string(),
-            },
+            exit_code,
             stdout: excerpt(&execution.stdout),
             stderr: excerpt(&execution.stderr),
+            containment: Box::new(containment),
         });
     }
 

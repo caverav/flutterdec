@@ -704,6 +704,17 @@ pub fn install(
         )));
     }
     let record = select_record(registry, hash, target_arch)?;
+    install_record(layout, record, source)
+}
+
+/// [`install`] for a caller that has already selected the record, such as a run
+/// that resolved it from a snapshot's full identity.
+pub fn install_record(
+    layout: &Layout,
+    record: &CompatibilityRecord,
+    source: Option<&Path>,
+) -> Result<Installation, StoreError> {
+    let hash = record.snapshot_hash.as_str();
     supported_majors(record).map_err(StoreError::Incompatible)?;
 
     let host_os = std::env::consts::OS;
@@ -787,21 +798,14 @@ pub fn install(
     // Idempotence is decided under the lock, against both the state entry and
     // the bytes on disk, so "already installed" cannot be claimed for a record
     // whose artifact was deleted or edited after the fact.
-    let existing = state.adapters.iter().position(|entry| {
-        entry.snapshot_hash == installed.snapshot_hash
-            && entry.host_os == installed.host_os
-            && entry.host_arch == installed.host_arch
-    });
-    if let Some(index) = existing {
-        if state.adapters[index] == installed && artifact_matches(&dest, &installed).is_ok() {
-            return Ok(Installation {
-                record: installed,
-                idempotent: true,
-                store_dir: layout.store_dir().to_path_buf(),
-                artifact_path: dest,
-                profile_path,
-            });
-        }
+    if state.adapters.contains(&installed) && artifact_matches(&dest, &installed).is_ok() {
+        return Ok(Installation {
+            record: installed,
+            idempotent: true,
+            store_dir: layout.store_dir().to_path_buf(),
+            artifact_path: dest,
+            profile_path,
+        });
     }
 
     injected_failure(PublishStep::Stage)?;
@@ -814,10 +818,18 @@ pub fn install(
         Err(err) => return Err(io(&format!("read {}", dest.display()), err)),
     };
     let staged_artifact = Staged::write(&dest, &bytes, ARTIFACT_MODE)?;
-    match existing {
-        Some(index) => state.adapters[index] = installed.clone(),
-        None => state.adapters.push(installed.clone()),
-    }
+    // Records can share an artifact path, so publishing here also ends any other
+    // install of different bytes at that path. Its claim would otherwise read as
+    // a file altered in place.
+    state.adapters.retain(|entry| {
+        let same_install = entry.snapshot_hash == installed.snapshot_hash
+            && entry.host_os == installed.host_os
+            && entry.host_arch == installed.host_arch;
+        let replaced =
+            entry.artifact_path == installed.artifact_path && entry.sha256 != installed.sha256;
+        !same_install && !replaced
+    });
+    state.adapters.push(installed.clone());
     state.adapters.sort_by(|left, right| {
         (&left.snapshot_hash, &left.host_os, &left.host_arch).cmp(&(
             &right.snapshot_hash,
@@ -1002,6 +1014,31 @@ pub fn installed_for(
         )
     })?;
     ledger_claim(&state, record, variant, host_os, host_arch).cloned()
+}
+
+/// Whether the store lacks the install `record` authorizes: it was never made,
+/// it was made from a record that named other bytes, or its file is gone.
+///
+/// A file whose bytes differ from what a current ledger entry claims is not on
+/// that list: an install updates both, so only corruption or tampering leaves
+/// them apart, and replacing the file would hide it. A ledger that cannot be
+/// read counts as lacking the install, so that [`install_record`] says why.
+pub fn needs_install(store_dir: &Path, record: &CompatibilityRecord) -> bool {
+    let host_os = std::env::consts::OS;
+    let host_arch = std::env::consts::ARCH;
+    let Some(variant) = variant_for_host(record, host_os, host_arch) else {
+        return false;
+    };
+    let Ok(state) = load_state(store_dir) else {
+        return true;
+    };
+    match ledger_claim(&state, record, variant, host_os, host_arch) {
+        Ok(installed) => matches!(
+            fs::symlink_metadata(store_dir.join(&installed.artifact_path)),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound
+        ),
+        Err(_) => true,
+    }
 }
 
 /// The state of every record the registry authorizes, plus any installed
