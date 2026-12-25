@@ -231,6 +231,9 @@ Output:
 - `old_uncomparable_function_count` and `new_uncomparable_function_count`: functions with no name, owner
   or library. An address alone does not survive a rebuild, so these are counted and excluded from the
   compared sets rather than collapsed into one descriptor that would read as "unchanged".
+- private names are compared and listed without the library key the Dart VM appends (`_load`, not
+  `_load@636496269`). The key depends on how many libraries were loaded earlier, so it changes between
+  builds whose code did not.
 - a failure on either side names which side it was, and carries that side's error category
 
 ## `flutterdec engine-fingerprint`

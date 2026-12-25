@@ -15,8 +15,8 @@ fn function_descriptor(
 ) -> Option<String> {
     let library_uri =
         canonicalize_library_uri_for_diff(model.owner_library_uri(func).unwrap_or(""));
-    let owner = model.owner_name(func).unwrap_or("");
-    let name = func.name_text().unwrap_or("");
+    let owner = strip_private_keys(model.owner_name(func).unwrap_or(""));
+    let name = strip_private_keys(func.name_text().unwrap_or(""));
     if library_uri.is_empty() && owner.is_empty() && name.is_empty() {
         return None;
     }
@@ -25,6 +25,20 @@ fn function_descriptor(
     // first `::` as the library URI, so the owner class would be bucketed as a
     // package instead of as unknown.
     Some(format!("{}::{}::{}", library_uri, owner, name))
+}
+
+/// Removes every library key from a VM name, as the VM's `String::RemovePrivateKey` does.
+///
+/// The VM stores the private name `_foo` as `_foo@<sequence><url hash>`, where the sequence is the
+/// number of libraries loaded before its own. A build that gains or loses one library renames the
+/// private members of the libraries after it.
+fn strip_private_keys(name: &str) -> String {
+    let mut segments = name.split('@');
+    let mut stripped = segments.next().unwrap_or("").to_string();
+    for segment in segments {
+        stripped.push_str(segment.trim_start_matches(|c: char| c.is_ascii_digit()));
+    }
+    stripped
 }
 
 /// SDK aliases are provenance and are not used to select a parser or profile.
