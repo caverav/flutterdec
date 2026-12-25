@@ -3,6 +3,7 @@ use flutterdec_ir::{BasicBlock, FunctionIr, IROp};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::LazyLock;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PseudocodeArtifact {
@@ -207,14 +208,14 @@ struct FuncEmitter<'a> {
     /// concatenation of two sites' rows is not in output order.
     loop_provenance: FunctionProvenance,
     lines: Vec<String>,
-    /// Identifier renames the naming pass applied to the body, longest key first.
+    /// Identifier renames the naming pass applied to the body.
     ///
     /// Annotation candidates are captured while a line is rendered, which is
     /// *before* `apply_name_and_type_hints` runs, so a captured value spells its
     /// locals `argN` / `local_mN` / `local_pN` - names that no longer exist by the
     /// time the annotation is inserted. Replaying this map onto the candidate is
     /// what keeps an annotation referring to an identifier the reader can find.
-    identifier_renames: Vec<(String, String)>,
+    identifier_renames: HashMap<String, String>,
 
     state: LiftState,
     placeholder_ifs: usize,
@@ -373,7 +374,7 @@ impl<'a> FuncEmitter<'a> {
                 ..FunctionProvenance::default()
             },
             lines: Vec::new(),
-            identifier_renames: Vec::new(),
+            identifier_renames: HashMap::new(),
             state: init_state(),
             placeholder_ifs: 0,
             unresolved_cf: 0,
