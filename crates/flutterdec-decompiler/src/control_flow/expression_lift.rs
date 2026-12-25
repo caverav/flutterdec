@@ -366,7 +366,7 @@ impl<'a> FuncEmitter<'a> {
             .call_clobbers
             .retain(|_, clobber| !mentions_place(&clobber.value, &target));
 
-        let still_read = (stale_cmp.is_some() && reads_flags(&site.block.instrs[site.at + 1..]))
+        let still_read = (stale_cmp.is_some() && self.first_use_after(site, first_use_reads_flags))
             || stale
                 .iter()
                 .any(|reg| self.capped_reg_value(reg).is_some() && self.is_read_after(site, reg));
@@ -398,10 +398,25 @@ impl<'a> FuncEmitter<'a> {
     }
 
     fn is_read_after(&self, site: StoreSite<'_>, reg: &str) -> bool {
-        if site.also_read.and_then(canonical_reg).as_deref() == Some(reg) {
-            return true;
+        // A frame pointer popped from its slot goes back to x15, and neither is printed.
+        if reg == "x29" {
+            return false;
         }
-        if let Some(read) = first_use_reads(&site.block.instrs[site.at + 1..], reg) {
+        site.also_read.and_then(canonical_reg).as_deref() == Some(reg)
+            || self.first_use_after(site, |instrs| {
+                first_use_reads(instrs, reg, &self.runtime_stubs)
+            })
+    }
+
+    /// Whether some path from `site` reaches a read before a write. `first_use`
+    /// answers for the instructions of one block, and `None` sends the search on
+    /// to its successors.
+    fn first_use_after(
+        &self,
+        site: StoreSite<'_>,
+        first_use: impl Fn(&[LlirInstr]) -> Option<bool>,
+    ) -> bool {
+        if let Some(read) = first_use(&site.block.instrs[site.at + 1..]) {
             return read;
         }
         let mut seen: HashSet<usize> = HashSet::new();
@@ -413,7 +428,7 @@ impl<'a> FuncEmitter<'a> {
             let Some(block) = self.block_by_id.get(&id) else {
                 continue;
             };
-            match first_use_reads(&block.instrs, reg) {
+            match first_use(&block.instrs) {
                 Some(true) => return true,
                 Some(false) => {}
                 None => pending.extend(&block.succs),
@@ -993,15 +1008,34 @@ struct StoreSite<'b> {
 
 /// Whether `reg` is read by `instrs` before it is written, or `None` when they do
 /// neither. A call reads every argument register, because `emit_call` renders any
-/// of them that is bound.
-fn first_use_reads(instrs: &[LlirInstr], reg: &str) -> Option<bool> {
+/// of them that is bound. A runtime stub gets no argument list, so it reads none.
+fn first_use_reads(
+    instrs: &[LlirInstr],
+    reg: &str,
+    runtime_stubs: &HashMap<u64, RuntimeStubEffect>,
+) -> Option<bool> {
     for ins in instrs {
-        let (mnemonic, ops) = split_instruction(&ins.src);
+        // A pool load carries its operands alone, without the mnemonic.
+        let (mnemonic, ops) = match ins.op {
+            IROp::LoadPool => ("ldr".to_string(), split_operands(&ins.src)),
+            _ => split_instruction(&ins.src),
+        };
         let written = written_registers(&mnemonic, &ops);
         let read = match ins.op {
             IROp::RuntimeCheck | IROp::Trap => continue,
             IROp::Return => return Some(reg == "x0"),
             IROp::Call => {
+                let stub = u64::from_str_radix(normalize_target(&ins.target).trim_start_matches("0x"), 16)
+                    .ok()
+                    .and_then(|va| runtime_stubs.get(&va));
+                if let Some(stub) = stub {
+                    if (stub.writes_result && reg == "x0")
+                        || (!stub.preserves_registers && CALL_CLOBBERED_REGISTERS.contains(&reg))
+                    {
+                        return Some(false);
+                    }
+                    continue;
+                }
                 DART_ARGUMENT_REGISTERS.contains(&reg)
                     || canonical_reg(&ins.target).as_deref() == Some(reg)
             }
@@ -1023,15 +1057,17 @@ fn first_use_reads(instrs: &[LlirInstr], reg: &str) -> Option<bool> {
         if read {
             return Some(true);
         }
-        if ins.op == IROp::Call || written.iter().any(|w| w == reg) {
+        if written.iter().any(|w| w == reg)
+            || (ins.op == IROp::Call && CALL_CLOBBERED_REGISTERS.contains(&reg))
+        {
             return Some(false);
         }
     }
     None
 }
 
-/// Whether `instrs` read the flags before setting them again.
-fn reads_flags(instrs: &[LlirInstr]) -> bool {
+/// `first_use_reads` for the flags, which no call preserves.
+fn first_use_reads_flags(instrs: &[LlirInstr]) -> Option<bool> {
     for ins in instrs {
         let (mnemonic, _) = split_instruction(&ins.src);
         if mnemonic.starts_with("b.")
@@ -1041,13 +1077,13 @@ fn reads_flags(instrs: &[LlirInstr]) -> bool {
                 "cinc" | "cinv" | "cneg" | "ccmp" | "ccmn" | "fcsel" | "fccmp"
             )
         {
-            return true;
+            return Some(true);
         }
         if ins.op == IROp::Call || writes_flags(&mnemonic) {
-            return false;
+            return Some(false);
         }
     }
-    false
+    None
 }
 
 /// Whether a store pair is the frame record push, `stp x29, x30, [x15, #-0x10]!`.

@@ -339,17 +339,25 @@ pub(super) fn collect_pool_indices(expr: &str) -> Vec<u64> {
 }
 
 /// Whether `expr` reads `place`, which is a rendered place or the tail of one,
-/// such as `.f8`. `slot0.f80` does not read `slot0.f8`.
+/// such as `.f8`. `slot0.f80` does not read `slot0.f8`, and neither does a string
+/// that spells it.
 pub(super) fn mentions_place(expr: &str, place: &str) -> bool {
     let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let bounded = |inner: Option<char>, outer: Option<char>| {
         !(inner.is_some_and(is_ident) && outer.is_some_and(is_ident))
     };
-    expr.match_indices(place).any(|(start, _)| {
-        bounded(place.chars().next(), expr[..start].chars().next_back())
+    let mut i = 0usize;
+    while i < expr.len() {
+        if expr.as_bytes()[i..].starts_with(place.as_bytes())
+            && bounded(place.chars().next(), expr[..i].chars().next_back())
             && bounded(
                 place.chars().next_back(),
-                expr[start + place.len()..].chars().next(),
+                expr[i + place.len()..].chars().next(),
             )
-    })
+        {
+            return true;
+        }
+        i += crate::FuncEmitter::recovered_text_len(expr.as_bytes(), i).unwrap_or(1);
+    }
+    false
 }
