@@ -79,6 +79,10 @@ fn source_text_counters(line: &str) -> [usize; 6] {
     ]
 }
 
+fn add_counters(total: [usize; 6], more: [usize; 6]) -> [usize; 6] {
+    std::array::from_fn(|index| total[index] + more[index])
+}
+
 struct TrippedGate {
     reason: &'static str,
     /// The limit that would have let this run pass, as the flag that sets it.
@@ -143,12 +147,6 @@ fn quality_from_artifacts(
     let mut repeated_blocks = 0usize;
     let mut unlifted_instructions = 0usize;
     let mut target_va_symbol_calls = 0usize;
-    let mut block_helper_refs = 0usize;
-    let mut raw_arg_name_refs = 0usize;
-    let mut raw_register_name_refs = 0usize;
-    let mut placeholder_cond_markers = 0usize;
-    let mut omitted_path_markers = 0usize;
-    let mut loop_backedge_markers = 0usize;
 
     for p in pseudo {
         total_calls += p.total_calls;
@@ -163,17 +161,15 @@ fn quality_from_artifacts(
         repeated_blocks += p.repeated_blocks;
         unlifted_instructions += p.unlifted_instructions;
         target_va_symbol_calls += p.target_va_symbol_calls;
-        for line in p.source.lines() {
-            let [helpers, args, registers, conds, omitted, backedges] =
-                source_text_counters(line);
-            block_helper_refs += helpers;
-            raw_arg_name_refs += args;
-            raw_register_name_refs += registers;
-            placeholder_cond_markers += conds;
-            omitted_path_markers += omitted;
-            loop_backedge_markers += backedges;
-        }
     }
+    let text_counters = parallel_map(pseudo, default_workers(), || (), |_, p| {
+        p.source
+            .lines()
+            .map(source_text_counters)
+            .fold([0usize; 6], add_counters)
+    });
+    let [block_helper_refs, raw_arg_name_refs, raw_register_name_refs, placeholder_cond_markers, omitted_path_markers, loop_backedge_markers] =
+        text_counters.into_iter().fold([0usize; 6], add_counters);
 
     // Deliberately `decoded_records`, not `disasm.len()`: with a record split the
     // latter counts recovered functions the model never declared, which would push
