@@ -953,6 +953,7 @@ Interpretation guidance:
 - `out_dir/artifacts/functions/**/*.dart` (when `FLUTTERDEC_PROV_AUDIT` is set)
 - `out_dir/quality.json`
 - `out_dir/report.json`
+- `out_dir/dispatch_table.json` (when the adapter reports the snapshot's dispatch table; removed otherwise)
 
 File naming convention:
 

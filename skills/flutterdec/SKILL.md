@@ -41,6 +41,7 @@ The default scope leaves out Flutter and Dart internals. Add `--function-scope a
 | A function by name, class, library or package | `flutterdec functions out --name <TEXT> --class <TEXT> --library <TEXT> --package <NAME>` |
 | The source of one function | `flutterdec show out id:<N>` or `flutterdec show out 0x<ADDR>` |
 | A string, URL, storage key or call site | `rg -n '<TEXT>' out/lib`, then read the `// function_id: N` header above the match |
+| What a virtual call `x.selN(...)` runs | `out/dispatch_table.json`: the slot is N plus the class id of `x` (`classes` has the ids). Find the run `[first_slot, slot_count, code_id]` that contains the slot, then read `codes[code_id]`. Use only classes that `x` can have, because other slots belong to other selectors |
 | Counts, sizes or other fields | `jq` over `.entries[]` in `out/index.json` |
 
 - `--name`, `--class` and `--library` match literal text, ignoring case. `a\|b` is not an alternation: run one search
