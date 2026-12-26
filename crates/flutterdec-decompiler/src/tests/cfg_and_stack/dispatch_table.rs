@@ -567,6 +567,56 @@ fn a_receiver_whose_class_id_came_from_another_block() {
     );
 }
 
+/// The slot above a receiver holds the type arguments of a generic method. Such a method
+/// always gets an arguments descriptor in `x4`.
+#[test]
+fn type_arguments_are_not_taken_for_an_unknown_receiver() {
+    let class_id = ["ldur x1, [x6, #-1]", "ubfx x1, x1, #0xc, #0x14"];
+    let setup = ["stp x6, x22, [x15]", "mov x0, x1", "ldr x4, [x27, #0x58]"];
+    let ir = blocks_ir(&[&class_id, &[&setup[..], &CALL_SEL163].concat()]);
+    let call = dispatch_line(&ir);
+    assert!(
+        call.starts_with("sel163(") && call.ends_with("args: lower bound, receiver: unrecovered"),
+        "{call}"
+    );
+}
+
+/// A callee that takes its receiver in `x1` gets the arguments past the last register in
+/// slots, and then the highest slot is no receiver.
+#[test]
+fn an_argument_past_the_registers_is_not_taken_for_an_unknown_receiver() {
+    let registers = [
+        ["mov x2, #2", "mov x3, #4", "mov x5, #6", "mov x6, #8", "mov x7, #10", "mov x16, #12"],
+        [
+            "fmov d0, #1.0",
+            "fmov d1, #2.0",
+            "fmov d2, #3.0",
+            "fmov d3, #4.0",
+            "fmov d4, #5.0",
+            "fmov d5, #6.0",
+        ],
+    ];
+    for registers in registers {
+        let setup = [&registers[..], &["str x16, [x15]"], &CALL_SEL163].concat();
+        let call = dispatch_line(&blocks_ir(&[&LOAD_CLASS_ID, &setup]));
+        assert!(
+            call.starts_with("sel163(") && call.ends_with("receiver: unrecovered"),
+            "{call}"
+        );
+    }
+}
+
+/// Nothing stored to the slot at 8 that this can see, but a receiver above it means that
+/// the call passes an argument there.
+#[test]
+fn a_gap_below_the_receiver_leaves_the_list_incomplete() {
+    let store_receiver = "str x1, [x15, #0x10]";
+    let one = sel163(&[], &["mov x16, #6", "str x16, [x15]", store_receiver]);
+    assert!(dispatch_line(&one).ends_with("args: lower bound"));
+    let none = sel163(&[], &[store_receiver]);
+    assert!(dispatch_line(&none).ends_with("args: unknown"));
+}
+
 /// An offset of zero needs no `add`, so the class id is the index in whatever register it is.
 #[test]
 fn a_class_id_indexes_the_table_directly() {

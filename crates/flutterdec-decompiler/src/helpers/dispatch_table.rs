@@ -11,7 +11,7 @@ pub(super) struct DispatchCall {
     pub(super) selector_offset: i64,
     /// The object whose class id indexed the table.
     pub(super) receiver: Option<Argument>,
-    /// In parameter order, except that doubles in registers come last.
+    /// General registers, then doubles, then slots, each in parameter order.
     pub(super) arguments: Vec<Argument>,
     /// Whether the call can pass nothing beyond `arguments`.
     pub(super) complete: bool,
@@ -283,18 +283,22 @@ impl CallSetup {
         // Without a slot there is nowhere else for it.
         let in_x1 = is_receiver(self.values.get("x1")) || (receiver.is_none() && slots.is_empty());
         let stored = |slot: &&i64| is_receiver(self.slot_values.get(slot));
-        // The first argument is in the highest slot, above it only a type argument
-        // vector. When the class id came from another block, slots and no arguments
-        // descriptor say the receiver is there too: it was at all but one of the 4,391
-        // calls with both in two apps whose receiver is known. So does `x1` when it
-        // still holds the class id, or the object in that slot.
+        // The class id can come from another block, and then the receiver is not known by
+        // its value. `EmitDispatchTableCall` loads `x4` right before the index when a
+        // target is generic or has optional parameters. Without it nothing is above the
+        // receiver, and a callee that takes it in `x1` gets slots only once the registers
+        // have run out. With it the highest slot may hold type arguments.
         let receiver_slot = slots.iter().rev().find(stored).or_else(|| {
             let highest = slots.last()?;
-            let elsewhere = self.values.get("x1").is_some_and(|value| {
+            let not_in_x1 = self.values.get("x1").is_some_and(|value| {
                 *value == target.class_id || self.slot_values.get(highest) == Some(value)
             });
-            let on_stack = !in_x1 && (elsewhere || !self.unread.contains("x4"));
-            on_stack.then_some(highest)
+            let on_stack = if self.unread.contains("x4") {
+                not_in_x1 && slots.len() == 1
+            } else {
+                not_in_x1 || !self.registers_ran_out()
+            };
+            (!in_x1 && on_stack).then_some(highest)
         });
 
         let mut arguments = Vec::new();
@@ -308,9 +312,10 @@ impl CallSetup {
                 arguments.extend(set);
             }
         }
-        let below = slots.range(..receiver_slot.copied().unwrap_or(i64::MAX));
-        complete &= below.clone().enumerate().all(|(at, slot)| *slot == 8 * at as i64);
-        arguments.extend(below.rev().map(|slot| Argument::Slot(*slot)));
+        let end = receiver_slot.copied().unwrap_or(i64::MAX);
+        let mut filled = slots.range(..=end).enumerate();
+        complete &= filled.all(|(at, slot)| *slot == 8 * at as i64);
+        arguments.extend(slots.range(..end).rev().map(|slot| Argument::Slot(*slot)));
         Some(DispatchCall {
             selector_offset,
             receiver: receiver_slot
@@ -318,6 +323,16 @@ impl CallSetup {
                 .or(in_x1.then_some(Argument::Register("x1"))),
             arguments,
             complete,
+        })
+    }
+
+    /// Whether the call may pass an argument in every register of a kind. A register can
+    /// also hold something older, so this takes one that the block set and did not read.
+    fn registers_ran_out(&self) -> bool {
+        let kinds = [&DART_ARGUMENT_REGISTERS[1..], &DART_DOUBLE_ARGUMENT_REGISTERS];
+        kinds.iter().any(|registers| {
+            registers.iter().all(|reg| self.passed.may_hold(reg))
+                && registers.iter().any(|reg| self.unread.contains(*reg))
         })
     }
 
