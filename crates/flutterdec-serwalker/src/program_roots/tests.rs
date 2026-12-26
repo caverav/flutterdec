@@ -29,6 +29,17 @@ fn dispatch_bytes(length: u64, tokens: impl IntoIterator<Item = i64>) -> Vec<u8>
 }
 
 #[test]
+fn code_runs_skip_empty_slots_and_split_on_them() {
+    let table = super::structs::DispatchTable {
+        first_code_ref: Some(1),
+        entries: [Some(7), Some(7), None, Some(7), Some(9)]
+            .map(|code| code.map_or(DispatchTableEntry::Invalid, DispatchTableEntry::CodeIndex))
+            .to_vec(),
+    };
+    assert_eq!(table.code_runs(), [(0, 2, 7), (3, 1, 7), (4, 1, 9)]);
+}
+
+#[test]
 fn dispatch_table_can_reuse_all_64_recent_slots() {
     let fresh = (1..=64).map(|index| 64 + index);
     let reused = (0..64).map(|slot| !slot);
