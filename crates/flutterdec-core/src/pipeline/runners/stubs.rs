@@ -61,7 +61,7 @@ const STUB_SLOTS_3_5: &[StubSlot] = &[
     StubSlot { offset: 0x1c8, name: "slowTypeTest", returns: true, writes_result: false, preserves_registers: false },
 ];
 
-/// Dart 3.12, product ARM64, compressed pointers.
+/// Dart 3.11.1 and 3.12, product ARM64, compressed pointers.
 ///
 /// `returns` is `allow_return` from `GenerateSharedStub`: `false` means the stub
 /// raises and control never comes back. Corroborated in both sample binaries,
@@ -455,6 +455,9 @@ fn stub_slots(identity: &SnapshotIdentity) -> Option<&'static [StubSlot]> {
     match identity.hash.as_deref()? {
         // LocalSend 1.17.0 and RustDesk 1.5.3.
         "80a49c7111088100a233b2ae788e1f48" => Some(STUB_SLOTS_3_5),
+        // Dart 3.11.1: every row equals `AOT_Thread_*_stub_offset` in the SDK's
+        // `runtime_offsets_extracted.h`.
+        "78da37fed6bf1489361a312568249f3f" => Some(STUB_SLOTS_3_12),
         // Immich 3.1.0.
         "ace654289f5abc240509fc941453ebc5" => Some(STUB_SLOTS_3_12),
         _ => None,
@@ -1050,6 +1053,7 @@ mod tests {
     use flutterdec_loader::identity::{SnapshotKind, TargetArch};
 
     pub(super) const HASH_3_5: &str = "80a49c7111088100a233b2ae788e1f48";
+    pub(super) const HASH_3_11: &str = "78da37fed6bf1489361a312568249f3f";
     pub(super) const HASH_3_12: &str = "ace654289f5abc240509fc941453ebc5";
     pub(super) const RELEASE: &str = "product no-code_comments arm64 android compressed-pointers";
 
@@ -1150,6 +1154,20 @@ mod tests {
             wrong.names
         );
         assert_eq!(wrong.status, "table_disagreement");
+    }
+
+    #[test]
+    fn dart_3_11_1_names_its_stubs_and_knows_which_ones_raise() {
+        let disasm = vec![stub(0x2000, 0x118), stub(0x2100, 0x148), stub(0x2200, 0x160)];
+        let named = shared_stub_names(&disasm, &header(HASH_3_11, RELEASE));
+        assert_eq!(named.status, "named");
+        assert_eq!(
+            named.names.get(&0x2000).map(String::as_str),
+            Some("nullCastErrorSharedWithoutFpuRegs")
+        );
+        assert_eq!(named.non_returning, HashSet::from([0x2000, 0x2100]));
+        assert!(named.effects[&0x2200].writes_result);
+        assert!(named.effects[&0x2200].preserves_registers);
     }
 
     /// The tie branch. One shared slot separates nothing: both tables match the
