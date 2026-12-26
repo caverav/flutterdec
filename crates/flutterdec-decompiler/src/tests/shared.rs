@@ -39,19 +39,20 @@ fn assert_golden(name: &str, actual: &str) {
     );
 }
 
-/// A function at `entry_va`, one instruction per `; `.
+/// A function at `entry_va`, one instruction per `; ` and an annotation after ` // `.
 fn assembled(entry_va: u64, source: &str) -> FunctionIr {
     let instructions: Vec<AsmInstruction> = (entry_va..)
         .step_by(4)
         .zip(source.split("; "))
-        .map(|(va, code)| {
+        .map(|(va, line)| {
+            let (code, annotation) = line.split_once(" // ").unwrap_or((line, ""));
             let (mnemonic, op_str) = code.split_once(' ').unwrap_or((code, ""));
             AsmInstruction {
                 va,
                 word: 0,
                 mnemonic: mnemonic.to_string(),
                 op_str: op_str.to_string(),
-                annotation: String::new(),
+                annotation: annotation.to_string(),
             }
         })
         .collect();

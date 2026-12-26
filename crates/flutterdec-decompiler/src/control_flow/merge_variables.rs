@@ -118,54 +118,6 @@ pub(crate) fn is_float_merge_variable(name: &str) -> bool {
     register_of(name).is_some_and(is_float_reg)
 }
 
-/// Registers as bits: `x0` to `x30`, then `d0` to `d31`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct RegisterSet(u64);
-
-impl RegisterSet {
-    const ALL: RegisterSet = RegisterSet(u64::MAX >> 1);
-    const NONE: RegisterSet = RegisterSet(0);
-    const FLOATS: RegisterSet = RegisterSet(Self::ALL.0 & !((1 << 31) - 1));
-
-    fn bit(reg: &str) -> u64 {
-        match (is_float_reg(reg), reg[1..].parse::<u32>()) {
-            (true, Ok(number @ 0..=31)) => 1 << (31 + number),
-            (false, Ok(number @ 0..=30)) => 1 << number,
-            _ => 0,
-        }
-    }
-
-    /// Of registers as `canonical_reg` names them.
-    fn of<'r>(regs: impl IntoIterator<Item = &'r str>) -> Self {
-        RegisterSet(regs.into_iter().fold(0, |set, reg| set | Self::bit(reg)))
-    }
-
-    fn clobbered_by_call() -> Self {
-        Self::of(CALL_CLOBBERED_REGISTERS.iter().copied()).with(Self::FLOATS)
-    }
-
-    fn with(self, other: Self) -> Self {
-        RegisterSet(self.0 | other.0)
-    }
-
-    fn without(self, other: Self) -> Self {
-        RegisterSet(self.0 & !other.0)
-    }
-
-    fn and(self, other: Self) -> Self {
-        RegisterSet(self.0 & other.0)
-    }
-
-    fn names(self) -> impl Iterator<Item = String> {
-        (0..63)
-            .filter(move |bit| self.0 >> bit & 1 == 1)
-            .map(|bit| match bit {
-                0..=30 => format!("x{bit}"),
-                _ => format!("d{}", bit - 31),
-            })
-    }
-}
-
 impl<'a> FuncEmitter<'a> {
     /// Every register some path reads after a block where the state is merged, unless
     /// a call on the way there may have left anything in it. Such a register is not
@@ -252,37 +204,63 @@ impl<'a> FuncEmitter<'a> {
     fn block_reads_and_writes(&self, block: &BasicBlock) -> (RegisterSet, RegisterSet) {
         let mut reads = RegisterSet::NONE;
         let mut writes = RegisterSet::NONE;
-        for (at, ins) in block.instrs.iter().enumerate() {
-            let (read, written) = match ins.op {
-                IROp::RuntimeCheck | IROp::Trap => continue,
-                IROp::Return => (RegisterSet::of([self.result_register]), RegisterSet::NONE),
-                IROp::Call => match self.called_stub(&block.instrs[..at], &ins.target) {
-                    Some(stub) => (RegisterSet::NONE, Self::changed_by_stub(stub)),
-                    None => {
-                        let target = canonical_reg(&ins.target);
-                        let arguments = DART_ARGUMENT_REGISTERS.iter().copied();
-                        (
-                            RegisterSet::of(arguments.chain(target.as_deref())),
-                            RegisterSet::clobbered_by_call(),
-                        )
-                    }
-                },
-                _ => {
-                    let (mnemonic, ops) = instruction_parts(ins);
-                    let read = registers_read(&mnemonic, &ops);
-                    let written = written_registers(&mnemonic, &ops);
-                    let written = RegisterSet::of(written.iter().map(String::as_str));
-                    let lost = Self::lost_to_a_tail_call(&mnemonic);
-                    (
-                        RegisterSet::of(read.iter().map(String::as_str)),
-                        written.with(lost),
-                    )
-                }
-            };
+        for at in 0..block.instrs.len() {
+            let (read, written) = self.reads_and_writes(&block.instrs, at);
             reads = reads.with(read.without(writes));
             writes = writes.with(written);
         }
         (reads, writes)
+    }
+
+    /// What the instruction at `at` reads, and what it may change. A call to an unknown
+    /// callee reads every argument register, because it prints any of them that is bound.
+    pub(super) fn reads_and_writes(
+        &self,
+        instrs: &[LlirInstr],
+        at: usize,
+    ) -> (RegisterSet, RegisterSet) {
+        let (before, ins) = (&instrs[..at], &instrs[at]);
+        match ins.op {
+            IROp::RuntimeCheck | IROp::Trap => (RegisterSet::NONE, RegisterSet::NONE),
+            IROp::Return => (RegisterSet::of([self.result_register]), RegisterSet::NONE),
+            IROp::Call => {
+                let target = RegisterSet::of(canonical_reg(&ins.target));
+                let passed = self.passed_registers(before, &ins.target);
+                let (passed, written) = match self.called_stub(before, &ins.target) {
+                    Some(stub) => (passed.unwrap_or_default(), Self::changed_by_stub(stub)),
+                    None => (
+                        passed
+                            .or_else(|| self.passed_through_dispatch_table(ins.va))
+                            .unwrap_or_else(|| RegisterSet::of(DART_ARGUMENT_REGISTERS)),
+                        RegisterSet::clobbered_by_call(),
+                    ),
+                };
+                (passed.with(target), written)
+            }
+            IROp::Jump
+                if target_va(&ins.target).is_some_and(|va| !self.va_to_id.contains_key(&va)) =>
+            {
+                let passed = self.passed_registers(before, &ins.target);
+                (passed.unwrap_or_default(), RegisterSet::NONE)
+            }
+            _ => {
+                let (mnemonic, ops) = instruction_parts(ins);
+                (
+                    RegisterSet::of(registers_read(&mnemonic, &ops)),
+                    RegisterSet::of(written_registers(&mnemonic, &ops))
+                        .with(Self::lost_to_a_tail_call(&mnemonic)),
+                )
+            }
+        }
+    }
+
+    fn passed_through_dispatch_table(&self, va: u64) -> Option<RegisterSet> {
+        let call = self.dispatch_calls.get(&va)?;
+        let printed = call.receiver.iter().chain(&call.arguments);
+        Some(RegisterSet::of(printed.filter_map(|at| match at {
+            Argument::Register(reg) => Some(*reg),
+            Argument::Slot(_) => None,
+        })))
     }
 
     fn lost_to_a_tail_call(mnemonic: &str) -> RegisterSet {
@@ -295,7 +273,7 @@ impl<'a> FuncEmitter<'a> {
 
     fn changed_by_stub(stub: RuntimeStubEffect) -> RegisterSet {
         let clobbered = if stub.preserves_registers {
-            RegisterSet::of(STUB_SCRATCH_REGISTERS.iter().copied())
+            RegisterSet::of(STUB_SCRATCH_REGISTERS)
         } else {
             RegisterSet::clobbered_by_call()
         };
@@ -318,9 +296,7 @@ impl<'a> FuncEmitter<'a> {
                 let known = graph.entered_with.get(id);
                 (
                     *id,
-                    known.map_or(RegisterSet::ALL, |regs| {
-                        RegisterSet::of(regs.iter().copied())
-                    }),
+                    known.map_or(RegisterSet::ALL, |regs| RegisterSet::of(*regs)),
                 )
             })
             .collect();
@@ -359,10 +335,9 @@ impl<'a> FuncEmitter<'a> {
                 },
                 _ => {
                     let (mnemonic, ops) = instruction_parts(ins);
-                    let written = written_registers(&mnemonic, &ops);
                     (
                         Self::lost_to_a_tail_call(&mnemonic),
-                        RegisterSet::of(written.iter().map(String::as_str)),
+                        RegisterSet::of(written_registers(&mnemonic, &ops)),
                     )
                 }
             };
