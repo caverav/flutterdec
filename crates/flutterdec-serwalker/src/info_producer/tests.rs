@@ -1672,3 +1672,36 @@ fn v5_real_snapshot_reports_code_stubs_and_names_field_pool_entries() {
     assert_eq!(entry.value.as_deref(), Some("LocaleSettings.instance"));
     assert_eq!(entry.provenance, Provenance::Exact);
 }
+
+/// The offset 25768 comes from the call sites that print as `sel25768`, not from the
+/// table, so a table read wrong would not lead to a `toString` of the right class.
+#[test]
+#[ignore = "requires SERWALKER_TEST_LIBAPP and SERWALKER_TEST_PROFILE"]
+fn v5_real_snapshot_dispatch_table_leads_to_named_functions() {
+    let model = walk_real_snapshot(true).unwrap();
+    let table = &model.extensions["serwalker.dispatch_table"];
+    assert_eq!(table["length"], 118_395);
+    let runs: Vec<(u32, u32, u32)> = serde_json::from_value(table["runs"].clone()).unwrap();
+    assert_eq!(runs.iter().map(|(_, count, _)| count).sum::<u32>(), 89_474);
+
+    let mut functions = std::collections::HashMap::<u32, Vec<_>>::new();
+    for function in &model.functions {
+        functions
+            .entry(function.code_id.0)
+            .or_default()
+            .push(function);
+    }
+    assert!(runs.iter().all(|(_, _, code)| functions.contains_key(code)));
+
+    let duration = model.classes.iter().find(|c| c.name == "Duration").unwrap();
+    let slot = 25_768 + duration.id.0;
+    let (_, _, code) = runs
+        .iter()
+        .find(|(first, count, _)| (*first..first + count).contains(&slot))
+        .unwrap();
+    let [target] = functions[code][..] else {
+        panic!("Duration.toString shares its code");
+    };
+    assert_eq!(target.name_text(), Some("toString"));
+    assert_eq!(target.owner, Some(duration.id));
+}

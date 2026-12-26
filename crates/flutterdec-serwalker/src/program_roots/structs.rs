@@ -87,6 +87,30 @@ pub(crate) struct DispatchTable {
     pub(super) entries: Vec<DispatchTableEntry>,
 }
 
+impl DispatchTable {
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// `(first index, length, code index)` of each run of consecutive slots that
+    /// hold the same Code. Slots with no target are left out.
+    pub(crate) fn code_runs(&self) -> Vec<(usize, usize, u64)> {
+        let mut runs: Vec<(usize, usize, u64)> = Vec::new();
+        for (index, entry) in self.entries.iter().enumerate() {
+            let DispatchTableEntry::CodeIndex(code) = *entry else {
+                continue;
+            };
+            match runs.last_mut() {
+                Some((start, length, last)) if *last == code && *start + *length == index => {
+                    *length += 1;
+                }
+                _ => runs.push((index, 1, code)),
+            }
+        }
+        runs
+    }
+}
+
 #[derive(Default)]
 pub struct ProgramRoots {
     object_store: ObjectStore,
@@ -94,7 +118,6 @@ pub struct ProgramRoots {
     field_table: FieldTable,
     #[allow(dead_code)]
     shared_field_table: FieldTable,
-    #[allow(dead_code)]
     dispatch_table: DispatchTable,
 }
 
@@ -115,6 +138,10 @@ impl ProgramRoots {
 
     pub(crate) fn object_store(&self) -> &ObjectStore {
         &self.object_store
+    }
+
+    pub(crate) fn dispatch_table(&self) -> &DispatchTable {
+        &self.dispatch_table
     }
 }
 

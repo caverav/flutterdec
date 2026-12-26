@@ -150,9 +150,21 @@ field name for a top-level field (its class is named `::`) and when the owner do
 not resolve to a named class. A field whose own name does not resolve is
 `undecoded`.
 
+## Dispatch table
+
+The roots of the isolate snapshot end with the table that virtual calls go through.
+Serwalker reports it in the extension `serwalker.dispatch_table`, as its `length` and its `runs`,
+`[first slot, slot count, code id]` for each group of consecutive slots with the same
+`Code`. Empty slots are in no run. Core joins the runs with the functions and classes
+of the model and writes `dispatch_table.json`; see
+[Finding The Target Of A Virtual Call](user-guide.md#finding-the-target-of-a-virtual-call).
+
+On the LocalSend fixture the table has 118,395 slots, 89,474 of them filled, with 25,930
+different targets. Each target is a function that the model names.
+
 ## Real snapshot regression tests
 
-Five tests (one in `protocol_adapter` and the four `v5_real_snapshot_*` library
+Six tests (one in `protocol_adapter` and the five `v5_real_snapshot_*` library
 tests) parse a real FullAOT snapshot and stay `#[ignore]` in a normal
 `cargo test` run because the fixture is an external app binary. Fetch the pinned
 LocalSend 1.17.0 arm64 fixture and run them with:

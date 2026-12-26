@@ -83,6 +83,13 @@ pub fn produce_model_object_info(
     produce_libraries_info(snapshot, model)?;
     produce_classes_info(snapshot, model)?;
     produce_functions_info(snapshot, instructions, model)?; // has to go AFTER produce_classes_info, given it depends on model.classes to find the ClassId for Function owners
+    let dispatch_table = snapshot.roots.dispatch_table();
+    if dispatch_table.len() != 0 {
+        model.extensions.insert(
+            "serwalker.dispatch_table".into(),
+            serde_json::json!({"length": dispatch_table.len(), "runs": dispatch_table.code_runs()}),
+        );
+    }
 
     Ok(())
 }
