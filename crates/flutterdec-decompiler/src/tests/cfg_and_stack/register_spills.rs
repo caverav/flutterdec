@@ -75,7 +75,7 @@ fn only_the_push_of_a_float_register_is_left_out() {
     ]);
     assert!(!out.contains("q0"), "{out}");
     assert!(out.contains("= slot0;"), "{out}");
-    assert!(out.contains("= slot2;"), "{out}");
+    assert!(out.contains("= reg3;"), "{out}");
 }
 
 /// A slow path that only calls such a stub takes no register with it past the merge.
@@ -105,6 +105,7 @@ fn a_register_keeps_its_value_past_a_stub_that_saves_registers() {
         };
         let symbol_names = HashMap::new();
         let mut emitter = FuncEmitter::new(&ir, &symbol_names);
+        emitter.register_arguments = taking(&ir, &["x1", "x2"]);
         emitter.runtime_stubs = Cow::Owned(HashMap::from([(
             0x9000,
             RuntimeStubEffect {

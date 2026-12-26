@@ -299,8 +299,7 @@ impl<'a> FuncEmitter<'a> {
 
     /// The argument list of a direct call to `va`, empty when nothing says what it passes.
     fn passed_list(&self, va: u64) -> String {
-        let passed = self.register_arguments.get(&va).copied();
-        let values = self.passed_values(passed.unwrap_or_default());
+        let values = self.passed_values(self.arguments_of(va));
         let printed = values.iter().map(|value| self.annotate_pool_refs(value));
         printed.collect::<Vec<_>>().join(", ")
     }
@@ -426,10 +425,9 @@ impl<'a> FuncEmitter<'a> {
         // stack-passed arguments are not modelled at all.
         let mut prefix: Vec<(bool, String)> = DART_ARGUMENT_REGISTERS
             .iter()
-            .enumerate()
-            .map(|(i, reg)| match self.capped_reg_value(reg).as_ref() {
+            .map(|reg| match self.capped_reg_value(reg).as_ref() {
                 // Untouched since entry: nothing here says this is an argument.
-                Some(v) if *v == format!("arg{i}") => (false, format!("arg{i}")),
+                Some(v) if *v == parameter_id(reg) => (false, v.clone()),
                 // The same, since the exception handler this is in was entered.
                 Some(v) if *reg == "x1" && v == HANDLER_STACK_TRACE => (false, v.clone()),
                 // The same, since the paths into this code met.

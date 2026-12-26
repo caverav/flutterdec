@@ -230,7 +230,7 @@ fn a_pre_indexed_writeback_keeps_the_stack_pointer_named() {
         "a written-back stack pointer must keep its slot name:\n{out}"
     );
     assert!(
-        out.contains("sp[-0x10] = slot0;"),
+        out.contains("sp[-0x10] = reg1;"),
         "the pre-indexed store itself writes the slot it addresses:\n{out}"
     );
     assert!(
@@ -370,24 +370,8 @@ fn a_store_pair_emits_the_two_stores_a_pair_of_str_would() {
 /// contents are unknown.
 #[test]
 fn a_writeback_over_an_unbound_base_stays_unresolved() {
-    let ir = FunctionIr {
-        function_id: 26,
-        name: "unboundWriteback".to_string(),
-        entry_va: 0xfb00,
-        blocks: vec![BasicBlock {
-            id: 0,
-            start_va: 0xfb00,
-            instrs: vec![
-                stmt(0xfb00, "ldr x3, [x9], #16"),
-                stmt(0xfb04, "mov x0, x9"),
-                ret(0xfb08),
-            ],
-            succs: Vec::new(),
-            preds: Vec::new(),
-        }],
-    };
-
-    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    let after_a_call = ["bl 0x9000", "ldr x3, [x9], #16", "mov x0, x9", "ret"];
+    let out = stored_over(vec![blk(0, 0x1000, lines_at(0x1000, &after_a_call), vec![])]);
     assert!(
         out.contains("reg9"),
         "an untracked base should read as itself:\n{out}"

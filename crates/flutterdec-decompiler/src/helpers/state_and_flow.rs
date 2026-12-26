@@ -109,17 +109,26 @@ pub(super) fn is_clobbered_by_call(reg: &str) -> bool {
     CALL_CLOBBERED_REGISTERS.contains(&reg) || is_float_reg(reg)
 }
 
-pub(super) fn init_state() -> LiftState {
-    let mut s = LiftState::default();
-    // Incoming arguments, in `DartCallingConvention` order. x0 is the return
-    // register and x4 is `ARGS_DESC_REG`, so neither holds an argument:
-    // seeding them as `arg0`/`arg4` made the emitter render the return slot as
-    // `receiver`. Confirmed on 14,129 functions, where entry blocks read x1
-    // before writing it in 55% of cases against 3.4% for x0.
-    for (i, reg) in DART_ARGUMENT_REGISTERS.iter().enumerate() {
-        s.reg_values.insert((*reg).to_string(), format!("arg{i}"));
+/// The name of what a register holds at entry, until `apply_name_and_type_hints` gives
+/// it the one that is printed.
+pub(super) fn parameter_id(reg: &str) -> String {
+    let position = |registers: [&str; 6]| registers.iter().position(|r| *r == reg);
+    if let Some(i) = position(DART_ARGUMENT_REGISTERS) {
+        format!("arg{i}")
+    } else if let Some(i) = position(DART_DOUBLE_ARGUMENT_REGISTERS) {
+        format!("darg{i}")
+    } else {
+        reg.to_string()
     }
-    s.reg_values.extend(pinned_state().reg_values);
+}
+
+/// What is known where a function that takes `arguments` starts.
+pub(super) fn entry_state(arguments: RegisterSet) -> LiftState {
+    let mut s = pinned_state();
+    for reg in arguments.names() {
+        let id = parameter_id(&reg);
+        s.reg_values.insert(reg, id);
+    }
     // SPREG on entry. Seeded but not pinned: the prologue's `sub x15, x15, #N`
     // must rebind it so slot addresses account for the frame, while the entry
     // value is what makes an unadjusted `[x15, #N]` read as `sp[N]`.

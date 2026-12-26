@@ -263,11 +263,10 @@ impl<'a> FuncEmitter<'a> {
             return;
         }
 
-        // One identifier per register the Dart convention passes an argument
-        // in. This rewrites `lines[0]`, so a wider range here silently widens
-        // every signature regardless of what the emitter wrote.
-        let arg_ids: Vec<String> = (0..DART_ARGUMENT_REGISTERS.len())
-            .map(|i| format!("arg{i}"))
+        let arg_ids: Vec<String> = DART_ARGUMENT_REGISTERS
+            .iter()
+            .chain(&DART_DOUBLE_ARGUMENT_REGISTERS)
+            .map(|reg| parameter_id(reg))
             .collect();
         let mut local_ids: Vec<String> = self.locals.values().cloned().collect();
         local_ids.extend(self.merge_variable_names.iter().cloned());
@@ -288,23 +287,22 @@ impl<'a> FuncEmitter<'a> {
         let code: Vec<&str> = self.lines.iter().map(|line| line.trim()).collect();
         for arg in &arg_ids {
             let stats = Self::collect_ident_stats(&code, arg);
-            let idx = arg.trim_start_matches("arg").parse::<usize>().unwrap_or(0);
-            // `slot{idx}` and nothing more. A name guessed from usage counts,
+            // The register's position and nothing more. A name guessed from usage counts,
             // such as `receiver` or `obj{idx}`, reads like a recovered source
             // name while resting on evidence that cannot support it. One field
             // access does not make a receiver an object, and no analysis here
             // recovers a parameter's role.
             //
-            // The index is the one earned fact: it is the position in
-            // `DART_ARGUMENT_REGISTERS`. It must survive verbatim, because a
-            // caller renders arguments from the same register file, so
-            // renumbering would relabel which register a reader is looking at.
+            // The position in `DART_ARGUMENT_REGISTERS`, or among the doubles, is
+            // the one earned fact. It must survive verbatim, because a caller
+            // renders arguments from the same register file, so renumbering would
+            // relabel which register a reader is looking at.
             //
             // `stats` is still consumed below for the *type* hint, where a usage
             // count is legitimate evidence: a guessed type is declared `dynamic`
             // and stays checkable, while a guessed name is indistinguishable
             // from a recovered one.
-            let base = format!("slot{idx}");
+            let base = arg.replace("arg", "slot");
             let name = Self::unique_name(&base, &mut used);
             if name != *arg {
                 renames.insert(arg.clone(), name);
@@ -374,14 +372,17 @@ impl<'a> FuncEmitter<'a> {
         }
 
         self.rename_in_body(&renames);
-        let args_sig = arg_ids
-            .iter()
-            .map(|arg| {
-                let name = renames.get(arg).unwrap_or(arg);
-                let ty = arg_types
-                    .get(arg)
-                    .cloned()
-                    .unwrap_or_else(|| "dynamic".to_string());
+        let args_sig = self
+            .arguments_of(self.ir.entry_va)
+            .names()
+            .map(|reg| {
+                let arg = parameter_id(&reg);
+                let name = renames.get(&arg).unwrap_or(&arg);
+                let ty = if DART_DOUBLE_ARGUMENT_REGISTERS.contains(&reg.as_str()) {
+                    "double"
+                } else {
+                    arg_types.get(&arg).map_or("dynamic", String::as_str)
+                };
                 format!("{ty} {name}")
             })
             .collect::<Vec<_>>()

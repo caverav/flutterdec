@@ -156,7 +156,7 @@ fn an_arm_does_not_return_a_value_naming_a_register_written_since() {
     assert!(out.contains("return (reg9 + 1);"), "{out}");
     for rewrite in ["mov x9, #3", "ldur x9, [x2, #7]", "bl 0x9000"] {
         let out = arm(&["add x0, x9, #1", "stur x3, [x2, #15]", rewrite]);
-        assert!(!out.contains("reg9"), "`{rewrite}`:\n{out}");
+        assert!(!body(&out).join("\n").contains("reg9"), "`{rewrite}`:\n{out}");
     }
 }
 
@@ -1191,20 +1191,20 @@ fn a_condition_says_how_its_operands_are_compared() {
         ("subs x9, x1, x2", "hs", "if (unsignedGreaterOrEqual(slot0, slot1)) {"),
         ("cmp x1, #1", "le", "if (slot0 <= 1) {"),
         ("cmp x1, #1", "gt", "if (slot0 > 1) {"),
-        ("fcmp d0, d1", "eq", "if (d0 == d1) {"),
-        ("fcmp d0, d1", "ne", "if (d0 != d1) {"),
-        ("fcmp d0, d1", "gt", "if (d0 > d1) {"),
-        ("fcmp d0, d1", "ge", "if (d0 >= d1) {"),
-        ("fcmp d0, d1", "ls", "if (d0 <= d1) {"),
-        ("fcmp d0, d1", "lo", "if (d0 < d1) {"),
-        ("fcmp d0, d1", "le", "if (!(d0 > d1)) {"),
-        ("fcmp d0, d1", "lt", "if (!(d0 >= d1)) {"),
-        ("fcmp d0, d1", "hi", "if (!(d0 <= d1)) {"),
-        ("fcmp d0, d1", "hs", "if (!(d0 < d1)) {"),
-        ("fcmp d0, d1", "vs", "if (isNaN(d0) || isNaN(d1)) {"),
-        ("fcmp d0, d1", "vc", "if (!(isNaN(d0) || isNaN(d1))) {"),
-        ("fcmp d0, d0", "vs", "if (isNaN(d0)) {"),
-        ("fcmp d0, #0.0", "vs", "if (isNaN(d0)) {"),
+        ("fcmp d0, d1", "eq", "if (dslot0 == dslot1) {"),
+        ("fcmp d0, d1", "ne", "if (dslot0 != dslot1) {"),
+        ("fcmp d0, d1", "gt", "if (dslot0 > dslot1) {"),
+        ("fcmp d0, d1", "ge", "if (dslot0 >= dslot1) {"),
+        ("fcmp d0, d1", "ls", "if (dslot0 <= dslot1) {"),
+        ("fcmp d0, d1", "lo", "if (dslot0 < dslot1) {"),
+        ("fcmp d0, d1", "le", "if (!(dslot0 > dslot1)) {"),
+        ("fcmp d0, d1", "lt", "if (!(dslot0 >= dslot1)) {"),
+        ("fcmp d0, d1", "hi", "if (!(dslot0 <= dslot1)) {"),
+        ("fcmp d0, d1", "hs", "if (!(dslot0 < dslot1)) {"),
+        ("fcmp d0, d1", "vs", "if (isNaN(dslot0) || isNaN(dslot1)) {"),
+        ("fcmp d0, d1", "vc", "if (!(isNaN(dslot0) || isNaN(dslot1))) {"),
+        ("fcmp d0, d0", "vs", "if (isNaN(dslot0)) {"),
+        ("fcmp d0, #0.0", "vs", "if (isNaN(dslot0)) {"),
         ("tst x1, #1", "ne", "if ((slot0 & 1) != 0) {"),
         ("tst x1, #1", "hs", "if (flags.b_hs) {"),
         ("cmn x1, #1", "eq", "if (slot0 == -1) {"),

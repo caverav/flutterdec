@@ -282,7 +282,8 @@ impl<'a> FuncEmitter<'a> {
                 .unwrap_or_default();
             written_by_block.insert(*id, written);
         }
-        let every_register = || init_state().reg_values.into_keys().collect::<Vec<_>>();
+        let entry_state = entry_state(self.arguments_of(self.ir.entry_va));
+        let every_register = || entry_state.reg_values.keys().cloned().collect::<Vec<_>>();
         // A throw can come from anywhere in the `try`, so a handler starts with
         // none of the registers the function was entered with.
         for id in handlers {
@@ -364,7 +365,7 @@ impl<'a> FuncEmitter<'a> {
                         // comparison flags is deliberate - each describes one
                         // path in. The entry block is never a branch
                         // target in Dart AOT, so it keeps init state.
-                        let entry_state = init_state();
+                        let entry_state = entry_state(self.arguments_of(self.ir.entry_va));
                         let written = Self::registers_written_before(
                             written_by_block,
                             predecessors,

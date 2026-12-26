@@ -52,7 +52,10 @@ fn a_call_passes_the_registers_its_callee_reads() {
         ("add x0, x1, x2; ret", "callee(slot0, 4)"),
         // Dart fills the positions in order, so it ignores the ones below.
         ("mov x0, x3; ret", "callee(slot0, 4, (slot2 + 1))"),
-        ("fcvtzs x0, d0; add x0, x0, x2; ret", "callee(slot0, 4, d0)"),
+        (
+            "fcvtzs x0, d0; add x0, x0, x2; ret",
+            "callee(slot0, 4, dslot0)",
+        ),
         ("ret", "callee()"),
         // Written before it is read.
         ("mov x2, #1; add x0, x1, x2; ret", "callee(slot0)"),
@@ -129,9 +132,18 @@ fn a_call_passes_the_registers_its_callee_reads() {
         // A stub picks its own registers.
         ("add x0, x2, x9; ret", "callee(4, reg9)"),
         ("mov x0, x4; ret", "callee(reg4)"),
+        // Only the carry comes of it.
+        ("adds x0, x0, #0; adcs x0, x1, x2; ret", "callee(slot0, 4)"),
+        ("adds x0, x0, #1; ret", "callee(reg0)"),
+        ("adds x2, x2, #0; mov x0, x2; ret", "callee(slot0, 4)"),
+        ("subs x2, x2, #0; mov x0, x2; ret", "callee(slot0, 4)"),
         // The arguments descriptor.
         (
             "ldur w0, [x4, #0x13]; add x0, x1, x2; ret",
+            "callee(slot0, 4)",
+        ),
+        (
+            "mov x29, x15; stur x4, [x29, #-8]; add x0, x1, x2; ret",
             "callee(slot0, 4)",
         ),
     ] {
@@ -298,9 +310,34 @@ fn every_way_to_reach_a_known_callee_passes_its_registers() {
             (0x5000, "mov x0, x2; ret"),
             "callee(4)",
         ),
+        (
+            "mov x4, #7; bl #0x5000; ret",
+            (0x5000, "mov x29, x15; stur x4, [x29, #-8]; mov x0, x4; ret"),
+            "callee(7)",
+        ),
     ] {
         let functions = [(0x1000, caller), callee, (0x4000, "ret")];
         assert_eq!(call_among(&functions), call, "{caller}");
+    }
+}
+
+#[test]
+fn a_function_declares_the_registers_it_takes() {
+    for (source, parameters) in [
+        ("ret", ""),
+        ("ldur x0, [x1, #7]; ret", "dynamic slot0"),
+        ("mov x0, x2; ret", "dynamic slot0, dynamic slot1"),
+        (
+            "fadd d2, d0, d1; fsub d3, d0, d1; fmul d0, d2, d3; ret",
+            "double dslot0, double dslot1",
+        ),
+        ("str d0, [x1, #7]; ret", "dynamic slot0, double dslot0"),
+        ("mov x0, x9; ret", "dynamic reg9"),
+    ] {
+        let out = emit_pseudocode(&assembled(0x1000, source), &HashMap::new()).source;
+        let header = out.lines().find(|line| line.starts_with("dynamic "));
+        let declared = header.and_then(|line| line.split_once('(')?.1.strip_suffix(") {"));
+        assert_eq!(declared, Some(parameters), "{source}:\n{out}");
     }
 }
 

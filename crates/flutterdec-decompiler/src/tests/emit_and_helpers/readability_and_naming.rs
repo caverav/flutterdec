@@ -174,6 +174,7 @@ fn infers_receiver_type_from_semantic_call_path() {
     };
     let symbols = HashMap::new();
     let mut emitter = FuncEmitter::new(&ir, &symbols);
+    emitter.register_arguments = taking(&ir, &["x1"]);
     emitter.lines = vec![
         "dynamic typedReceiver(dynamic arg0, dynamic arg1, dynamic arg2, dynamic arg3, dynamic arg4, dynamic arg5, dynamic arg6, dynamic arg7) {".to_string(),
         "  final t1 = flutter.widgets.State.setState(arg0, arg1, arg2, arg3); // framework:flutter.widgets.State.setState".to_string(),
@@ -199,6 +200,7 @@ fn infers_receiver_type_from_semantic_comment_path() {
     };
     let symbols = HashMap::new();
     let mut emitter = FuncEmitter::new(&ir, &symbols);
+    emitter.register_arguments = taking(&ir, &["x2"]);
     emitter.lines = vec![
         "dynamic typedFuture(dynamic arg0, dynamic arg1, dynamic arg2, dynamic arg3, dynamic arg4, dynamic arg5, dynamic arg6, dynamic arg7) {".to_string(),
         "  final t1 = customFutureCall(arg1, arg2, arg3, arg4); // stdlib:dart.async.Future.then [selector], was: sub_7000".to_string(),
@@ -224,6 +226,7 @@ fn infers_receiver_type_from_package_owner_semantic_comment_path() {
     };
     let symbols = HashMap::new();
     let mut emitter = FuncEmitter::new(&ir, &symbols);
+    emitter.register_arguments = taking(&ir, &["x2"]);
     emitter.lines = vec![
         "dynamic typedPackageReceiver(dynamic arg0, dynamic arg1, dynamic arg2, dynamic arg3, dynamic arg4, dynamic arg5, dynamic arg6, dynamic arg7) {".to_string(),
         "  final t1 = sub_9300(arg1, arg2, arg3, arg4); // package:spotube.models.connect.load.ConnectService.executeCommandAsync [selector], was: sub_9300".to_string(),
@@ -249,6 +252,7 @@ fn infers_receiver_type_from_classid_receiver_pattern() {
     };
     let symbols = HashMap::new();
     let mut emitter = FuncEmitter::new(&ir, &symbols);
+    emitter.register_arguments = taking(&ir, &["x1"]);
     emitter.lines = vec![
         "dynamic typedClassIdReceiver(dynamic arg0, dynamic arg1, dynamic arg2, dynamic arg3, dynamic arg4, dynamic arg5, dynamic arg6, dynamic arg7) {".to_string(),
         "  final t1 = flutter.widgets.State.dispose(classId(arg0), arg0, \"_dispose\" /* pool[42] */, arg3); // framework:flutter.widgets.State.dispose [selector], indirect via: dispatchTarget".to_string(),
@@ -274,6 +278,7 @@ fn does_not_infer_receiver_type_from_constructor_semantic_path() {
     };
     let symbols = HashMap::new();
     let mut emitter = FuncEmitter::new(&ir, &symbols);
+    emitter.register_arguments = taking(&ir, &["x1"]);
     emitter.lines = vec![
         "dynamic ctorNoReceiverType(dynamic arg0, dynamic arg1, dynamic arg2, dynamic arg3, dynamic arg4, dynamic arg5, dynamic arg6, dynamic arg7) {".to_string(),
         "  final t1 = dart.typed_data.Int64List.new(arg0, arg1, arg2, arg3); // stdlib:dart.typed_data.Int64List.new [selector], was: sub_9000".to_string(),
@@ -366,6 +371,7 @@ fn infers_bool_types_from_if_condition_context() {
     };
     let symbols = HashMap::new();
     let mut emitter = FuncEmitter::new(&ir, &symbols);
+    emitter.register_arguments = taking(&ir, &["x2"]);
     emitter.locals.insert(-8, "local_m8".to_string());
     emitter.lines = vec![
         "dynamic typedConditionBools(dynamic arg0, dynamic arg1, dynamic arg2, dynamic arg3, dynamic arg4, dynamic arg5, dynamic arg6, dynamic arg7) {".to_string(),
@@ -462,6 +468,7 @@ fn renames_receiver_argument_from_field_usage() {
     };
     let symbols = HashMap::new();
     let mut emitter = FuncEmitter::new(&ir, &symbols);
+    emitter.register_arguments = taking(&ir, &["x1"]);
     emitter.lines = vec![
             "dynamic receiverHints(dynamic arg0, dynamic arg1, dynamic arg2, dynamic arg3, dynamic arg4, dynamic arg5, dynamic arg6, dynamic arg7) {".to_string(),
             "  if (arg0.f7 == null) {".to_string(),
@@ -493,6 +500,7 @@ fn renames_receiver_argument_without_field_usage() {
     };
     let symbols = HashMap::new();
     let mut emitter = FuncEmitter::new(&ir, &symbols);
+    emitter.register_arguments = taking(&ir, &["x1", "x2"]);
     emitter.lines = vec![
             "dynamic receiverDefault(dynamic arg0, dynamic arg1, dynamic arg2, dynamic arg3, dynamic arg4, dynamic arg5, dynamic arg6, dynamic arg7) {".to_string(),
             "  final t1 = fn_0x10(arg0, arg1, arg2, arg3);".to_string(),

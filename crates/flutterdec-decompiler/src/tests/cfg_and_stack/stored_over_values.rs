@@ -384,6 +384,7 @@ fn stored_over_around_a_stub(writes_result: bool, loaded: &str) -> String {
     };
     let symbol_names = HashMap::new();
     let mut emitter = FuncEmitter::new(&ir, &symbol_names);
+    emitter.register_arguments = taking(&ir, &["x1", "x2"]);
     emitter.runtime_stubs = Cow::Owned(HashMap::from([(
         0x2000,
         RuntimeStubEffect {
@@ -422,6 +423,7 @@ fn stored_over_around_a_pool_stub(preserves_registers: bool, sources: &[&str]) -
     };
     let symbol_names = HashMap::from([(0x2000, "allocate_mint_stub".to_string())]);
     let mut emitter = FuncEmitter::new(&ir, &symbol_names);
+    emitter.register_arguments = taking(&ir, &["x1", "x2"]);
     emitter.pool_semantic_hints = Cow::Owned(HashMap::from([(
         5,
         PoolSemanticHint {
