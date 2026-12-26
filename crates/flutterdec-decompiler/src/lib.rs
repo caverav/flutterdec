@@ -46,6 +46,15 @@ pub struct PoolSemanticHint {
     pub immediate: Option<String>,
 }
 
+impl PoolSemanticHint {
+    /// The double whose bits `immediate` holds. Only a load into a `d` register says
+    /// that they are one.
+    pub fn immediate_as_double(&self) -> Option<String> {
+        let bits: i128 = self.immediate.as_deref()?.split(' ').next()?.parse().ok()?;
+        Some(fmt_double(f64::from_bits(bits as u64)))
+    }
+}
+
 #[derive(Debug, Default, Clone)]
 struct LiftState {
     reg_values: HashMap<String, String>,

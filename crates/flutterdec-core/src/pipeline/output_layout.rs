@@ -942,6 +942,27 @@ struct WriteOptions<'a> {
     emit_ir: bool,
     snapshot_hash: &'a str,
     target_arch: &'a str,
+    pool_value_hints: &'a HashMap<u64, String>,
+    pool_semantic_hints: &'a HashMap<u64, PoolSemanticHint>,
+}
+
+impl WriteOptions<'_> {
+    fn asm_listing(&self, function: &FunctionDisassembly) -> String {
+        let lines: Vec<String> = function
+            .instructions
+            .iter()
+            .map(|ins| {
+                let comment =
+                    pool_load_comment(ins, self.pool_value_hints, self.pool_semantic_hints);
+                format_asm_instruction_line(
+                    ins,
+                    comment.as_deref().unwrap_or(&ins.annotation),
+                    self.emit_asm_opcodes,
+                )
+            })
+            .collect();
+        terminated(&lines.join("\n"))
+    }
 }
 
 fn write_project_layout(
@@ -956,12 +977,11 @@ fn write_project_layout(
         return write_library_layout(out_dir, plan, pseudo, disasm, ir, options);
     }
     let WriteOptions {
-        layout: _,
         emit_asm,
-        emit_asm_opcodes,
         emit_ir,
         snapshot_hash,
         target_arch,
+        ..
     } = options;
     fs::create_dir_all(out_dir)?;
     reset_artifact_trees(out_dir)?;
@@ -1002,12 +1022,8 @@ fn write_project_layout(
 
         if emit_asm {
             if let Some(function) = disasm_by_id.get(&entry.function_id) {
-                let mut lines = Vec::with_capacity(function.instructions.len());
-                for instruction in &function.instructions {
-                    lines.push(format_asm_instruction_line(instruction, emit_asm_opcodes));
-                }
                 let path = artifact_path("asm", &entry.path, "s");
-                write_relative(out_dir, &path, terminated(&lines.join("\n")).as_bytes())?;
+                write_relative(out_dir, &path, options.asm_listing(function).as_bytes())?;
             }
         }
         if emit_ir {
@@ -1222,12 +1238,11 @@ fn write_library_layout(
     options: WriteOptions<'_>,
 ) -> Result<OutputLayoutSummary> {
     let WriteOptions {
-        layout: _,
         emit_asm,
-        emit_asm_opcodes,
         emit_ir,
         snapshot_hash,
         target_arch,
+        ..
     } = options;
     fs::create_dir_all(out_dir)?;
     reset_artifact_trees(out_dir)?;
@@ -1409,12 +1424,8 @@ fn write_library_layout(
         write_in_parallel(&entries, |entry| {
             if emit_asm {
                 if let Some(function) = disasm_by_id.get(&entry.function_id) {
-                    let mut lines = Vec::with_capacity(function.instructions.len());
-                    for instruction in &function.instructions {
-                        lines.push(format_asm_instruction_line(instruction, emit_asm_opcodes));
-                    }
                     let path = artifact_path("asm", &entry.detail_path, "s");
-                    write_relative(out_dir, &path, terminated(&lines.join("\n")).as_bytes())?;
+                    write_relative(out_dir, &path, options.asm_listing(function).as_bytes())?;
                 }
             }
             if emit_ir {
@@ -1797,6 +1808,8 @@ mod output_layout_tests {
             emit_ir: false,
             snapshot_hash: "80a49c7111088100a233b2ae788e1f48",
             target_arch: "arm64",
+            pool_value_hints: &HashMap::new(),
+            pool_semantic_hints: &HashMap::new(),
         };
         let summary = write_project_layout(out, &plan, &pseudo, &[], &[], options)
             .expect("write layout");
@@ -1824,6 +1837,8 @@ mod output_layout_tests {
             emit_ir: false,
             snapshot_hash: "80a49c7111088100a233b2ae788e1f48",
             target_arch: "arm64",
+            pool_value_hints: &HashMap::new(),
+            pool_semantic_hints: &HashMap::new(),
         };
         write_project_layout(out, &plan, &pseudo[..1], &[], &[], options)
             .expect("rewrite layout");
@@ -1854,6 +1869,8 @@ mod output_layout_tests {
             emit_ir: false,
             snapshot_hash: "80a49c7111088100a233b2ae788e1f48",
             target_arch: "arm64",
+            pool_value_hints: &HashMap::new(),
+            pool_semantic_hints: &HashMap::new(),
         };
         write_project_layout(out, &project_plan, &pseudo, &[], &[], project_options)
             .expect("write project layout");
@@ -1875,6 +1892,8 @@ mod output_layout_tests {
             emit_ir: false,
             snapshot_hash: "80a49c7111088100a233b2ae788e1f48",
             target_arch: "arm64",
+            pool_value_hints: &HashMap::new(),
+            pool_semantic_hints: &HashMap::new(),
         };
         write_project_layout(
             out,
@@ -1888,6 +1907,56 @@ mod output_layout_tests {
         assert!(!out.join("lib/main/HomePage.build.dart").exists());
         assert!(out.join("lib/main.dart").is_file());
         assert!(out.join("artifacts/asm/lib/main/HomePage.build.s").is_file());
+    }
+
+    #[test]
+    fn both_layouts_list_what_a_pool_load_reads() {
+        let functions = [layout_function(1, 0x10, "build", None, None)];
+        let plan = plan_layout(&functions, Some("app"), "flag");
+        let pseudo = [artifact(1, "build", "dynamic build() {}\n")];
+        let load = |va, annotation: &str| flutterdec_disasm_arm64::AsmInstruction {
+            va,
+            word: 0,
+            mnemonic: "ldr".to_string(),
+            op_str: "x1, [x27, #24]".to_string(),
+            annotation: annotation.to_string(),
+        };
+        let disasm = [FunctionDisassembly {
+            function_id: 1,
+            function_name: None,
+            owner_class: None,
+            entry_va: 0x10,
+            size: 12,
+            instructions: vec![load(0x10, "pool[3]"), load(0x14, "pool[4]"), load(0x18, "pool[5]")],
+        }];
+        let immediate = PoolSemanticHint {
+            immediate: Some("7".to_string()),
+            ..PoolSemanticHint::default()
+        };
+        for layout in [OutputLayout::Library, OutputLayout::Project] {
+            let directory = tempfile::tempdir().expect("temp dir");
+            let options = WriteOptions {
+                layout,
+                emit_asm: true,
+                emit_asm_opcodes: false,
+                emit_ir: false,
+                snapshot_hash: "80a49c7111088100a233b2ae788e1f48",
+                target_arch: "arm64",
+                pool_value_hints: &HashMap::from([(3, "hello".to_string())]),
+                pool_semantic_hints: &HashMap::from([(4, immediate.clone())]),
+            };
+            write_project_layout(directory.path(), &plan, &pseudo, &disasm, &[], options)
+                .expect("write layout");
+            let listing = directory
+                .path()
+                .join(artifact_path("asm", &plan.entries[0].path, "s"));
+            assert_eq!(
+                fs::read_to_string(listing).expect("listing"),
+                "0x10: ldr x1, [x27, #24] ; pool[3] = \"hello\"\n\
+                 0x14: ldr x1, [x27, #24] ; pool[4] (imm: 7)\n\
+                 0x18: ldr x1, [x27, #24] ; pool[5]\n"
+            );
+        }
     }
 
     #[test]
@@ -1915,6 +1984,8 @@ mod output_layout_tests {
                 emit_ir: false,
                 snapshot_hash: "80a49c7111088100a233b2ae788e1f48",
                 target_arch: "arm64",
+                pool_value_hints: &HashMap::new(),
+                pool_semantic_hints: &HashMap::new(),
             };
             write_project_layout(directory.path(), &plan, &pseudo, &[], &[], options)
                 .expect("write layout");
@@ -1986,6 +2057,8 @@ mod output_layout_tests {
             emit_ir: false,
             snapshot_hash: "80a49c7111088100a233b2ae788e1f48",
             target_arch: "arm64",
+            pool_value_hints: &HashMap::new(),
+            pool_semantic_hints: &HashMap::new(),
         };
         let summary = write_project_layout(out, &plan, &pseudo, &[], &[], options)
             .expect("write library layout");

@@ -607,6 +607,7 @@ fn collect_app_package_counts(model: &ProgramModel) -> Vec<(String, usize)> {
 
 fn format_asm_instruction_line(
     instruction: &flutterdec_disasm_arm64::AsmInstruction,
+    comment: &str,
     emit_opcodes: bool,
 ) -> String {
     let mut line = if emit_opcodes {
@@ -621,9 +622,9 @@ fn format_asm_instruction_line(
         line.push(' ');
         line.push_str(&instruction.op_str);
     }
-    if !instruction.annotation.is_empty() {
+    if !comment.is_empty() {
         line.push_str(" ; ");
-        line.push_str(&instruction.annotation);
+        line.push_str(comment);
     }
     line
 }
@@ -1687,6 +1688,8 @@ pub fn run_decompile(
             emit_ir: opt.emit_ir,
             snapshot_hash: &bundle.snapshot_hash,
             target_arch: bundle.identity.target_arch.as_str(),
+            pool_value_hints: &pool_value_hints,
+            pool_semantic_hints: &pool_semantic_hints,
         },
     )?;
 
