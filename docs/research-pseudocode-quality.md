@@ -696,9 +696,9 @@ Done for the arguments of dispatch-table calls, from the call site alone:
 | `args: unknown` | 3,558 | 2,918 | 1,525 | 1,267 |
 | `receiver: unrecovered` | 16 | 4,476 | 8 | 1,361 |
 
-The calls that were not recognised have offset zero and use the class id as the index
-without a move. `args: unknown` went up because the old rule printed registers that
-were no arguments.
+The calls that were not recognised are all `sel4096`: that offset is the origin of the
+table, so nothing is added to the class id and it is the index itself. `args: unknown`
+went up because the old rule printed registers that were no arguments.
 
 LocalSend is not obfuscated, so its dispatch table says which methods an offset can
 reach, and the code of those methods which argument registers they read:

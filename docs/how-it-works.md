@@ -790,8 +790,8 @@ The decompiler has two layers:
 - call emission for direct and indirect targets
 - calls through the dispatch table, as `receiver.sel<offset>(arguments)`, with the arguments the call site shows:
   - a callee takes all its arguments on the Dart stack, or its receiver in `x1` and the next ones in registers; a receiver in an outgoing slot (`[x15, #N]`) tells the first kind, and there the slots give the list exactly
-  - in the second kind an argument is a register, in order from `x2`, that the block wrote and nothing has read since; a register reloaded from the frame before the class id is loaded does not count, and unboxed doubles (`d0` to `d5`) are listed after the others
-  - a list with no `args:` label is complete: since the last call that changes registers, no path wrote the next argument register
+  - in the second kind an argument is a register, in order from `x2`, that the block wrote and nothing has read since; a register reloaded from the frame before the class id is loaded does not count, and unboxed doubles (`d0` to `d5`) are listed after those, then the slots, which hold what did not fit in registers
+  - a list with no `args:` label is complete: since the last call that changes registers, no path wrote the next argument register, and no slot below the last one found is missing
   - otherwise it is labelled `args: lower bound`, or `args: unknown` when empty; the usual reason is a parameter of the function passed on in the register it came in
 
 2. post processing passes:

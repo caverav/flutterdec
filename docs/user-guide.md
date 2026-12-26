@@ -517,12 +517,13 @@ The comment after such a call says how much of its argument list was recovered:
 | comment ends with | meaning |
 |---|---|
 | `selector_offset: N` | The list is complete, also when it is empty. |
-| `args: lower bound` | These arguments were found, and there may be more after them. |
+| `args: lower bound` | These arguments were found, and others may be missing, at any position. |
 | `args: unknown` | No argument was found, which does not mean that there is none. |
 | `receiver: unrecovered` | The object the method is called on was not found, and it may be among the arguments. |
 
-Unboxed doubles are passed in registers of their own, so they come after the other arguments whatever their
-place in the Dart call. Named arguments are listed by position, without their names.
+Arguments are listed by where they are passed: first the ones in general registers, then unboxed doubles, which
+have registers of their own, then the ones on the stack. So a double can come later than its place in the Dart
+call. Named arguments are listed by position, without their names.
 
 Arguments in registers are recognised by what the code before the call writes, so a list can now and then hold
 one too many: a value the compiler loaded early for something else. Compare calls with the same `selector_offset`
