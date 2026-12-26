@@ -1025,3 +1025,35 @@ fn a_query_needs_no_packaged_data_and_survives_a_closed_pipe() {
     assert_eq!(code(&output), 0, "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
 }
+
+/// The model has no function where the tail call goes: that code is the end of another
+/// record, which only `--split-records` takes apart.
+#[test]
+fn a_call_into_a_split_record_passes_the_same_arguments_in_every_scope() {
+    let prefix = Prefix::new();
+    let code_words = [
+        0xD280_0081, // mov x1, #4
+        0x1400_0003, // b, to the push of x30
+        0xA9BF_79FD, // stp x29, x30, [x15, #-0x10]!
+        RET,
+        0xF81F_8DFE, // str x30, [x15, #-8]!
+        0xAA01_03E0, // mov x0, x1
+        RET,
+    ];
+    let input = prefix.root().join("app.so");
+    let libapp = synthetic_libapp_with_code(HASH, FEATURES, &code_words);
+    fs::write(&input, libapp).expect("write libapp");
+    let input = input.to_str().expect("path");
+    for (name, scope) in [("all", &[][..]), ("caller", &["--target", "id:0"])] {
+        let out = out_dir(&prefix, name);
+        let mut args = decompile_args(input, out.to_str().expect("path"));
+        args.extend(["--adapter-backend", "internal", "--split-records"]);
+        args.extend(scope);
+        let decompile = prefix.run(&args);
+        assert_eq!(code(&decompile), 0, "{}", stderr(&decompile));
+        let index = read_json(&out.join("index.json"));
+        let path = index["entries"][0]["path"].as_str().expect("path");
+        let source = fs::read_to_string(out.join(path)).expect("source");
+        assert!(source.contains("(4);"), "{name}: {source}");
+    }
+}

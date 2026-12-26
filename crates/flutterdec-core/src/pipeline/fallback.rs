@@ -128,15 +128,20 @@ fn is_frame_prologue(word: u32) -> bool {
 /// returns and the code before it goes on.
 const POP_LINK_REGISTER: u32 = 0xF840_85FE;
 
+/// Whether control cannot fall through `word` into the next instruction.
+fn ends_code(word: u32) -> bool {
+    let ret = word & 0xFFFF_FC1F == 0xD65F_0000;
+    let br = word & 0xFFFF_FC1F == 0xD61F_0000;
+    let brk = word & 0xFFE0_001F == 0xD420_0000;
+    let b = word >> 26 == 0b000101;
+    ret || br || brk || b
+}
+
 /// Whether control cannot fall through `word` into the next instruction, or it
 /// is a call. A real frame push follows one of these; a push elsewhere is a
 /// second push inside a function or sits behind a monomorphic entry check.
 fn ends_previous_code(word: u32) -> bool {
-    let ret = word & 0xFFFF_FC1F == 0xD65F_0000;
-    let br = word & 0xFFFF_FC1F == 0xD61F_0000;
-    let brk = word & 0xFFE0_001F == 0xD420_0000;
-    let b_or_bl = matches!(word >> 26, 0b000101 | 0b100101);
-    ret || br || brk || b_or_bl
+    ends_code(word) || word >> 26 == 0b100101
 }
 
 /// Code ranges from Dart frame pushes and call targets.
