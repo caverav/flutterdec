@@ -132,7 +132,7 @@ cargo build, stage a prefix as described in
 
 **Read-only package data** holds the compatibility registry (`adapters/registry.json`), the runtime
 profiles (`data/*.json`), and the checked-in reference producer. It is resolved from the location of
-the binary itself, first match wins:
+the binary itself, following symlinks to it, first match wins:
 
 1. `FLUTTERDEC_DATA_DIR`, if set. An explicit override never silently falls back: if it holds no
    `adapters/registry.json`, the command fails and says so.

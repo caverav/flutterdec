@@ -448,7 +448,7 @@ Neither directory depends on the current working directory.
 - Read-only package data (`adapters/registry.json`, `data/*.json`, the packaged producer):
   `FLUTTERDEC_DATA_DIR`, else `<binary>/../share/flutterdec`, else `<binary>`, else `<binary>/../..`.
   The first candidate that actually holds `adapters/registry.json` wins, and an override that holds
-  none is an error rather than a fallback.
+  none is an error rather than a fallback. A symlink to the binary counts as the file it points to.
 - Writable adapter store: `FLUTTERDEC_ADAPTER_STORE`, else `$XDG_DATA_HOME/flutterdec/adapters`, else
   `$HOME/.local/share/flutterdec/adapters`.
 - Local symbol cache: `FLUTTERDEC_SYMBOL_CACHE`, else `<data home>/flutterdec/symbols`.
