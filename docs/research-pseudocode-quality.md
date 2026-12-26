@@ -2980,8 +2980,8 @@ two samples below, `quality.json` reports:
 
 | `raw_register_name_refs` | before | after |
 |---|---:|---:|
-| LocalSend 1.17.0 (Dart 3.5.0) | 123,664 | 26,379 |
-| an obfuscated app (Dart 3.11.1) | 55,761 | 6,799 |
+| LocalSend 1.17.0 (Dart 3.5.0) | 123,664 | 26,357 |
+| an obfuscated app (Dart 3.11.1) | 55,761 | 6,769 |
 
 The second sample also gained the runtime stub slots of Dart 3.11.1, which accounts for part of its drop.
 The annotations of R28 remain for the registers that still read as `regN`.

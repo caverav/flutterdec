@@ -625,11 +625,17 @@ impl<'a> FuncEmitter<'a> {
                     && !rejected.contains(&value)
                     && !contains_identifier_token(&value, &name)
                 {
-                    for earlier in same.values_mut() {
+                    let mut substituted = same.clone();
+                    for earlier in substituted.values_mut() {
                         *earlier = Self::replace_identifier_token(earlier, &name, &value);
                     }
-                    same.insert(name, value);
-                    changed = true;
+                    substituted.insert(name, value);
+                    // Each value may name the one before it twice, which doubles at
+                    // every merge.
+                    if substituted.values().all(|v| Self::capped_expr(v).is_some()) {
+                        same = substituted;
+                        changed = true;
+                    }
                 }
             }
         }
@@ -643,5 +649,43 @@ impl<'a> FuncEmitter<'a> {
         !names_a_register(value)
             && !Self::code_identifiers(value)
                 .any(|(start, end)| is_opaque_temporary(&value[start..end]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_that_doubles_at_every_merge_stays_short() {
+        let ir = FunctionIr {
+            function_id: 1,
+            name: "doubled".to_string(),
+            entry_va: 0x1000,
+            blocks: Vec::new(),
+        };
+        let symbols = HashMap::new();
+        for order in [|i: usize| i, |i: usize| 17 - i] {
+            let mut emitter = FuncEmitter::new(&ir, &symbols);
+            for i in 1..=16 {
+                let before = match i {
+                    1 => "this.f16".to_string(),
+                    _ => emitter.merges.name_of(order(i - 1), "x3"),
+                };
+                let doubled = Some(format!("({before} + {before})"));
+                let key = (order(i), "x3".to_string());
+                let rejected = Vec::new();
+                emitter
+                    .merges
+                    .bindings
+                    .insert(key.clone(), Binding::Variable { rejected });
+                let edges = vec![(20, doubled.clone()), (21, doubled)];
+                emitter.merges.incoming.insert(key, edges);
+            }
+            let same = emitter.values_equal_on_every_edge();
+            assert!(!same.is_empty());
+            let longest = same.values().map(String::len).max();
+            assert!(longest <= Some(MAX_SUBSTITUTED_EXPR), "{longest:?}");
+        }
     }
 }
