@@ -78,8 +78,7 @@ fn only_the_push_of_a_float_register_is_left_out() {
     assert!(out.contains("= slot2;"), "{out}");
 }
 
-/// A slow path that only calls such a stub, as a write barrier or a stack check
-/// does, takes no register with it past the merge.
+/// A slow path that only calls such a stub takes no register with it past the merge.
 #[test]
 fn a_register_keeps_its_value_past_a_stub_that_saves_registers() {
     let returned = |register: &str, writes_result, preserves_registers| {
