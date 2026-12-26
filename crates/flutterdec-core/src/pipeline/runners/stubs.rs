@@ -1,11 +1,17 @@
-use flutterdec_adapter::model::{Function, ProgramModel};
-use flutterdec_disasm_arm64::FunctionDisassembly;
+use flutterdec_adapter::model::{
+    Code, CodeEntryPoint, CodeEntryPointKind, CodeId, CodeRange, Function, FunctionId,
+    ProgramModel, Provenance,
+};
+use flutterdec_disasm_arm64::{code_bytes, FunctionDisassembly};
 use flutterdec_decompiler::RuntimeStubEffect;
 use flutterdec_ir::{FunctionIr, IROp};
 use flutterdec_loader::identity::{PointerCompression, SnapshotIdentity};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::{merge_symbol_name, SymbolMergeStats, SymbolNameQuality};
+use super::{
+    decode_bl_target, decode_conditional_branch_target, ends_code, merge_symbol_name,
+    SymbolMergeStats, SymbolNameQuality,
+};
 
 /// One vendored `Thread` slot: its displacement, the SDK stub it holds, and
 /// whether control can come back from that stub.
@@ -813,54 +819,103 @@ fn write_barrier_unit(unit: &[flutterdec_disasm_arm64::AsmInstruction]) -> Optio
     Some((register, offset))
 }
 
-/// Model functions that selected code reaches with a direct `bl` or `b` and the
-/// selection does not hold. A target counts anywhere inside a record's range,
-/// because the write-barrier wrappers are one record entered at interior
-/// addresses. Where records overlap, only the nearest start is tried.
+/// Functions that selected code reaches through direct calls and the selection does not
+/// hold, the callees of those included. A target counts anywhere inside a record's range,
+/// because the write-barrier wrappers are one record entered at interior addresses. Where
+/// records overlap, only the nearest start is tried. A target in no record is code the model
+/// left out, and it gets a record of its own.
 pub(super) fn out_of_selection_callees(
     selection: &[FunctionDisassembly],
     model: &ProgramModel,
-) -> Vec<Function> {
-    let selected: HashSet<u64> = selection.iter().map(|f| f.entry_va).collect();
-    let mut targets: HashSet<u64> = HashSet::new();
-    for f in selection {
-        for ins in &f.instructions {
-            let direct = ins.mnemonic == "bl" || ins.mnemonic == "b";
-            if !direct {
-                continue;
-            }
-            if let Some(target) = parse_target_va(&ins.op_str) {
-                targets.insert(target);
-            }
-        }
-    }
-    let mut ranges: Vec<(u64, u64, usize)> = model
+    instr: &[u8],
+    base_va: u64,
+) -> (Vec<Function>, Vec<Code>) {
+    let mut listed: Vec<(&Code, &Function)> = model
         .functions
         .iter()
-        .enumerate()
-        .filter_map(|(i, f)| Some((model.code(f.code_id)?.range, i)))
-        .filter(|(range, _)| range.size >= 4)
-        .map(|(range, i)| (range.start_va, range.size, i))
+        .filter_map(|f| Some((model.code(f.code_id)?, f)))
+        .filter(|(code, _)| code.range.size >= 4)
         .collect();
-    ranges.sort_unstable();
-    let mut picked: HashSet<u64> = HashSet::new();
-    let mut out = Vec::new();
-    for target in targets {
-        // The last range starting at or before the target.
-        let at = ranges.partition_point(|(start, _, _)| *start <= target);
-        let Some(&(start, size, index)) = at.checked_sub(1).and_then(|i| ranges.get(i)) else {
-            continue;
+    listed.sort_by_key(|(code, f)| (code.range.start_va, code.range.size, f.id));
+    let listed: BTreeMap<u64, (&Code, &Function)> =
+        listed.into_iter().map(|record| (record.0.range.start_va, record)).collect();
+    let last_id = listed.values().map(|(code, f)| code.id.0.max(f.id.0)).max().unwrap_or(0);
+    let mut unused_ids = (last_id..=u32::MAX).skip(1);
+    let words = |code: &Code| {
+        let bytes = code_bytes(code, instr, base_va).unwrap_or_default();
+        let words = bytes.as_chunks::<4>().0.iter().map(|word| u32::from_le_bytes(*word));
+        (code.range.start_va..).step_by(4).zip(words)
+    };
+
+    let mut known: HashSet<u64> = selection.iter().map(|f| f.entry_va).collect();
+    let mut found: BTreeMap<u64, (Function, Code)> = BTreeMap::new();
+    let mut targets: BTreeSet<u64> = selection
+        .iter()
+        .flat_map(|f| &f.instructions)
+        .filter_map(|ins| direct_target(ins.va, ins.word))
+        .collect();
+    while let Some(target) = targets.pop_first() {
+        let holds = |code: &Code| target - code.range.start_va < code.range.size;
+        let listed_here = listed.range(..=target).next_back().filter(|(_, (code, _))| holds(code));
+        let found_here = found.range(..=target).next_back().filter(|(_, (_, code))| holds(code));
+        let (function, code) = match (listed_here, found_here) {
+            (Some((start, (code, function))), _) => {
+                if !known.insert(*start) {
+                    continue;
+                }
+                ((*function).clone(), (*code).clone())
+            }
+            (None, Some(_)) => continue,
+            (None, None) => {
+                let next_listed = listed.range(target..).next().map(|(start, _)| *start);
+                let next_found = found.range(target..).next().map(|(start, _)| *start);
+                let next = next_listed.into_iter().chain(next_found).min().unwrap_or(u64::MAX);
+                let Some(id) = unused_ids.next() else {
+                    continue;
+                };
+                let mut code = Code {
+                    id: CodeId(id),
+                    range: CodeRange { start_va: target, size: next - target },
+                    code_section_va: base_va,
+                    provenance: Provenance::Heuristic,
+                    entry_points: vec![CodeEntryPoint::new(target, CodeEntryPointKind::Entry)],
+                };
+                code.range.size = straight_code_size(words(&code), next);
+                if code.range.size == 0 {
+                    continue;
+                }
+                (Function { id: FunctionId(id), name: None, owner: None, code_id: code.id }, code)
+            }
         };
-        if target >= start.saturating_add(size) {
-            continue;
-        }
-        if selected.contains(&start) || !picked.insert(start) {
-            continue;
-        }
-        out.push((start, model.functions[index].clone()));
+        targets.extend(words(&code).filter_map(|(pc, word)| direct_target(pc, word)));
+        found.insert(code.range.start_va, (function, code));
     }
-    out.sort_by_key(|(start, _)| *start);
-    out.into_iter().map(|(_, function)| function).collect()
+    let (functions, mut codes): (Vec<Function>, Vec<Code>) = found.into_values().unzip();
+    codes.sort_by_key(|code| code.id);
+    (functions, codes)
+}
+
+/// Where a direct `b` or `bl` goes.
+fn direct_target(pc: u64, word: u32) -> Option<u64> {
+    const LINK: u32 = 1 << 31;
+    decode_bl_target(pc, word | LINK)
+}
+
+/// The size of the code that starts at the first word and stays below `limit`: up to a word
+/// control cannot get past, unless a branch before it does.
+fn straight_code_size(words: impl Iterator<Item = (u64, u32)>, limit: u64) -> u64 {
+    let mut size = 0;
+    let mut furthest = 0;
+    for (pc, word) in words {
+        size += 4;
+        let jump = direct_target(pc, word).filter(|_| ends_code(word));
+        let branch = decode_conditional_branch_target(pc, word).or(jump);
+        furthest = furthest.max(branch.filter(|target| *target < limit).unwrap_or(0));
+        if ends_code(word) && furthest <= pc {
+            break;
+        }
+    }
+    size
 }
 
 /// How much unreachable code a prune removed, for the report.
@@ -1865,6 +1920,7 @@ mod derived_noreturn_tests {
 
 #[cfg(test)]
 mod wrapper_tests {
+    use super::super::fallback_tests::{bl, stream, NOP, RET};
     use super::super::runners_tests::{fun, ordinal_pool, test_model};
     use super::tests::{header, ins, stub, HASH_3_12, RELEASE};
     use super::*;
@@ -2116,12 +2172,19 @@ mod wrapper_tests {
             .collect()
     }
 
+    /// A direct `bl` or `b`.
+    fn branch(va: u64, mnemonic: &str, target: u64) -> AsmInstruction {
+        let call = bl(va as i64 / 4, target as i64 / 4);
+        let encoded = if mnemonic == "bl" { call } else { call & !(1 << 31) };
+        word(va, encoded, mnemonic, &format!("#{target:#x}"))
+    }
+
     fn caller(entry_va: u64, mnemonic: &str, target: u64) -> FunctionDisassembly {
         record(
             entry_va,
             vec![
-                word(entry_va, 0, mnemonic, &format!("#{target:#x}")),
-                word(entry_va + 4, 0, "ret", ""),
+                branch(entry_va, mnemonic, target),
+                word(entry_va + 4, RET, "ret", ""),
             ],
         )
     }
@@ -2132,11 +2195,8 @@ mod wrapper_tests {
         // interior addresses, and the record is outside the selection.
         let model = model_with(&[(0x1000, 0x20), (0xd5_0244, 0x280)]);
         let selection = vec![caller(0x1000, "bl", 0xd5_0264)];
-        let callees = out_of_selection_callees(&selection, &model);
-        assert_eq!(
-            starts(&model, &callees),
-            vec![0xd5_0244]
-        );
+        let (callees, _) = out_of_selection_callees(&selection, &model, &[], 0);
+        assert_eq!(starts(&model, &callees), vec![0xd5_0244]);
         // With that record decoded as analysis-only, the interior entry the
         // caller targets has its name and effect, and the record is not selected.
         let analysis_only = vec![fixture_table()];
@@ -2162,16 +2222,53 @@ mod wrapper_tests {
             (0x5000, 0x40),
         ]);
         let mut c = caller(0x1000, "bl", 0x2000); // start of an unselected record
-        c.instructions.push(word(0x1008, 0, "b", "#0x3010")); // tail call, interior
-        c.instructions.push(word(0x100c, 0, "b.eq", "#0x4000")); // conditional: not a call
-        c.instructions.push(word(0x1010, 0, "bl", "#0x1000")); // into the selection
-        c.instructions.push(word(0x1014, 0, "bl", "#0x3020")); // same record twice
-        c.instructions.push(word(0x1018, 0, "bl", "#0x5040")); // one past the end
-        c.instructions.push(word(0x101c, 0, "bl", "#0x9000")); // in no record
-        let got = out_of_selection_callees(&[c], &model);
+        c.instructions.push(branch(0x1008, "b", 0x3010)); // tail call, interior
+        c.instructions.push(word(0x100c, 0x5401_7fa0, "b.eq", "#0x4000")); // conditional: not a call
+        c.instructions.push(branch(0x1010, "bl", 0x1000)); // into the selection
+        c.instructions.push(branch(0x1014, "bl", 0x3020)); // same record twice
+        c.instructions.push(branch(0x1018, "bl", 0x5040)); // one past the end
+        c.instructions.push(branch(0x101c, "bl", 0x9000)); // in no record
+        let (got, _) = out_of_selection_callees(&[c], &model, &[], 0);
+        assert_eq!(starts(&model, &got), vec![0x2000, 0x3000]);
+    }
+
+    #[test]
+    fn callees_are_followed_into_code_the_model_left_out() {
+        const CBZ_3_WORDS_ON: u32 = 0x3400_0060;
+        let b = |from, to| bl(from, to) & !(1 << 31);
+        #[rustfmt::skip]
+        let code = [
+            bl(0, 2), RET, // 0x1000, selected
+            bl(2, 7), RET, // 0x1008, listed
+            NOP,           // 0x1010
+            RET,           // 0x1014, listed and never called
+            NOP,           // 0x1018
+            // 0x101c
+            CBZ_3_WORDS_ON, bl(8, 4), RET, bl(10, 6), b(11, 13), RET, bl(13, 15), b(14, 16),
+            NOP,           // 0x103c
+            RET,           // 0x1040, listed
+        ];
+        let model = model_with(&[(0x1000, 8), (0x1008, 8), (0x1014, 4), (0x1040, 4)]);
+        let selection = [caller(0x1000, "bl", 0x1008)];
+        let (functions, codes) =
+            out_of_selection_callees(&selection, &model, &stream(&code), 0x1000);
+        let model = ProgramModel { functions, codes, ..model };
+        let bodies: Vec<_> = model
+            .functions
+            .iter()
+            .map(|f| model.code(f.code_id).unwrap())
+            .map(|code| (code.range.start_va, code.range.size, code.provenance))
+            .collect();
         assert_eq!(
-            starts(&model, &got),
-            vec![0x2000, 0x3000]
+            bodies,
+            [
+                (0x1008, 8, Provenance::Exact),
+                (0x1010, 4, Provenance::Heuristic),
+                (0x1018, 4, Provenance::Heuristic),
+                (0x101c, 0x20, Provenance::Heuristic),
+                (0x103c, 4, Provenance::Heuristic),
+                (0x1040, 4, Provenance::Exact),
+            ]
         );
     }
 

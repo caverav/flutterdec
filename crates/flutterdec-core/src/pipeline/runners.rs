@@ -1591,24 +1591,24 @@ pub fn run_decompile(
     // A call out of the selection still needs the callee's registers and, for a stub, its
     // name and register effect, so those callees are decoded but not printed.
     let analysis_only = {
-        let callees = out_of_selection_callees(&disasm, &model);
-        if callees.is_empty() {
-            Vec::new()
-        } else {
-            let saved = std::mem::replace(&mut selected_model.functions, callees);
-            let (decoded, _, _) = disassemble_program_with_priorities_and_package_hints(
-                &selected_model,
-                &hints,
-                &bundle.isolate_instr,
-                bundle.isolate_instr_va,
-                None,
-                None,
-                &[],
-                false,
-            );
-            selected_model.functions = saved;
-            decoded
-        }
+        let instr = &bundle.isolate_instr;
+        let base_va = bundle.isolate_instr_va;
+        let (functions, codes) = out_of_selection_callees(&disasm, &model, instr, base_va);
+        let selected_functions = std::mem::replace(&mut selected_model.functions, functions);
+        let selected_codes = std::mem::replace(&mut selected_model.codes, codes);
+        let (decoded, _, _) = disassemble_program_with_priorities_and_package_hints(
+            &selected_model,
+            &hints,
+            instr,
+            base_va,
+            None,
+            None,
+            &[],
+            false,
+        );
+        selected_model.functions = selected_functions;
+        selected_model.codes = selected_codes;
+        decoded
     };
     // Shared stubs name themselves: each loads its own `Code` object from a
     // fixed `Thread` slot in its prologue, so this is read from the callee

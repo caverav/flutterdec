@@ -14,16 +14,16 @@ use flutterdec_loader::identity::{
 const PROLOGUE: u32 = 0xA9BF_79FD;
 /// `stp x29, x30, [sp, #-16]!`: native code, not a Dart push.
 const SP_PROLOGUE: u32 = 0xA9BF_7BFD;
-const RET: u32 = 0xD65F_03C0;
-const NOP: u32 = 0xD503_201F;
+pub(super) const RET: u32 = 0xD65F_03C0;
+pub(super) const NOP: u32 = 0xD503_201F;
 const B_NEXT: u32 = 0x1400_0001; // b .+4
 
-fn bl(from_word: i64, to_word: i64) -> u32 {
+pub(super) fn bl(from_word: i64, to_word: i64) -> u32 {
     let delta = to_word - from_word;
     0b100101 << 26 | ((delta as i32) & 0x03FF_FFFF) as u32
 }
 
-fn stream(words: &[u32]) -> Vec<u8> {
+pub(super) fn stream(words: &[u32]) -> Vec<u8> {
     words.iter().flat_map(|w| w.to_le_bytes()).collect()
 }
 

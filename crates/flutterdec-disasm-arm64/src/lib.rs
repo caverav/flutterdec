@@ -260,7 +260,7 @@ fn annotation_for(mnemonic: &str, op_str: &str, pool: &mut PoolRefResolver) -> S
 
 /// The bytes of `body` that lie inside the instructions image, or `None` when
 /// fewer than one word does.
-fn code_bytes<'a>(body: &Code, iso_instr: &'a [u8], iso_base_va: u64) -> Option<&'a [u8]> {
+pub fn code_bytes<'a>(body: &Code, iso_instr: &'a [u8], iso_base_va: u64) -> Option<&'a [u8]> {
     let rel = usize::try_from(body.range.start_va.checked_sub(iso_base_va)?).ok()?;
     let available = iso_instr.get(rel..)?;
     let requested = usize::try_from(body.range.size).unwrap_or(0);

@@ -994,7 +994,7 @@ File naming convention:
 - embedded `quality` object
 - `name_resolution` aggregate (final name-quality mix and merge replacement diagnostics)
 - `pool_value_hints`, `pool_semantic_hints`, and `pool_target_symbols` counts; `pool_semantic_hints` includes the `Field` and `Immediate` entries that carry only an annotation, and is zero with `--no-pool-semantic-hints` even when value hints still print those annotations
-- `shared_stub_naming`: stub and write-barrier-wrapper names derived from bytes; a name the model already gave is never replaced (`model_named` counts them); `write_barrier_wrappers_named` counts the wrappers; `analysis_only_scanned` counts the callees outside the selection, disassembled only for their names and the registers they take (never emitted or counted in `function_count`)
+- `shared_stub_naming`: stub and write-barrier-wrapper names derived from bytes; a name the model already gave is never replaced (`model_named` counts them); `write_barrier_wrappers_named` counts the wrappers; `analysis_only_scanned` counts the callees outside the selection, and the ones those call, disassembled only for their names and the registers they take (never emitted or counted in `function_count`)
 - `semantic_rewrite` aggregate
 - `semantic_intent` aggregate
 - `selector_fallback` aggregate
