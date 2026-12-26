@@ -1,8 +1,8 @@
 #[path = "runners/reporting.rs"]
 mod runners_reporting;
 use runners_reporting::{
-    collect_bootflow_discovery, collect_call_fallback_summary, collect_semantic_intent_summary,
-    collect_selector_fallback_summary, BootflowDiscoveryEntry, BootflowDiscoverySummary,
+    collect_bootflow_discovery, collect_call_fallback_summary, collect_selector_fallback_summary,
+    collect_semantic_intent_summary, BootflowDiscoveryEntry, BootflowDiscoverySummary,
     CallFallbackSummary, SelectorFallbackSummary, SemanticIntentSummary,
 };
 #[path = "runners/split.rs"]
@@ -206,7 +206,11 @@ fn format_quality_gate_failure_message(
         // core-recovered list is prologue guesses. Saying which fallback ran is
         // the difference between "your snapshot decompiles badly" and "nothing
         // parsed your snapshot".
-        notes.push(format!("no adapter model ({}): {}", reason, reason.detail()));
+        notes.push(format!(
+            "no adapter model ({}): {}",
+            reason,
+            reason.detail()
+        ));
     }
     if symbol_quality_counts.placeholder > 0
         && symbol_quality_counts.exact == 0
@@ -262,7 +266,11 @@ fn bundle_arch_matches_machine_id(bundle_arch: &str, machine_id: u16) -> bool {
     }
 }
 
-fn fingerprint_engine_path(path: &Path, bundle_arch: &str, source: String) -> EngineFingerprintContext {
+fn fingerprint_engine_path(
+    path: &Path,
+    bundle_arch: &str,
+    source: String,
+) -> EngineFingerprintContext {
     let mut ctx = EngineFingerprintContext {
         source: Some(source),
         ..EngineFingerprintContext::default()
@@ -276,8 +284,10 @@ fn fingerprint_engine_path(path: &Path, bundle_arch: &str, source: String) -> En
     ) {
         Ok(report) => {
             ctx.detected = true;
-            ctx.machine_matches_bundle_arch =
-                Some(bundle_arch_matches_machine_id(bundle_arch, report.machine_id));
+            ctx.machine_matches_bundle_arch = Some(bundle_arch_matches_machine_id(
+                bundle_arch,
+                report.machine_id,
+            ));
             ctx.machine = Some(report.machine);
             ctx.machine_id = Some(report.machine_id);
             ctx.build_id = report.build_id;
@@ -296,7 +306,10 @@ fn fingerprint_engine_path(path: &Path, bundle_arch: &str, source: String) -> En
 }
 
 fn find_libflutter_in_apk_session(apk: &ApkSession) -> Result<Option<(String, Vec<u8>)>> {
-    let preferred = ["lib/arm64-v8a/libflutter.so", "base/lib/arm64-v8a/libflutter.so"];
+    let preferred = [
+        "lib/arm64-v8a/libflutter.so",
+        "base/lib/arm64-v8a/libflutter.so",
+    ];
     for want in preferred {
         if apk.entry_names().iter().any(|name| name == want) {
             let out = apk
@@ -355,11 +368,17 @@ fn try_collect_engine_fingerprint_with_apk_session(
                     return EngineFingerprintContext {
                         detected: false,
                         source: Some(format!("apk:{entry_name}")),
-                        error: Some(format!("write temp libflutter for engine fingerprint: {err}")),
+                        error: Some(format!(
+                            "write temp libflutter for engine fingerprint: {err}"
+                        )),
                         ..EngineFingerprintContext::default()
                     };
                 }
-                return fingerprint_engine_path(tmp.path(), bundle_arch, format!("apk:{entry_name}"));
+                return fingerprint_engine_path(
+                    tmp.path(),
+                    bundle_arch,
+                    format!("apk:{entry_name}"),
+                );
             }
             Ok(None) => {
                 return EngineFingerprintContext {
@@ -406,7 +425,10 @@ fn try_collect_engine_fingerprint_with_apk_session(
 }
 
 #[cfg(test)]
-fn try_collect_engine_fingerprint(input_path: &Path, bundle_arch: &str) -> EngineFingerprintContext {
+fn try_collect_engine_fingerprint(
+    input_path: &Path,
+    bundle_arch: &str,
+) -> EngineFingerprintContext {
     try_collect_engine_fingerprint_with_apk_session(input_path, None, bundle_arch)
 }
 
@@ -497,15 +519,7 @@ fn normalize_package_filters(values: &[String]) -> HashSet<String> {
 fn is_non_app_manifest_segment(segment: &str) -> bool {
     matches!(
         segment,
-        "com"
-            | "org"
-            | "net"
-            | "io"
-            | "app"
-            | "dev"
-            | "android"
-            | "androidx"
-            | "example"
+        "com" | "org" | "net" | "io" | "app" | "dev" | "android" | "androidx" | "example"
     )
 }
 
@@ -598,9 +612,7 @@ fn collect_app_package_counts(model: &ProgramModel) -> Vec<(String, usize)> {
 
     let mut items = counts.into_iter().collect::<Vec<_>>();
     items.sort_by(|(a_name, a_count), (b_name, b_count)| {
-        b_count
-            .cmp(a_count)
-            .then_with(|| a_name.cmp(b_name))
+        b_count.cmp(a_count).then_with(|| a_name.cmp(b_name))
     });
     items
 }
@@ -782,7 +794,9 @@ fn collect_selected_bootflow_category_hits(
         let Some(target_va) = entry.target_va else {
             continue;
         };
-        let target_va = addresses.body_start_for_entry(target_va).unwrap_or(target_va);
+        let target_va = addresses
+            .body_start_for_entry(target_va)
+            .unwrap_or(target_va);
         category_discovered.insert(target_va);
         any_discovered.insert(target_va);
         let Some(selected) = selected_by_entry_va.get(&target_va) else {
@@ -824,7 +838,8 @@ fn collect_selected_bootflow_hits(
     selected: &[FunctionPriorityBreakdown],
     bootflow: &BootflowDiscoverySummary,
 ) -> (SelectedBootflowStats, Vec<SelectedBootflowHit>) {
-    let addresses = flutterdec_adapter::model::FunctionAddressIndex::new(model, model.functions.iter());
+    let addresses =
+        flutterdec_adapter::model::FunctionAddressIndex::new(model, model.functions.iter());
     let selected_by_entry_va = selected
         .iter()
         .map(|item| (item.entry_va, item))
@@ -975,7 +990,9 @@ fn apply_function_scope_filter(
         }
     }
     stats.total_after_filter = filtered_functions.len();
-    stats.excluded = stats.total_before_filter.saturating_sub(stats.total_after_filter);
+    stats.excluded = stats
+        .total_before_filter
+        .saturating_sub(stats.total_after_filter);
 
     let mut scoped = model.clone();
     scoped.functions = filtered_functions;
@@ -1022,7 +1039,12 @@ pub fn run_info(
     // authorized adapter that fails is reported as a failure rather than
     // dropped: an `info` that silently omits the model fields looks exactly
     // like a snapshot with nothing in it.
-    let loaded = load_program(layout, &mut bundle, adapter_backend, adapter_timeout_seconds);
+    let loaded = load_program(
+        layout,
+        &mut bundle,
+        adapter_backend,
+        adapter_timeout_seconds,
+    );
     // Both halves, because neither answers alone: the ledger says an adapter was
     // installed for this record, and resolving says the file it named is still
     // there. Reporting only the second called a record installed whenever some
@@ -1038,14 +1060,8 @@ pub fn run_info(
         libapp_path: bundle.libapp_path.display().to_string(),
         arch: bundle.arch.clone(),
         snapshot_hash: bundle.snapshot_hash.clone(),
-        dart_version: bundle
-            .dart_profile
-            .as_ref()
-            .map(|p| p.dart_version.clone()),
-        dart_aliases: bundle
-            .dart_profile
-            .as_ref()
-            .map(|p| p.aliases.clone()),
+        dart_version: bundle.dart_profile.as_ref().map(|p| p.dart_version.clone()),
+        dart_aliases: bundle.dart_profile.as_ref().map(|p| p.aliases.clone()),
         dart_tag_style: bundle
             .dart_profile
             .as_ref()
@@ -1079,7 +1095,9 @@ pub fn run_info(
         android_startup_present: Some(startup_evidence.present),
         android_startup_confidence: Some(startup_evidence.confidence.clone()),
         android_startup_entrypoint_count: Some(startup_evidence.dart_entrypoints.len()),
-        android_startup_flutter_activity_count: Some(startup_evidence.flutter_activity_classes.len()),
+        android_startup_flutter_activity_count: Some(
+            startup_evidence.flutter_activity_classes.len(),
+        ),
     };
 
     let loaded = match loaded {
@@ -1128,7 +1146,8 @@ fn collect_compatibility_warnings(
 ) -> Vec<String> {
     let mut warnings = Vec::new();
     if !registry_record_present {
-        warnings.push("compatibility registry record missing for this snapshot identity".to_string());
+        warnings
+            .push("compatibility registry record missing for this snapshot identity".to_string());
     }
     if !identity_is_exact {
         warnings.push(
@@ -1177,18 +1196,23 @@ struct TargetSelectionStats {
 
 // Display labels at non-callable body starts must not imply callable targets.
 // Symbols outside model bodies (for example runtime stubs) remain available.
-fn call_target_symbols(model: &ProgramModel, symbols: &HashMap<u64, String>) -> (HashMap<u64, String>, std::collections::BTreeSet<u64>) {
+fn call_target_symbols(
+    model: &ProgramModel,
+    symbols: &HashMap<u64, String>,
+) -> (HashMap<u64, String>, std::collections::BTreeSet<u64>) {
     let bodies: HashSet<_> = model.codes.iter().map(|c| c.range.start_va).collect();
     let entries: HashSet<_> = model
         .codes
         .iter()
         .flat_map(|c| c.entry_points.iter().map(|e| e.va))
         .collect();
-    let call_symbols = symbols.iter()
+    let call_symbols = symbols
+        .iter()
         .filter(|(va, _)| !bodies.contains(*va) || entries.contains(*va))
         .map(|(va, name)| (*va, name.clone()))
         .collect();
-    let body_only_labels = symbols.keys()
+    let body_only_labels = symbols
+        .keys()
         .filter(|va| bodies.contains(*va) && !entries.contains(*va))
         .copied()
         .collect();
@@ -1201,16 +1225,17 @@ fn function_matches_target(
     target: FunctionTarget,
 ) -> bool {
     let code = model.code(func.code_id);
-    let has_entry = |va: u64| code.is_some_and(|code| code.entry_points.iter().any(|entry| entry.va == va));
+    let has_entry =
+        |va: u64| code.is_some_and(|code| code.entry_points.iter().any(|entry| entry.va == va));
     let id = u64::from(func.id.0);
     match target {
         FunctionTarget::FunctionId(want) => id == want,
-        FunctionTarget::EntryVa(entry_va) => code.is_some_and(|code| {
-            code.range.start_va == entry_va || has_entry(entry_va)
-        }),
-        FunctionTarget::Any(value) => id == value || code.is_some_and(|code| {
-            code.range.start_va == value || has_entry(value)
-        }),
+        FunctionTarget::EntryVa(entry_va) => {
+            code.is_some_and(|code| code.range.start_va == entry_va || has_entry(entry_va))
+        }
+        FunctionTarget::Any(value) => {
+            id == value || code.is_some_and(|code| code.range.start_va == value || has_entry(value))
+        }
     }
 }
 
@@ -1259,7 +1284,10 @@ fn apply_target_function_filter(
                 format!(
                     "id={} body_va={} {}",
                     func.id,
-                    full_model.code(func.code_id).map(|code| format!("0x{:x}", code.range.start_va)).unwrap_or_else(|| "<missing>".into()),
+                    full_model
+                        .code(func.code_id)
+                        .map(|code| format!("0x{:x}", code.range.start_va))
+                        .unwrap_or_else(|| "<missing>".into()),
                     func.name_text().unwrap_or("<unnamed>")
                 )
             })
@@ -1327,10 +1355,16 @@ pub fn run_decompile(
                 .unwrap_or_default()
         );
     }
-    let engine_context =
-        try_collect_engine_fingerprint_with_apk_session(input_path, apk_session.as_ref(), &bundle.arch);
-    let mut engine_symbol_ingestion =
-        resolve_local_symbol_targets(layout.symbols_dir(), &bundle.arch, bundle.build_id.as_deref());
+    let engine_context = try_collect_engine_fingerprint_with_apk_session(
+        input_path,
+        apk_session.as_ref(),
+        &bundle.arch,
+    );
+    let mut engine_symbol_ingestion = resolve_local_symbol_targets(
+        layout.symbols_dir(),
+        &bundle.arch,
+        bundle.build_id.as_deref(),
+    );
     let manifest_inspection = if let Some(apk) = apk_session.as_ref() {
         inspect_android_manifest_from_apk_session(apk)
     } else {
@@ -1374,7 +1408,8 @@ pub fn run_decompile(
         .map(|(package, functions)| json!({ "package": package, "functions": functions }))
         .collect::<Vec<_>>();
     let normalized_app_packages = normalize_package_filters(&opt.app_packages);
-    let mut normalized_app_package_list = normalized_app_packages.iter().cloned().collect::<Vec<_>>();
+    let mut normalized_app_package_list =
+        normalized_app_packages.iter().cloned().collect::<Vec<_>>();
     normalized_app_package_list.sort();
     let mut priority_package_hints = normalized_app_package_list.clone();
     if priority_package_hints.is_empty() {
@@ -1482,8 +1517,7 @@ pub fn run_decompile(
         } else {
             HashMap::new()
         };
-    let function_name_provenance_stats =
-        collect_function_name_provenance_stats(&model.functions);
+    let function_name_provenance_stats = collect_function_name_provenance_stats(&model.functions);
     let pool_semantic_hints = if opt.engine_options.pool_semantic_hints {
         build_pool_semantic_hints(&model, &hints)
     } else if opt.engine_options.pool_value_hints {
@@ -1496,15 +1530,19 @@ pub fn run_decompile(
     } else {
         0
     };
-    let pool_target_symbols = if opt.engine_options.pool_semantic_hints
-        && opt.engine_options.canonical_model_symbols
-    {
-        build_pool_target_symbols(&pool_semantic_hints, &pool_value_hints)
-    } else {
-        HashMap::new()
-    };
+    let pool_target_symbols =
+        if opt.engine_options.pool_semantic_hints && opt.engine_options.canonical_model_symbols {
+            build_pool_target_symbols(&pool_semantic_hints, &pool_value_hints)
+        } else {
+            HashMap::new()
+        };
 
-    runners_symbols::merge_disassembly_symbols(&mut symbol_names, &mut symbol_quality, &model_symbols.ambiguous, &disasm);
+    runners_symbols::merge_disassembly_symbols(
+        &mut symbol_names,
+        &mut symbol_quality,
+        &model_symbols.ambiguous,
+        &disasm,
+    );
     for (va, name) in &pool_target_symbols {
         merge_symbol_name(
             &mut symbol_names,
@@ -1535,18 +1573,17 @@ pub fn run_decompile(
         HashSet::new()
     } else {
         direct_branches(&bundle.vm_instr, bundle.vm_instr_va)
-            .chain(direct_branches(&bundle.isolate_instr, bundle.isolate_instr_va))
+            .chain(direct_branches(
+                &bundle.isolate_instr,
+                bundle.isolate_instr_va,
+            ))
             .map(|(_, _, target_va)| target_va)
             .collect()
     };
     for map_path in &opt.extra_symbol_map_targets {
-        let ext = load_symbol_target_symbols(map_path, opt.include_nearest_symbol_map, &app_targets)
-            .with_context(|| {
-                format!(
-                    "load symbol target map from {}",
-                    map_path.display()
-                )
-            })?;
+        let ext =
+            load_symbol_target_symbols(map_path, opt.include_nearest_symbol_map, &app_targets)
+                .with_context(|| format!("load symbol target map from {}", map_path.display()))?;
         for (va, name) in ext {
             merge_symbol_name(
                 &mut symbol_names,
@@ -1559,7 +1596,11 @@ pub fn run_decompile(
         }
     }
     for map_path in &engine_symbol_ingestion.loaded_paths.clone() {
-        if opt.extra_symbol_map_targets.iter().any(|explicit| explicit == map_path) {
+        if opt
+            .extra_symbol_map_targets
+            .iter()
+            .any(|explicit| explicit == map_path)
+        {
             continue;
         }
         let ext = match load_symbol_target_symbols(
@@ -1572,7 +1613,9 @@ pub fn run_decompile(
             Err(err) => {
                 engine_symbol_ingestion.error =
                     Some(format!("load {}: {err:#}", map_path.display()));
-                engine_symbol_ingestion.loaded_paths.retain(|path| path != map_path);
+                engine_symbol_ingestion
+                    .loaded_paths
+                    .retain(|path| path != map_path);
                 continue;
             }
         };
@@ -1663,13 +1706,8 @@ pub fn run_decompile(
         &priority_package_hints,
         &app_package_counts,
     );
-    let layout_functions = build_layout_functions(
-        &model,
-        &pseudo,
-        &disasm,
-        &hints,
-        root_package.as_deref(),
-    );
+    let layout_functions =
+        build_layout_functions(&model, &pseudo, &disasm, &hints, root_package.as_deref());
     let layout_plan = plan_layout(
         &layout_functions,
         root_package.as_deref(),
@@ -1767,8 +1805,9 @@ pub fn run_decompile(
                 Vec::new(),
             )
         };
-    let semantic_total =
-        report.semantic_direct_calls + report.semantic_indirect_calls + report.dispatch_selector_calls;
+    let semantic_total = report.semantic_direct_calls
+        + report.semantic_indirect_calls
+        + report.dispatch_selector_calls;
     let semantic_ratio = if report.total_calls == 0 {
         0.0
     } else {
@@ -1785,7 +1824,8 @@ pub fn run_decompile(
         .take(64)
         .cloned()
         .collect::<Vec<FunctionPriorityBreakdown>>();
-    let prioritization_package_counts = collect_selected_priority_package_counts(&prioritization_selected);
+    let prioritization_package_counts =
+        collect_selected_priority_package_counts(&prioritization_selected);
     let prioritization_package_counts_top = prioritization_package_counts
         .iter()
         .take(20)
@@ -1799,23 +1839,24 @@ pub fn run_decompile(
     };
     let mut preferred_priority_packages = normalize_package_filters(&priority_package_hints);
     preferred_priority_packages.insert("app".to_string());
-    let preferred_package_stats =
-        collect_selected_preferred_package_stats(&prioritization_selected, &preferred_priority_packages);
-    let preferred_package_ratio = if preferred_package_stats.preferred_app
-        + preferred_package_stats.other_app
-        == 0
-    {
-        0.0
-    } else {
-        preferred_package_stats.preferred_app as f64
-            / (preferred_package_stats.preferred_app + preferred_package_stats.other_app) as f64
-    };
+    let preferred_package_stats = collect_selected_preferred_package_stats(
+        &prioritization_selected,
+        &preferred_priority_packages,
+    );
+    let preferred_package_ratio =
+        if preferred_package_stats.preferred_app + preferred_package_stats.other_app == 0 {
+            0.0
+        } else {
+            preferred_package_stats.preferred_app as f64
+                / (preferred_package_stats.preferred_app + preferred_package_stats.other_app) as f64
+        };
     let prioritization_unknown_count = prioritization_package_counts
         .iter()
         .find(|(name, _)| name == "unknown")
         .map(|(_, count)| *count)
         .unwrap_or(0usize);
-    let prioritization_component_totals = collect_selected_priority_component_totals(&prioritization_selected);
+    let prioritization_component_totals =
+        collect_selected_priority_component_totals(&prioritization_selected);
     let prioritization_component_totals_top = prioritization_component_totals
         .iter()
         .take(30)

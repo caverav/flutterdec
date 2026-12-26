@@ -8,12 +8,7 @@
 use flutterdec_disasm_arm64::Hint;
 
 fn normalize_method_selector(name: &str) -> String {
-    let tail = name
-        .trim()
-        .rsplit(['.', ':'])
-        .next()
-        .unwrap_or(name)
-        .trim();
+    let tail = name.trim().rsplit(['.', ':']).next().unwrap_or(name).trim();
     tail.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .to_ascii_lowercase()
 }
@@ -173,7 +168,8 @@ pub(crate) fn hint_kinds_for_selector(
 /// here.
 pub(crate) fn dart_selector_of(function: &flutterdec_adapter::model::Function) -> Option<&str> {
     let name = function.name.as_ref()?;
-    (name.provenance != flutterdec_adapter::model::Provenance::Derived).then_some(name.text.as_str())
+    (name.provenance != flutterdec_adapter::model::Provenance::Derived)
+        .then_some(name.text.as_str())
 }
 
 /// Hints derived from the names the adapter already recovered.

@@ -45,11 +45,11 @@ fn prunes_duplicate_null_returns_as_dead_statements() {
     let symbols = HashMap::new();
     let mut emitter = FuncEmitter::new(&ir, &symbols);
     emitter.lines = vec![
-            "dynamic dupNull(dynamic arg0) {".to_string(),
-            "  return null;".to_string(),
-            "  return null;".to_string(),
-            "}".to_string(),
-        ];
+        "dynamic dupNull(dynamic arg0) {".to_string(),
+        "  return null;".to_string(),
+        "  return null;".to_string(),
+        "}".to_string(),
+    ];
 
     emitter.compact_lines();
     assert_eq!(
@@ -588,7 +588,6 @@ fn aliases_frame_and_return_registers_with_semantic_names() {
     );
 }
 
-
 #[test]
 fn strip_join_annotation_span_leaves_other_comments_intact() {
     let line = "  sink(reg0 /* cond */); // unlifted instruction: x1 { }";
@@ -860,7 +859,15 @@ fn a_stack_slot_alias_leaves_recovered_text_alone() {
 fn recovered_text_that_spells_a_stack_slot_is_not_a_read_of_it() {
     let out = calls_with_pool_string(
         "see sp[0x10]",
-        &["x1", "bl #0x2000", "x1", "bl #0x2000", "x1", "bl #0x2000", "ret"],
+        &[
+            "x1",
+            "bl #0x2000",
+            "x1",
+            "bl #0x2000",
+            "x1",
+            "bl #0x2000",
+            "ret",
+        ],
     );
     assert_eq!(out.matches(r#""see sp[0x10]""#).count(), 1, "{out}");
     assert!(!out.contains("stackSlot0x10"), "{out}");
@@ -997,7 +1004,10 @@ fn preserves_dart_patch_library_segments_in_call_intent() {
     };
 
     let mut symbols = HashMap::new();
-    symbols.insert(0x5100, "dart_core_patch_bool_patch_fromEnvironment".to_string());
+    symbols.insert(
+        0x5100,
+        "dart_core_patch_bool_patch_fromEnvironment".to_string(),
+    );
     let artifact = emit_pseudocode(&ir, &symbols);
     assert!(
         artifact.source.contains(
@@ -1037,7 +1047,10 @@ fn preserves_dart_owner_segment_in_call_intent() {
     };
 
     let mut symbols = HashMap::new();
-    symbols.insert(0x5200, "dart_typed_data_TypedData_offsetInBytes".to_string());
+    symbols.insert(
+        0x5200,
+        "dart_typed_data_TypedData_offsetInBytes".to_string(),
+    );
     let artifact = emit_pseudocode(&ir, &symbols);
     assert!(
         artifact.source.contains(
@@ -1209,7 +1222,10 @@ fn annotates_flutter_framework_call_intents() {
 
     let mut symbols = HashMap::new();
     symbols.insert(0x6100, "flutter_widgets_State_setState".to_string());
-    symbols.insert(0x6200, "flutter_widgets_StatefulWidget_createState".to_string());
+    symbols.insert(
+        0x6200,
+        "flutter_widgets_StatefulWidget_createState".to_string(),
+    );
     let artifact = emit_pseudocode(&ir, &symbols);
     assert!(
         artifact
@@ -1256,7 +1272,10 @@ fn preserves_flutter_class_and_method_tokens_with_underscores() {
     };
 
     let mut symbols = HashMap::new();
-    symbols.insert(0x6210, "flutter_widgets_Render_Flex_perform_layout".to_string());
+    symbols.insert(
+        0x6210,
+        "flutter_widgets_Render_Flex_perform_layout".to_string(),
+    );
     let artifact = emit_pseudocode(&ir, &symbols);
     assert!(
         artifact.source.contains(
@@ -1266,7 +1285,6 @@ fn preserves_flutter_class_and_method_tokens_with_underscores() {
         artifact.source
     );
 }
-
 
 /// A resolved pool slot is a known string wherever it is used, not only where
 /// it happens to land in a call argument.
@@ -1467,10 +1485,7 @@ fn preserves_package_owner_and_method_tokens_with_underscores() {
     };
 
     let mut symbols = HashMap::new();
-    symbols.insert(
-        0x6310,
-        "package_spotube_Foo_Bar_internal_init".to_string(),
-    );
+    symbols.insert(0x6310, "package_spotube_Foo_Bar_internal_init".to_string());
     let artifact = emit_pseudocode(&ir, &symbols);
     assert!(
         artifact.source.contains(
@@ -1553,7 +1568,14 @@ fn does_not_name_a_direct_call_from_a_selector_like_pool_string() {
             "{selector} in an argument must not rename {callee_name}:\n{}",
             artifact.source
         );
-        for tag in ["framework:", "stdlib:", "runtime:", "native:", "owner:", "[selector]"] {
+        for tag in [
+            "framework:",
+            "stdlib:",
+            "runtime:",
+            "native:",
+            "owner:",
+            "[selector]",
+        ] {
             assert!(
                 !artifact.source.contains(tag),
                 "{selector} in an argument must not be printed as a {tag} claim about {callee_name}:\n{}",
@@ -1562,7 +1584,6 @@ fn does_not_name_a_direct_call_from_a_selector_like_pool_string() {
         }
     }
 }
-
 
 /// `resultTmpN` claims the local was assigned from a call result, so a `t`-prefixed
 /// value that is not a numbered call temporary must not earn that name.

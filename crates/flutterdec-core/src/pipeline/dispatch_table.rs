@@ -8,8 +8,11 @@ fn write_dispatch_table(out_dir: &Path, model: &ProgramModel) -> Result<()> {
         }
         return Ok(());
     };
-    fs::write(&path, serde_json::to_vec(&dispatch_table_document(table, model))?)
-        .with_context(|| format!("failed writing {}", path.display()))
+    fs::write(
+        &path,
+        serde_json::to_vec(&dispatch_table_document(table, model))?,
+    )
+    .with_context(|| format!("failed writing {}", path.display()))
 }
 
 fn dispatch_table_document(table: &serde_json::Value, model: &ProgramModel) -> serde_json::Value {
@@ -26,11 +29,14 @@ fn dispatch_table_document(table: &serde_json::Value, model: &ProgramModel) -> s
         .collect();
     let mut functions: BTreeMap<u32, Vec<serde_json::Value>> = BTreeMap::new();
     for function in &model.functions {
-        functions.entry(function.code_id.0).or_default().push(json!({
-            "id": function.id.0,
-            "class": function.owner.and_then(|owner| classes.get(&owner.0)),
-            "name": function.name.as_ref().map(|name| name.text.as_str()),
-        }));
+        functions
+            .entry(function.code_id.0)
+            .or_default()
+            .push(json!({
+                "id": function.id.0,
+                "class": function.owner.and_then(|owner| classes.get(&owner.0)),
+                "name": function.name.as_ref().map(|name| name.text.as_str()),
+            }));
     }
     let codes: BTreeMap<u32, serde_json::Value> = model
         .codes

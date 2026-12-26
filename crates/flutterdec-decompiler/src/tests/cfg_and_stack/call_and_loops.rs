@@ -345,9 +345,7 @@ fn emits_callable_style_for_noncanonical_indirect_targets() {
     let symbols = HashMap::new();
     let artifact = emit_pseudocode(&ir, &symbols);
     assert!(
-        artifact
-            .source
-            .contains("xzr(); // indirect via: xzr"),
+        artifact.source.contains("xzr(); // indirect via: xzr"),
         "noncanonical indirect targets should still prefer callable fallback style:\n{}",
         artifact.source
     );
@@ -798,31 +796,32 @@ fn an_immediate_pool_entry_is_annotated_not_substituted_typed_or_hoisted() {
                 .chain(store_to_local(0xc508))
                 .chain(store_to_local(0xc510))
                 .chain([
-                LlirInstr {
-                    va: 0xc518,
-                    op: IROp::LoadPool,
-                    src: "x9".to_string(),
-                    target: "pool[5]".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc51c,
-                    op: IROp::Other,
-                    src: "ldr x9, [x9, #7]".to_string(),
-                    target: String::new(),
-                },
-                LlirInstr {
-                    va: 0xc520,
-                    op: IROp::Call,
-                    src: "blr x9".to_string(),
-                    target: "x9".to_string(),
-                },
-                LlirInstr {
-                    va: 0xc524,
-                    op: IROp::Return,
-                    src: "ret".to_string(),
-                    target: String::new(),
-                },
-            ]).collect(),
+                    LlirInstr {
+                        va: 0xc518,
+                        op: IROp::LoadPool,
+                        src: "x9".to_string(),
+                        target: "pool[5]".to_string(),
+                    },
+                    LlirInstr {
+                        va: 0xc51c,
+                        op: IROp::Other,
+                        src: "ldr x9, [x9, #7]".to_string(),
+                        target: String::new(),
+                    },
+                    LlirInstr {
+                        va: 0xc520,
+                        op: IROp::Call,
+                        src: "blr x9".to_string(),
+                        target: "x9".to_string(),
+                    },
+                    LlirInstr {
+                        va: 0xc524,
+                        op: IROp::Return,
+                        src: "ret".to_string(),
+                        target: String::new(),
+                    },
+                ])
+                .collect(),
             succs: Vec::new(),
             preds: Vec::new(),
         }],
@@ -846,12 +845,8 @@ fn an_immediate_pool_entry_is_annotated_not_substituted_typed_or_hoisted() {
         src.matches(&annotated).count(),
         "an annotation is never nested or doubled:\n{src}"
     );
-    let bare = emit_pseudocode_with_pool_context(
-        &ir,
-        &pool_symbols(),
-        &HashMap::new(),
-        &HashMap::new(),
-    );
+    let bare =
+        emit_pseudocode_with_pool_context(&ir, &pool_symbols(), &HashMap::new(), &HashMap::new());
     assert!(
         src.contains("dynamic poolVal1;") && bare.source.contains("dynamic poolVal1;"),
         "the local keeps the name and type it gets without the annotation:\n{src}"
@@ -1122,10 +1117,7 @@ fn text_with_a_blank_or_an_escaped_character_is_no_selector_candidate() {
     // The value is read twice: from the hint, then from the literal in the argument.
     let candidate = |value: &str| {
         let literal = format!("\"{}\" /* pool[1] */", escape_pool_string_text(value));
-        infer_selector_candidate_from_context(
-            &[literal],
-            &HashMap::from([(1, value.to_string())]),
-        )
+        infer_selector_candidate_from_context(&[literal], &HashMap::from([(1, value.to_string())]))
     };
     assert_eq!(candidate("setState").as_deref(), Some("setState"));
     for text in [
@@ -1397,7 +1389,9 @@ fn does_not_name_a_call_from_argument_selector_metadata_without_pool_string() {
 
     let artifact = emit_pseudocode_with_pool_context(&ir, &symbols, &pool, &metadata);
     assert!(
-        artifact.source.contains("indirectTarget9(pool[89]); // indirect via: indirectTarget9"),
+        artifact
+            .source
+            .contains("indirectTarget9(pool[89]); // indirect via: indirectTarget9"),
         "selector metadata on an argument must not name the call:\n{}",
         artifact.source
     );
@@ -1605,14 +1599,16 @@ fn does_not_name_a_call_from_a_bare_pool_selector_without_a_target_va() {
     let artifact =
         emit_pseudocode_with_pool_context(&ir, &HashMap::new(), &HashMap::new(), &metadata);
     assert!(
-        artifact.source.contains(
-            "indirectTarget9(); // target: pool[13].f8, indirect via: indirectTarget9"
-        ),
+        artifact
+            .source
+            .contains("indirectTarget9(); // target: pool[13].f8, indirect via: indirectTarget9"),
         "a bare pool selector with no target_va must keep the recovered target name:\n{}",
         artifact.source
     );
     assert!(
-        !artifact.source.contains("dispatch.veryCustomProjectSelector("),
+        !artifact
+            .source
+            .contains("dispatch.veryCustomProjectSelector("),
         "a bare pool selector with no target_va must not become a dispatch method name:\n{}",
         artifact.source
     );
@@ -1683,9 +1679,9 @@ fn does_not_name_a_call_from_a_table_selector_under_an_owner_that_sanitizes_away
         immediate: None,
     });
     assert!(
-        artifact.source.contains(
-            "indirectTarget9(); // target: pool[77].f8, indirect via: indirectTarget9"
-        ),
+        artifact
+            .source
+            .contains("indirectTarget9(); // target: pool[77].f8, indirect via: indirectTarget9"),
         "an owner that sanitizes away must leave the recovered target name:\n{}",
         artifact.source
     );
@@ -1711,9 +1707,9 @@ fn does_not_name_a_call_from_a_library_uri_without_an_owner_class() {
         immediate: None,
     });
     assert!(
-        artifact.source.contains(
-            "indirectTarget9(); // target: pool[77].f8, indirect via: indirectTarget9"
-        ),
+        artifact
+            .source
+            .contains("indirectTarget9(); // target: pool[77].f8, indirect via: indirectTarget9"),
         "a library URI without an owner class must leave the recovered target name:\n{}",
         artifact.source
     );
@@ -1738,9 +1734,9 @@ fn does_not_name_a_call_from_a_selector_under_an_owner_that_sanitizes_away() {
         immediate: None,
     });
     assert!(
-        artifact.source.contains(
-            "indirectTarget9(); // target: pool[77].f8, indirect via: indirectTarget9"
-        ),
+        artifact
+            .source
+            .contains("indirectTarget9(); // target: pool[77].f8, indirect via: indirectTarget9"),
         "a non-ascii owner that sanitizes away must leave the recovered target name:\n{}",
         artifact.source
     );
@@ -1873,9 +1869,7 @@ fn does_not_rewrite_indirect_call_from_target_va_when_symbol_is_generic() {
 
     let artifact = emit_pseudocode_with_pool_context(&ir, &symbols, &pool, &metadata);
     assert!(
-        artifact
-            .source
-            .contains("indirectTarget9()"),
+        artifact.source.contains("indirectTarget9()"),
         "generic target symbols should not force semantic rewrite:\n{}",
         artifact.source
     );
@@ -1943,9 +1937,7 @@ fn does_not_rewrite_indirect_call_from_target_va_when_symbol_is_tool_placeholder
 
     let artifact = emit_pseudocode_with_pool_context(&ir, &symbols, &pool, &metadata);
     assert!(
-        artifact
-            .source
-            .contains("indirectTarget9()"),
+        artifact.source.contains("indirectTarget9()"),
         "tool placeholder target symbols should not force semantic rewrite:\n{}",
         artifact.source
     );
@@ -2548,9 +2540,9 @@ fn keeps_callable_fallback_for_null_pool_marker() {
     pool.insert(18u64, "Null".to_string());
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
-        artifact.source.contains(
-            "indirectTarget9(\"Null\" /* pool[18] */); // indirect via: indirectTarget9"
-        ),
+        artifact
+            .source
+            .contains("indirectTarget9(\"Null\" /* pool[18] */); // indirect via: indirectTarget9"),
         "null marker should avoid selector-based dispatch rewrites:\n{}",
         artifact.source
     );
@@ -2612,7 +2604,9 @@ fn propagates_selector_hint_through_local_slot_assignment() {
     pool.insert(16u64, "String: \"icon\"".to_string());
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
-        artifact.source.contains("selector candidate, unverified: icon"),
+        artifact
+            .source
+            .contains("selector candidate, unverified: icon"),
         "selector should survive local-slot temp traffic:\n{}",
         artifact.source
     );
@@ -2676,7 +2670,9 @@ fn propagates_selector_hint_through_stack_slot_assignment() {
     pool.insert(16u64, "String: \"icon\"".to_string());
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
-        artifact.source.contains("selector candidate, unverified: icon"),
+        artifact
+            .source
+            .contains("selector candidate, unverified: icon"),
         "selector should survive stack-slot temp traffic:\n{}",
         artifact.source
     );
@@ -2756,7 +2752,9 @@ fn does_not_propagate_selector_hint_through_a_stack_slot_address() {
         artifact.source
     );
     assert!(
-        !artifact.source.contains("selector candidate, unverified: icon"),
+        !artifact
+            .source
+            .contains("selector candidate, unverified: icon"),
         "an address is not the value stored through it, so it carries no selector:\n{}",
         artifact.source
     );
@@ -2819,7 +2817,9 @@ fn propagates_selector_hint_through_object_field_assignment() {
     pool.insert(16u64, "String: \"icon\"".to_string());
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
-        artifact.source.contains("selector candidate, unverified: icon"),
+        artifact
+            .source
+            .contains("selector candidate, unverified: icon"),
         "selector should survive object-field temp traffic:\n{}",
         artifact.source
     );
@@ -2894,7 +2894,9 @@ fn propagates_selector_hint_through_object_base_alias() {
     pool.insert(16u64, "String: \"icon\"".to_string());
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
-        artifact.source.contains("selector candidate, unverified: icon"),
+        artifact
+            .source
+            .contains("selector candidate, unverified: icon"),
         "selector should survive object base aliasing:\n{}",
         artifact.source
     );
@@ -2981,9 +2983,7 @@ fn drops_stale_selector_hint_after_object_base_alias_reassignment() {
         artifact.source
     );
     assert!(
-        artifact
-            .source
-            .contains("indirectTarget9(")
+        artifact.source.contains("indirectTarget9(")
             && artifact.source.contains("// indirect via: indirectTarget9"),
         "without live selector hints, indirect call should fall back:\n{}",
         artifact.source

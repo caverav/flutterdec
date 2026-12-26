@@ -191,11 +191,7 @@ impl<'a> FuncEmitter<'a> {
     /// rather than an inner loop, so a rewrite of that block has to account for
     /// each of them. Only `while (...)` opens a loop here: the emitter writes no
     /// `for`, `do`, or `switch` block into a body.
-    pub(super) fn breaks_leaving_block(
-        lines: &[String],
-        start: usize,
-        end: usize,
-    ) -> Vec<usize> {
+    pub(super) fn breaks_leaving_block(lines: &[String], start: usize, end: usize) -> Vec<usize> {
         if start >= end || end > lines.len() {
             return Vec::new();
         }
@@ -262,7 +258,6 @@ impl<'a> FuncEmitter<'a> {
         }
         Some(lines[top_level[0]].trim().to_string())
     }
-
 }
 
 #[cfg(test)]

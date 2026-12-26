@@ -34,9 +34,7 @@ fn counted_identifier_refs(code: &str) -> (usize, usize) {
         // register through `named_register_alias`, which yields `regN`. Counting
         // only `xN` reported zero on every real binary while thousands of `regN`
         // were being emitted.
-        let register_suffix = run
-            .strip_prefix('x')
-            .or_else(|| run.strip_prefix("reg"));
+        let register_suffix = run.strip_prefix('x').or_else(|| run.strip_prefix("reg"));
         if register_suffix.is_some_and(|suffix| is_spelled_index(suffix, 30)) {
             register_refs += 1;
         }
@@ -91,25 +89,37 @@ struct TrippedGate {
 
 fn tripped_gates(report: &QualityReport, opt: &DecompileOptions) -> Vec<TrippedGate> {
     let mut tripped = Vec::new();
-    if opt.max_placeholder_ifs.is_some_and(|max| report.placeholder_ifs > max) {
+    if opt
+        .max_placeholder_ifs
+        .is_some_and(|max| report.placeholder_ifs > max)
+    {
         tripped.push(TrippedGate {
             reason: "placeholder if-count exceeded threshold",
             measured_limit: format!("--max-placeholder-ifs {}", report.placeholder_ifs),
         });
     }
-    if opt.max_unresolved_cf.is_some_and(|max| report.unresolved_cf > max) {
+    if opt
+        .max_unresolved_cf
+        .is_some_and(|max| report.unresolved_cf > max)
+    {
         tripped.push(TrippedGate {
             reason: "unresolved control-flow count exceeded threshold",
             measured_limit: format!("--max-unresolved-cf {}", report.unresolved_cf),
         });
     }
-    if opt.max_indirect_call_ratio.is_some_and(|max| report.indirect_call_ratio > max) {
+    if opt
+        .max_indirect_call_ratio
+        .is_some_and(|max| report.indirect_call_ratio > max)
+    {
         tripped.push(TrippedGate {
             reason: "indirect call ratio exceeded threshold",
             measured_limit: format!("--max-indirect-call-ratio {}", report.indirect_call_ratio),
         });
     }
-    if opt.min_disassembly_ratio.is_some_and(|min| report.disassembly_ratio < min) {
+    if opt
+        .min_disassembly_ratio
+        .is_some_and(|min| report.disassembly_ratio < min)
+    {
         tripped.push(TrippedGate {
             reason: "disassembly ratio below threshold",
             measured_limit: format!("--min-disassembly-ratio {}", report.disassembly_ratio),
@@ -162,12 +172,17 @@ fn quality_from_artifacts(
         unlifted_instructions += p.unlifted_instructions;
         target_va_symbol_calls += p.target_va_symbol_calls;
     }
-    let text_counters = parallel_map(pseudo, default_workers(), || (), |_, p| {
-        p.source
-            .lines()
-            .map(source_text_counters)
-            .fold([0usize; 6], add_counters)
-    });
+    let text_counters = parallel_map(
+        pseudo,
+        default_workers(),
+        || (),
+        |_, p| {
+            p.source
+                .lines()
+                .map(source_text_counters)
+                .fold([0usize; 6], add_counters)
+        },
+    );
     let [block_helper_refs, raw_arg_name_refs, raw_register_name_refs, placeholder_cond_markers, omitted_path_markers, loop_backedge_markers] =
         text_counters.into_iter().fold([0usize; 6], add_counters);
 
@@ -225,7 +240,6 @@ fn quality_from_artifacts(
     report
 }
 
-
 #[cfg(test)]
 mod quality_tests {
     use super::*;
@@ -236,8 +250,8 @@ mod quality_tests {
         // hand-writes the span it is testing keeps passing on its own copy after
         // the emitter has moved, which is the drift this whole boundary exists
         // to prevent.
-        let annotation = flutterdec_decompiler::EXHAUSTIVE_JOIN_ANNOTATION
-            .render(&["arg3", "_block_7()"]);
+        let annotation =
+            flutterdec_decompiler::EXHAUSTIVE_JOIN_ANNOTATION.render(&["arg3", "_block_7()"]);
         let source = format!(
             "sink(reg0{annotation}); /* cond */ // omitted complex path; loop back-edges: x1"
         );
@@ -297,7 +311,10 @@ mod quality_tests {
     #[test]
     fn stripping_is_a_noop_for_pre_annotation_source() {
         let source = "sink(reg0 /* cond */); // 3 instructions not lifted: arg2 _block_9";
-        assert_eq!(flutterdec_decompiler::strip_join_annotation_span(source), source);
+        assert_eq!(
+            flutterdec_decompiler::strip_join_annotation_span(source),
+            source
+        );
     }
 
     /// One fixture per annotation literal, driven off the shared table so a
@@ -317,7 +334,8 @@ mod quality_tests {
                 vec!["arg0", "_block_7()"],
                 vec!["arg0", "_block_7()", "reg9"],
             ] {
-                let annotated = bare.replacen("reg0", &format!("reg0{}", literal.render(&values)), 1);
+                let annotated =
+                    bare.replacen("reg0", &format!("reg0{}", literal.render(&values)), 1);
                 assert_eq!(
                     source_text_counters(&annotated),
                     expected,

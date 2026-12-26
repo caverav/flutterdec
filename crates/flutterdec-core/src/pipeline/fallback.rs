@@ -151,7 +151,9 @@ fn recover_code_candidates(instr: &[u8], base_va: u64) -> Vec<Code> {
     let in_region = |va: u64| va >= base_va && va < end_va && (va - base_va).is_multiple_of(4);
     let words = || {
         let chunks = instr.as_chunks::<4>().0.iter();
-        chunks.zip(0u64..).map(|(chunk, index)| (base_va + index * 4, u32::from_le_bytes(*chunk)))
+        chunks
+            .zip(0u64..)
+            .map(|(chunk, index)| (base_va + index * 4, u32::from_le_bytes(*chunk)))
     };
 
     let mut starts: BTreeSet<u64> = BTreeSet::new();
@@ -205,7 +207,10 @@ fn recover_code_candidates(instr: &[u8], base_va: u64) -> Vec<Code> {
         let id = out.len() as u32;
         out.push(Code {
             id: CodeId(id),
-            range: CodeRange { start_va: *start, size },
+            range: CodeRange {
+                start_va: *start,
+                size,
+            },
             code_section_va: base_va,
             provenance: Provenance::Heuristic,
             entry_points: vec![CodeEntryPoint::new(*start, CodeEntryPointKind::Entry)],

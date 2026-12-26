@@ -1,6 +1,6 @@
 use flutterdec_decompiler::PseudocodeArtifact;
-use std::collections::{HashMap, HashSet};
 use flutterdec_disasm_arm64::{HintKind, ProgramHints};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct SemanticIntentSummary {

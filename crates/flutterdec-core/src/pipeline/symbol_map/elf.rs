@@ -21,7 +21,11 @@ fn collect_exec_sections(elf: &Elf, bytes: &[u8]) -> Vec<ExecSection> {
             continue;
         }
 
-        let name = elf.shdr_strtab.get_at(sh.sh_name).unwrap_or("<exec>").to_string();
+        let name = elf
+            .shdr_strtab
+            .get_at(sh.sh_name)
+            .unwrap_or("<exec>")
+            .to_string();
         out.push(ExecSection {
             name,
             addr: sh.sh_addr,

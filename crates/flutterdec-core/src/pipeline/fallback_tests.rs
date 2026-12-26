@@ -59,10 +59,7 @@ fn bundle_with(instr: Vec<u8>, base_va: u64) -> SnapshotBundle {
         dart_profile: None,
         snapshot_features: Some("product arm64".to_string()),
         compressed_pointers: Some(true),
-        identity: identity(
-            Some("80a49c7111088100a233b2ae788e1f48"),
-            HashSource::Header,
-        ),
+        identity: identity(Some("80a49c7111088100a233b2ae788e1f48"), HashSource::Header),
     }
 }
 
@@ -73,14 +70,18 @@ fn a_frame_prologue_starts_a_candidate_and_the_next_start_ends_it() {
     let functions = recover_code_candidates(&stream(&words), 0x1000);
 
     assert_eq!(starts(&functions), vec![0x1000, 0x1010]);
-    assert_eq!(functions[0].range.size, 0x10, "the next start bounds the first");
     assert_eq!(
-        functions[1].range.size,
-        0x10,
+        functions[0].range.size, 0x10,
+        "the next start bounds the first"
+    );
+    assert_eq!(
+        functions[1].range.size, 0x10,
         "the end of the region bounds the last"
     );
     assert!(
-        functions.iter().all(|f| f.provenance == Provenance::Heuristic),
+        functions
+            .iter()
+            .all(|f| f.provenance == Provenance::Heuristic),
         "a prologue is evidence of a boundary and of nothing else"
     );
     assert_eq!(
@@ -115,30 +116,30 @@ fn a_single_call_is_enough_to_start_a_candidate() {
 #[test]
 fn only_a_dart_frame_push_after_terminating_code_starts_a_candidate() {
     let words = [
-        PROLOGUE, // 0: first word of the region
-        NOP,      // 1
-        RET,      // 2
+        PROLOGUE,    // 0: first word of the region
+        NOP,         // 1
+        RET,         // 2
         SP_PROLOGUE, // 3: a native push after a return is still not a Dart one
-        NOP,      // 4
-        NOP,      // 5
-        RET,      // 6
-        PROLOGUE, // 7: after a return
-        NOP,      // 8
-        PROLOGUE, // 9: fall-through from the NOP, so not a function start
-        NOP,      // 10
-        RET,      // 11
-        PROLOGUE, // 12: after a return
-        NOP,      // 13
-        B_NEXT,   // 14: an unconditional branch, so nothing falls through
-        PROLOGUE, // 15: after a branch
+        NOP,         // 4
+        NOP,         // 5
+        RET,         // 6
+        PROLOGUE,    // 7: after a return
+        NOP,         // 8
+        PROLOGUE,    // 9: fall-through from the NOP, so not a function start
+        NOP,         // 10
+        RET,         // 11
+        PROLOGUE,    // 12: after a return
+        NOP,         // 13
+        B_NEXT,      // 14: an unconditional branch, so nothing falls through
+        PROLOGUE,    // 15: after a branch
         0xD420_0000, // 16: brk #0
-        PROLOGUE, // 17: after a trap
-        NOP,      // 18
-        bl(19, 0), // 19: a call that does not return (target is the base, already a start)
-        PROLOGUE, // 20: after a call
+        PROLOGUE,    // 17: after a trap
+        NOP,         // 18
+        bl(19, 0),   // 19: a call that does not return (target is the base, already a start)
+        PROLOGUE,    // 20: after a call
         0xD61F_0200, // 21: br x16
-        PROLOGUE, // 22: after an indirect branch
-        RET,      // 23
+        PROLOGUE,    // 22: after an indirect branch
+        RET,         // 23
     ];
     let base = 0x1000;
     let word_va = |index: u64| base + index * 4;
@@ -226,7 +227,11 @@ fn a_slow_path_starts_the_function_that_branches_to_it() {
     const B_EQ_3: u32 = 0x5400_0060; // b.eq three words ahead
     const B_EQ_7: u32 = 0x5400_00E0;
     let cases: [(&str, &[u32], u64); 8] = [
-        ("after a return", &[RET, NOP, B_EQ_3, NOP, RET, PROLOGUE, RET], 1),
+        (
+            "after a return",
+            &[RET, NOP, B_EQ_3, NOP, RET, PROLOGUE, RET],
+            1,
+        ),
         (
             "after a call that does not return",
             &[NOP, bl(1, 0), NOP, B_EQ_3, NOP, RET, PROLOGUE, RET],
@@ -241,7 +246,9 @@ fn a_slow_path_starts_the_function_that_branches_to_it() {
         (
             "with two branches to it",
             // Only a jump table, say, reaches word 5, so nothing ties it to word 1.
-            &[RET, NOP, B_EQ_7, NOP, RET, NOP, B_EQ_3, NOP, RET, PROLOGUE, RET],
+            &[
+                RET, NOP, B_EQ_7, NOP, RET, NOP, B_EQ_3, NOP, RET, PROLOGUE, RET,
+            ],
             1,
         ),
         (
@@ -256,7 +263,17 @@ fn a_slow_path_starts_the_function_that_branches_to_it() {
         ),
         (
             "with a call made without a frame",
-            &[RET, NOP, bl(2, 0), POP_LINK_REGISTER, B_EQ_3, NOP, RET, PROLOGUE, RET],
+            &[
+                RET,
+                NOP,
+                bl(2, 0),
+                POP_LINK_REGISTER,
+                B_EQ_3,
+                NOP,
+                RET,
+                PROLOGUE,
+                RET,
+            ],
             1,
         ),
         (
@@ -264,7 +281,18 @@ fn a_slow_path_starts_the_function_that_branches_to_it() {
             // LocalSend 1.17.0, 0x609a74: `br x16` to the miss handler, then the
             // class check whose `b.ne` goes back to it.
             &[
-                RET, NOP, 0xD61F_0200, NOP, NOP, NOP, 0x54FF_FF61, NOP, B_EQ_3, NOP, RET, PROLOGUE,
+                RET,
+                NOP,
+                0xD61F_0200,
+                NOP,
+                NOP,
+                NOP,
+                0x54FF_FF61,
+                NOP,
+                B_EQ_3,
+                NOP,
+                RET,
+                PROLOGUE,
                 RET,
             ],
             7,
@@ -383,7 +411,10 @@ fn a_region_with_no_recoverable_code_says_so_instead_of_claiming_a_partial_domai
         .iter()
         .find(|d| d.subject.as_deref() == Some("functions"))
         .expect("a diagnostic for functions");
-    assert_eq!(functions_diagnostic.code, DiagnosticCode::DomainNotRecovered);
+    assert_eq!(
+        functions_diagnostic.code,
+        DiagnosticCode::DomainNotRecovered
+    );
 }
 
 #[test]
@@ -416,13 +447,13 @@ fn a_non_arm64_snapshot_recovers_no_candidates() {
     let words = [PROLOGUE, NOP, NOP, RET, PROLOGUE, NOP, RET, NOP];
     let mut bundle = bundle_with(stream(&words), 0x1000);
     // Same bytes, same recovery, one field different.
-    let arm64 = core_recovered_model(&bundle, CoreFallbackReason::IdentityRejected)
-        .expect("core recovery");
+    let arm64 =
+        core_recovered_model(&bundle, CoreFallbackReason::IdentityRejected).expect("core recovery");
     assert_eq!(arm64.functions.len(), 2);
 
     bundle.identity.target_arch = TargetArch::Unsupported("x64".to_string());
-    let other = core_recovered_model(&bundle, CoreFallbackReason::IdentityRejected)
-        .expect("core recovery");
+    let other =
+        core_recovered_model(&bundle, CoreFallbackReason::IdentityRejected).expect("core recovery");
     assert!(
         other.functions.is_empty(),
         "an x64 instruction stream was read as AArch64"

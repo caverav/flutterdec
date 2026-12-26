@@ -149,7 +149,11 @@ impl Regions {
     }
 }
 
-fn dominators(succs: &[Vec<usize>], preds: &[Vec<usize>], reachable: &[bool]) -> Vec<HashSet<usize>> {
+fn dominators(
+    succs: &[Vec<usize>],
+    preds: &[Vec<usize>],
+    reachable: &[bool],
+) -> Vec<HashSet<usize>> {
     let n = succs.len();
     let all: HashSet<usize> = (0..n).filter(|i| reachable[*i]).collect();
     let mut dom: Vec<HashSet<usize>> = (0..n)
@@ -263,7 +267,6 @@ fn immediate_post_dominators(succs: &[Vec<usize>], reachable: &[bool]) -> Vec<Op
         }
     }
 
-
     // The immediate post-dominator is the nearest strict post-dominator. Nearer
     // nodes are post-dominated by more blocks, so the largest post-dominator set
     // wins: for A -> {B, C} -> D -> exit, both D and exit strictly post-dominate
@@ -290,7 +293,10 @@ fn immediate_post_dominators(succs: &[Vec<usize>], reachable: &[bool]) -> Vec<Op
         .collect()
 }
 
-type LoopInfo = (HashMap<usize, HashSet<usize>>, HashMap<usize, Option<usize>>);
+type LoopInfo = (
+    HashMap<usize, HashSet<usize>>,
+    HashMap<usize, Option<usize>>,
+);
 
 fn natural_loops(
     succs: &[Vec<usize>],

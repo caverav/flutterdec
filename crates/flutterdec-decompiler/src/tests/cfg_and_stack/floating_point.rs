@@ -1,25 +1,45 @@
 /// The body of a function that runs `sources` and stores `stored` in a field.
 fn stored_float(sources: &[&str], stored: &str) -> String {
     let store = format!("stur {stored}, [x1, #7]");
-    let lines: Vec<&str> = sources.iter().copied().chain([store.as_str(), "ret"]).collect();
+    let lines: Vec<&str> = sources
+        .iter()
+        .copied()
+        .chain([store.as_str(), "ret"])
+        .collect();
     stored_over(vec![blk(0, 0x1000, lines_at(0x1000, &lines), vec![])])
 }
 
 #[test]
 fn a_double_reads_as_the_expression_that_computes_it() {
     for (sources, stored, expected) in [
-        (["fmov d1, #2.00000000", "fadd d0, d2, d1"].as_slice(), "d0", "(d2 + 2.0)"),
+        (
+            ["fmov d1, #2.00000000", "fadd d0, d2, d1"].as_slice(),
+            "d0",
+            "(d2 + 2.0)",
+        ),
         (&["fsub d0, d1, d2"], "d0", "(d1 - d2)"),
         (&["fmul d0, d1, d2"], "d0", "(d1 * d2)"),
         (&["fdiv d0, d1, d2"], "d0", "(d1 / d2)"),
         (&["fneg d0, d1"], "d0", "(-d1)"),
-        (&["fmov d1, #2.00000000", "fneg d2, d1", "fneg d0, d2"], "d0", "(-(-2.0))"),
+        (
+            &["fmov d1, #2.00000000", "fneg d2, d1", "fneg d0, d2"],
+            "d0",
+            "(-(-2.0))",
+        ),
         (&["fsqrt d0, d1"], "d0", "sqrt(d1)"),
-        (&["ldur d1, [x2, #0xf]", "mov v0.16b, v1.16b"], "d0", "slot1.f16"),
+        (
+            &["ldur d1, [x2, #0xf]", "mov v0.16b, v1.16b"],
+            "d0",
+            "slot1.f16",
+        ),
         (&["eor v0.16b, v0.16b, v0.16b"], "d0", "0.0"),
         (&["scvtf d0, x2"], "d0", "toDouble(slot1)"),
         (&["scvtf d0, w2"], "d0", "toDouble(signExtend(slot1, 32))"),
-        (&["sbfx x3, x2, #1, #0x1f", "scvtf d0, w3"], "d0", "toDouble(smiUntag(slot1))"),
+        (
+            &["sbfx x3, x2, #1, #0x1f", "scvtf d0, w3"],
+            "d0",
+            "toDouble(smiUntag(slot1))",
+        ),
         (&["fcvt s0, d1"], "s0", "toFloat32(d1)"),
         (&["ldur s1, [x2, #7]", "fcvt d0, s1"], "d0", "slot1.f8"),
         (&["fcvtzs x0, d1"], "x0", "truncateToInt(d1)"),
@@ -47,7 +67,10 @@ fn an_unmodelled_float_write_leaves_no_value() {
         ("fmadd d0, d1, d2, d3", "d0"),
     ] {
         let out = stored_float(&["fmov d0, #2.00000000", write], stored);
-        assert!(out.contains(&format!("slot0.f8 = {stored};")), "{write}\n{out}");
+        assert!(
+            out.contains(&format!("slot0.f8 = {stored};")),
+            "{write}\n{out}"
+        );
     }
 }
 
@@ -85,8 +108,16 @@ fn a_pool_immediate_loaded_into_a_float_register_is_a_double() {
         emit_pseudocode_with_pool_context(&ir, &HashMap::new(), &HashMap::new(), &hints).source
     };
     for (register, immediate, expected) in [
-        ("d0", Some("4607182418800017408 (0x3ff0000000000000)"), "slot0.f8 = 1.0;"),
-        ("d0", Some("-4616189618054758400 (0xbff0000000000000)"), "slot0.f8 = -1.0;"),
+        (
+            "d0",
+            Some("4607182418800017408 (0x3ff0000000000000)"),
+            "slot0.f8 = 1.0;",
+        ),
+        (
+            "d0",
+            Some("-4616189618054758400 (0xbff0000000000000)"),
+            "slot0.f8 = -1.0;",
+        ),
         ("d0", Some("0"), "slot0.f8 = 0.0;"),
         (
             "d0",
@@ -112,7 +143,10 @@ fn a_call_leaves_only_its_result_in_the_float_registers() {
         stored_float(&[&set, "bl 0x9000"], register)
     };
     let out = around("d0");
-    assert!(out.contains("final t1 = ") && out.contains(".f8 = t1;"), "{out}");
+    assert!(
+        out.contains("final t1 = ") && out.contains(".f8 = t1;"),
+        "{out}"
+    );
     let out = around("d1");
     assert!(out.contains(".f8 = d1;"), "{out}");
 }
@@ -173,11 +207,20 @@ fn a_function_that_leaves_a_double_returns_it() {
         stored_over(vec![blk(0, 0x1000, lines_at(0x1000, &lines), vec![])])
     };
     for (sources, expected) in [
-        (["mov x0, x1", "fmov d0, #2.00000000"].as_slice(), "return 2.0;"),
-        (&["fmov d0, #2.00000000", "fadd d0, d0, d1"], "return (2.0 + d1);"),
+        (
+            ["mov x0, x1", "fmov d0, #2.00000000"].as_slice(),
+            "return 2.0;",
+        ),
+        (
+            &["fmov d0, #2.00000000", "fadd d0, d0, d1"],
+            "return (2.0 + d1);",
+        ),
         (&["fmul s0, s1, s2"], "return d0;"),
         (&["fmov d0, #2.00000000", "mov x0, x1"], "return slot0;"),
-        (&["mov x0, x1", "fmov d0, #2.00000000", "stur d0, [x0, #7]"], "return slot0;"),
+        (
+            &["mov x0, x1", "fmov d0, #2.00000000", "stur d0, [x0, #7]"],
+            "return slot0;",
+        ),
         (&["mov x0, x1", "ldr q0, [x15], #0x10"], "return slot0;"),
         (&["mov x0, x1", "fmov d1, #2.00000000"], "return slot0;"),
     ] {
@@ -192,14 +235,28 @@ fn every_return_of_a_function_agrees_on_the_register() {
         let other: Vec<&str> = other.iter().copied().chain(["ret"]).collect();
         stored_over(vec![
             blk(0, 0x1000, lines_at(0x1000, &["cbz x2, 0x1100"]), vec![1, 2]),
-            blk(1, 0x1004, lines_at(0x1004, &["fmov d0, #2.00000000", "ret"]), vec![]),
+            blk(
+                1,
+                0x1004,
+                lines_at(0x1004, &["fmov d0, #2.00000000", "ret"]),
+                vec![],
+            ),
             blk(2, 0x1100, lines_at(0x1100, &other), vec![]),
         ])
     };
     let out = arms(&["bl 0x9000"]);
-    assert!(out.contains("return 2.0;") && out.contains("return t1;"), "{out}");
+    assert!(
+        out.contains("return 2.0;") && out.contains("return t1;"),
+        "{out}"
+    );
     let out = arms(&["fmov d0, #1.00000000", "stur d0, [x1, #7]"]);
-    assert!(out.contains("return 2.0;") && out.contains("return 1.0;"), "{out}");
+    assert!(
+        out.contains("return 2.0;") && out.contains("return 1.0;"),
+        "{out}"
+    );
     let out = arms(&["mov x0, x1"]);
-    assert!(!out.contains("return 2.0;") && out.contains("return slot0;"), "{out}");
+    assert!(
+        !out.contains("return 2.0;") && out.contains("return slot0;"),
+        "{out}"
+    );
 }

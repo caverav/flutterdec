@@ -492,7 +492,11 @@ fn a_pinned_backend_the_record_does_not_serve_is_refused_before_execution() {
             .expect_err("a record that does not serve the pinned backend cannot run it");
 
         let rendered = format!("{err:#}");
-        assert_eq!(error_category(&err), "compatibility_unsupported", "{rendered}");
+        assert_eq!(
+            error_category(&err),
+            "compatibility_unsupported",
+            "{rendered}"
+        );
         assert!(
             rendered.contains("flutterdec-spy") && rendered.contains("serves r2flutter"),
             "the refusal does not name the record and what it serves: {rendered}"
@@ -509,7 +513,10 @@ fn a_pinned_backend_the_record_does_not_serve_is_refused_before_execution() {
     let mut bundle = bundle(full_aot());
     let err = load_program(&repo.layout, &mut bundle, AdapterBackend::R2Flutter, None)
         .expect_err("the spy adapter cannot produce a model");
-    assert!(repo.spawned(), "a served pinned backend did not run: {err:#}");
+    assert!(
+        repo.spawned(),
+        "a served pinned backend did not run: {err:#}"
+    );
     assert_eq!(error_category(&err), "adapter_no_result", "{err:#}");
 }
 
@@ -620,11 +627,10 @@ fn an_unknown_hash_is_recovered_by_core_rather_than_refused() {
         "core recovery produced no code candidates at all"
     );
     assert!(
-        loaded
+        loaded.model.functions.iter().all(|f| loaded
             .model
-            .functions
-            .iter()
-            .all(|f| loaded.model.code(f.code_id).is_some_and(|code| code.provenance == Provenance::Heuristic)),
+            .code(f.code_id)
+            .is_some_and(|code| code.provenance == Provenance::Heuristic)),
         "core recovery claimed a non-heuristic function"
     );
 }

@@ -229,7 +229,10 @@ mod engine_fingerprint_tests {
             extract_semver_token("Flutter Engine 3.24.1 (stable)"),
             Some("3.24.1".to_string())
         );
-        assert_eq!(extract_semver_token("Dart VM version: 3.5.0"), Some("3.5.0".to_string()));
+        assert_eq!(
+            extract_semver_token("Dart VM version: 3.5.0"),
+            Some("3.5.0".to_string())
+        );
         assert_eq!(extract_semver_token("no version here"), None);
     }
 }

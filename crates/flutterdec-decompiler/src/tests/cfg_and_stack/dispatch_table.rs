@@ -385,11 +385,7 @@ fn a_list_is_complete_when_the_next_register_was_lost_to_a_call() {
         "{call}"
     );
 
-    let set_earlier = blocks_ir(&[
-        first,
-        &["mov x3, #8"],
-        &[&setup[..], &CALL_SEL163].concat(),
-    ]);
+    let set_earlier = blocks_ir(&[first, &["mov x3, #8"], &[&setup[..], &CALL_SEL163].concat()]);
     let call = dispatch_line(&set_earlier);
     assert!(
         call.contains(".sel163(6);") && call.ends_with("args: lower bound"),
@@ -509,7 +505,12 @@ fn a_slot_above_the_receiver_is_no_argument() {
 fn slots_follow_the_registers_when_the_receiver_is_in_one() {
     let ir = sel163(
         &[],
-        &["mov x2, #6", "mov x16, #8", "str x16, [x15]", "ldr x4, [x27, #0x58]"],
+        &[
+            "mov x2, #6",
+            "mov x16, #8",
+            "str x16, [x15]",
+            "ldr x4, [x27, #0x58]",
+        ],
     );
     let call = dispatch_line(&ir);
     assert!(call.starts_with("slot0.sel163(6, 8);"), "{call}");
@@ -520,7 +521,12 @@ fn slots_follow_the_registers_when_the_receiver_is_in_one() {
 fn a_slot_keeps_the_value_it_was_stored_with() {
     let ir = sel163(
         &[],
-        &["mov x16, #6", "stp x16, x1, [x15]", "mov x16, #8", "mov x1, #4"],
+        &[
+            "mov x16, #6",
+            "stp x16, x1, [x15]",
+            "mov x16, #8",
+            "mov x1, #4",
+        ],
     );
     let call = dispatch_line(&ir);
     assert!(call.starts_with("slot0.sel163(6);"), "{call}");
@@ -531,9 +537,8 @@ fn a_slot_keeps_the_value_it_was_stored_with() {
 #[test]
 fn a_receiver_whose_class_id_came_from_another_block() {
     let table = &CALL_SEL163;
-    let sel = |setup: &[&str]| {
-        dispatch_line(&blocks_ir(&[&LOAD_CLASS_ID, &[setup, table].concat()]))
-    };
+    let sel =
+        |setup: &[&str]| dispatch_line(&blocks_ir(&[&LOAD_CLASS_ID, &[setup, table].concat()]));
     assert_eq!(
         sel(&["str x6, [x15]"]),
         "slot4.sel163(); // dispatch table, selector_offset: 163",
@@ -543,10 +548,7 @@ fn a_receiver_whose_class_id_came_from_another_block() {
         sel(&["mov x2, #6"]).starts_with("slot0.sel163(6);"),
         "no slot, so the receiver can only be in x1"
     );
-    let copied = [
-        "ldur x1, [x6, #-1]",
-        "ubfx x1, x1, #0xc, #0x14",
-    ];
+    let copied = ["ldur x1, [x6, #-1]", "ubfx x1, x1, #0xc, #0x14"];
     let call = dispatch_line(&blocks_ir(&[
         &copied,
         &[
@@ -586,7 +588,14 @@ fn type_arguments_are_not_taken_for_an_unknown_receiver() {
 #[test]
 fn an_argument_past_the_registers_is_not_taken_for_an_unknown_receiver() {
     let registers = [
-        ["mov x2, #2", "mov x3, #4", "mov x5, #6", "mov x6, #8", "mov x7, #10", "mov x16, #12"],
+        [
+            "mov x2, #2",
+            "mov x3, #4",
+            "mov x5, #6",
+            "mov x6, #8",
+            "mov x7, #10",
+            "mov x16, #12",
+        ],
         [
             "fmov d0, #1.0",
             "fmov d1, #2.0",

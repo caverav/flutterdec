@@ -6,9 +6,9 @@
 // filter that rejects everything passes every `assert!(!accepted)` there is,
 // and this branch has already shipped one convincing false pass built that way.
 
-use crate::control_flow::CandidateForm;
 use crate::control_flow::candidate_form;
 use crate::control_flow::is_informative_annotation_candidate;
+use crate::control_flow::CandidateForm;
 
 fn forms_of(candidates: &[&str]) -> Vec<Option<CandidateForm>> {
     candidates
@@ -128,7 +128,10 @@ fn every_loss_site_filters_through_the_one_whitelist() {
     let filter = "is_informative_annotation_candidate";
 
     for (site, body) in [
-        ("join", function_body(&structured, "fn record_join_candidates")),
+        (
+            "join",
+            function_body(&structured, "fn record_join_candidates"),
+        ),
         (
             "loop entry",
             function_body(&structured, "fn record_loop_entry_candidates"),

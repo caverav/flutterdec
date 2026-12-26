@@ -131,12 +131,7 @@ fn a_register_stored_back_to_its_own_slot_reads_as_the_slot() {
             vec![1, 2],
         ),
         blk(1, 0x1014, lines_at(0x1014, &["ret"]), vec![]),
-        blk(
-            2,
-            0x1030,
-            lines_at(0x1030, &["mov x0, #2", "ret"]),
-            vec![],
-        ),
+        blk(2, 0x1030, lines_at(0x1030, &["mov x0, #2", "ret"]), vec![]),
     ]);
     assert_eq!(
         body(&out),
@@ -170,18 +165,8 @@ fn a_comparison_made_before_the_store_keeps_its_operand() {
             ),
             vec![1, 2],
         ),
-        blk(
-            1,
-            0x1010,
-            lines_at(0x1010, &["mov x0, #1", "ret"]),
-            vec![],
-        ),
-        blk(
-            2,
-            0x1020,
-            lines_at(0x1020, &["mov x0, #2", "ret"]),
-            vec![],
-        ),
+        blk(1, 0x1010, lines_at(0x1010, &["mov x0, #1", "ret"]), vec![]),
+        blk(2, 0x1020, lines_at(0x1020, &["mov x0, #2", "ret"]), vec![]),
     ]);
     assert!(out.contains("final t1 = slot0.f8;"), "{out}");
     assert!(out.contains("if (t1 "), "{out}");
@@ -224,13 +209,22 @@ fn a_value_nothing_reads_again_is_not_saved() {
         ),
         vec![],
     )]);
-    assert_eq!(body(&out), ["slot0.f8 = slot1;", "return slot1;", "}"], "{out}");
+    assert_eq!(
+        body(&out),
+        ["slot0.f8 = slot1;", "return slot1;", "}"],
+        "{out}"
+    );
 }
 
 fn loaded_then_stored_in_one_arm(load: &str, store: &str) -> String {
     stored_over(vec![
         blk(0, 0x1000, lines_at(0x1000, &[load]), vec![1]),
-        blk(1, 0x1010, lines_at(0x1010, &["cbz x3, #0x1030"]), vec![2, 3]),
+        blk(
+            1,
+            0x1010,
+            lines_at(0x1010, &["cbz x3, #0x1030"]),
+            vec![2, 3],
+        ),
         blk(2, 0x1020, lines_at(0x1020, &[store]), vec![3]),
         blk(3, 0x1030, lines_at(0x1030, &["mov x0, x4", "ret"]), vec![]),
     ])
@@ -248,11 +242,12 @@ fn a_store_in_one_arm_is_not_read_back_through_an_older_load_after_the_join() {
         let (_, storing_arm) = out.split_once("else {").expect(&out);
         let (_, saved) = storing_arm.split_once("final t1 = ").expect(&out);
         let (place, after_load) = saved.split_once(';').expect(&out);
-        let (between, after_store) = after_load
-            .split_once(&format!("{place} = "))
-            .expect(&out);
+        let (between, after_store) = after_load.split_once(&format!("{place} = ")).expect(&out);
         assert!(between.trim().is_empty(), "`{load}` then `{store}`:\n{out}");
-        assert!(after_store.contains(" = t1;"), "`{load}` then `{store}`:\n{out}");
+        assert!(
+            after_store.contains(" = t1;"),
+            "`{load}` then `{store}`:\n{out}"
+        );
     }
 }
 
@@ -265,12 +260,7 @@ fn a_store_to_another_place_leaves_the_load_readable_after_the_join() {
 #[test]
 fn a_store_in_a_loop_body_is_not_read_back_through_a_load_from_before_the_loop() {
     let out = stored_over(vec![
-        blk(
-            0,
-            0x1000,
-            lines_at(0x1000, &["ldur x4, [x1, #7]"]),
-            vec![1],
-        ),
+        blk(0, 0x1000, lines_at(0x1000, &["ldur x4, [x1, #7]"]), vec![1]),
         blk(
             1,
             0x1010,
@@ -283,17 +273,16 @@ fn a_store_in_a_loop_body_is_not_read_back_through_a_load_from_before_the_loop()
             lines_at(0x1020, &["stur x2, [x1, #7]", "b #0x1010"]),
             vec![1],
         ),
-        blk(
-            3,
-            0x1030,
-            lines_at(0x1030, &["mov x0, x4", "ret"]),
-            vec![],
-        ),
+        blk(3, 0x1030, lines_at(0x1030, &["mov x0, x4", "ret"]), vec![]),
     ]);
     assert!(out.contains("while (true) {"), "{out}");
     let (before_loop, loop_and_after) = out.split_once("while (true) {").expect(&out);
     assert!(before_loop.contains("tmp1 = slot0.f8;"), "{out}");
-    assert_eq!(loop_and_after.matches("slot0.f8").count(), 1, "only the store:\n{out}");
+    assert_eq!(
+        loop_and_after.matches("slot0.f8").count(),
+        1,
+        "only the store:\n{out}"
+    );
     assert!(loop_and_after.contains("return tmp1;"), "{out}");
 }
 
@@ -512,7 +501,10 @@ fn a_string_that_spells_a_place_does_not_mention_it() {
     assert!(!mentions_place(r#"f("slot0.f8")"#, ".f8"));
     assert!(!mentions_place("pool[7 /* field: Widget.f8 */]", ".f8"));
     assert!(mentions_place(r#"f("slot0.f8", slot0.f8)"#, ".f8"));
-    assert!(mentions_place("pool[7 /* field: Widget.x */].f8", "pool[7 /* field: Widget.x */].f8"));
+    assert!(mentions_place(
+        "pool[7 /* field: Widget.x */].f8",
+        "pool[7 /* field: Widget.x */].f8"
+    ));
     assert!(!mentions_place("slot0.f80", ".f8"));
 }
 

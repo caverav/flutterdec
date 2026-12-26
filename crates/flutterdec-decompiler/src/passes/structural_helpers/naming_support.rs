@@ -71,42 +71,45 @@ impl<'a> FuncEmitter<'a> {
         let mut s = IdentStats::default();
 
         for t in code {
-                    let mut pool_assign = false;
-                    for (at, _) in t.match_indices(id) {
-                        let after = &t[at + id.len()..];
-                        if after.starts_with('.') {
-                            s.field_access += 1;
-                        } else if ARITH_OPS.iter().any(|op| after.starts_with(op)) {
-                            s.arith_ops += 1;
-                        } else if let Some(value) = after.strip_prefix(" = ") {
-                            pool_assign |= (at == 0 && value.starts_with("pool["))
-                                || value.starts_with("(pool[")
-                                || value.starts_with("((pool[");
-                        }
-                    }
-                    if pool_assign {
-                        s.pool_assign += 1;
-                    }
-                    // The whole call temporary, `tN`, and nothing appended to it.
-                    //
-                    // Two rejections, both drawn from real output. A bare `t` prefix
-                    // matched `{id} = thread.f104` and `{id} = true`. Requiring a digit
-                    // still matched `{id} = t8.f12`, which is a field *of* a call
-                    // result, not a call result - and that was the dominant case, 456
-                    // files, often beside a genuine `{id} = t8` naming a different
-                    // local. So `resultTmpN` asserted a source it had not observed,
-                    // which is the defect the naming rule exists to remove, sitting
-                    // inside one of the two names that rule kept.
-                    //
-                    // `pool_assign` above never had this shape: it requires a literal
-                    // `pool[`. Same digits-only discipline as `is_opaque_temporary`.
-                    if t.strip_prefix(id).and_then(|rest| rest.strip_prefix(" = t")).is_some_and(|rest| {
-                        let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-                        digits.len() < rest.len() && (digits.is_empty() || digits.starts_with(';'))
-                    }) {
-                        s.call_assign += 1;
-                    }
+            let mut pool_assign = false;
+            for (at, _) in t.match_indices(id) {
+                let after = &t[at + id.len()..];
+                if after.starts_with('.') {
+                    s.field_access += 1;
+                } else if ARITH_OPS.iter().any(|op| after.starts_with(op)) {
+                    s.arith_ops += 1;
+                } else if let Some(value) = after.strip_prefix(" = ") {
+                    pool_assign |= (at == 0 && value.starts_with("pool["))
+                        || value.starts_with("(pool[")
+                        || value.starts_with("((pool[");
                 }
+            }
+            if pool_assign {
+                s.pool_assign += 1;
+            }
+            // The whole call temporary, `tN`, and nothing appended to it.
+            //
+            // Two rejections, both drawn from real output. A bare `t` prefix
+            // matched `{id} = thread.f104` and `{id} = true`. Requiring a digit
+            // still matched `{id} = t8.f12`, which is a field *of* a call
+            // result, not a call result - and that was the dominant case, 456
+            // files, often beside a genuine `{id} = t8` naming a different
+            // local. So `resultTmpN` asserted a source it had not observed,
+            // which is the defect the naming rule exists to remove, sitting
+            // inside one of the two names that rule kept.
+            //
+            // `pool_assign` above never had this shape: it requires a literal
+            // `pool[`. Same digits-only discipline as `is_opaque_temporary`.
+            if t.strip_prefix(id)
+                .and_then(|rest| rest.strip_prefix(" = t"))
+                .is_some_and(|rest| {
+                    let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+                    digits.len() < rest.len() && (digits.is_empty() || digits.starts_with(';'))
+                })
+            {
+                s.call_assign += 1;
+            }
+        }
         s
     }
 
@@ -165,8 +168,8 @@ impl<'a> FuncEmitter<'a> {
 
     pub(super) fn name_taken(lines: &[String], name: &str) -> bool {
         lines
-                    .iter()
-                    .any(|line| crate::code_before_annotation(line).contains(name))
+            .iter()
+            .any(|line| crate::code_before_annotation(line).contains(name))
     }
 
     pub(super) fn infer_declared_types_from_context(
@@ -178,49 +181,49 @@ impl<'a> FuncEmitter<'a> {
         let mut assigned_types: HashMap<&str, Option<&str>> = HashMap::new();
 
         for line in lines {
-                    let line = crate::code_before_annotation(line);
-                    if let Some(condition) = Self::extract_if_condition(line) {
-                        for id in ids {
-                            if Self::condition_suggests_bool(&condition, id) {
-                                Self::upsert_inferred_type(&mut out, id, "bool");
-                            }
-                        }
-                    }
-        
-                    if let Some((callee, args)) = Self::extract_call_site(line) {
-                        if let Some(receiver_ty) = Self::receiver_type_from_semantic_path(&callee) {
-                            if let Some(receiver_id) = Self::receiver_ident_from_args(&args) {
-                                if ids.contains(&receiver_id) {
-                                    Self::upsert_inferred_type(&mut out, &receiver_id, &receiver_ty);
-                                }
-                            }
-                        }
-                    }
-        
-                    if let Some(path) = Self::extract_semantic_path_from_comment(line) {
-                        if let Some(receiver_ty) = Self::receiver_type_from_semantic_path(&path) {
-                            if let Some((_, args)) = Self::extract_call_site(line) {
-                                if let Some(receiver_id) = Self::receiver_ident_from_args(&args) {
-                                    if ids.contains(&receiver_id) {
-                                        Self::upsert_inferred_type(&mut out, &receiver_id, &receiver_ty);
-                                    }
-                                }
-                            }
-                        }
-                    }
-        
-                    let assigned: Vec<&str> = Self::assigned_identifiers(line).collect();
-                    for id in ids.iter().filter(|id| assigned.contains(&id.as_str())) {
-                        let Some(rhs) = Self::extract_assignment_rhs(line, id) else {
-                            continue;
-                        };
-                        let ty = Self::literal_type(rhs.trim());
-                        assigned_types
-                            .entry(id)
-                            .and_modify(|of_all| *of_all = of_all.filter(|t| Some(*t) == ty))
-                            .or_insert(ty);
+            let line = crate::code_before_annotation(line);
+            if let Some(condition) = Self::extract_if_condition(line) {
+                for id in ids {
+                    if Self::condition_suggests_bool(&condition, id) {
+                        Self::upsert_inferred_type(&mut out, id, "bool");
                     }
                 }
+            }
+
+            if let Some((callee, args)) = Self::extract_call_site(line) {
+                if let Some(receiver_ty) = Self::receiver_type_from_semantic_path(&callee) {
+                    if let Some(receiver_id) = Self::receiver_ident_from_args(&args) {
+                        if ids.contains(&receiver_id) {
+                            Self::upsert_inferred_type(&mut out, &receiver_id, &receiver_ty);
+                        }
+                    }
+                }
+            }
+
+            if let Some(path) = Self::extract_semantic_path_from_comment(line) {
+                if let Some(receiver_ty) = Self::receiver_type_from_semantic_path(&path) {
+                    if let Some((_, args)) = Self::extract_call_site(line) {
+                        if let Some(receiver_id) = Self::receiver_ident_from_args(&args) {
+                            if ids.contains(&receiver_id) {
+                                Self::upsert_inferred_type(&mut out, &receiver_id, &receiver_ty);
+                            }
+                        }
+                    }
+                }
+            }
+
+            let assigned: Vec<&str> = Self::assigned_identifiers(line).collect();
+            for id in ids.iter().filter(|id| assigned.contains(&id.as_str())) {
+                let Some(rhs) = Self::extract_assignment_rhs(line, id) else {
+                    continue;
+                };
+                let ty = Self::literal_type(rhs.trim());
+                assigned_types
+                    .entry(id)
+                    .and_modify(|of_all| *of_all = of_all.filter(|t| Some(*t) == ty))
+                    .or_insert(ty);
+            }
+        }
 
         for (id, ty) in assigned_types {
             if let Some(ty) = ty {
@@ -232,7 +235,9 @@ impl<'a> FuncEmitter<'a> {
 
     fn literal_type(rhs: &str) -> Option<&'static str> {
         let is_string = |s: &str| s.len() >= 2 && s.starts_with('"') && s.ends_with('"');
-        let literal = rhs.split_once("/* pool[").map_or(rhs, |(literal, _)| literal);
+        let literal = rhs
+            .split_once("/* pool[")
+            .map_or(rhs, |(literal, _)| literal);
         if is_string(rhs) || is_string(literal.trim()) {
             Some("String")
         } else if rhs == "true" || rhs == "false" {
@@ -290,7 +295,9 @@ impl<'a> FuncEmitter<'a> {
             {
                 return true;
             }
-            if before.ends_with('!') && (after.is_empty() || after.starts_with("&&") || after.starts_with("||")) {
+            if before.ends_with('!')
+                && (after.is_empty() || after.starts_with("&&") || after.starts_with("||"))
+            {
                 return true;
             }
         }
@@ -382,7 +389,10 @@ impl<'a> FuncEmitter<'a> {
             if !first_is_package_like {
                 return None;
             }
-            let owner = parts.get(parts.len().saturating_sub(2)).copied().unwrap_or("");
+            let owner = parts
+                .get(parts.len().saturating_sub(2))
+                .copied()
+                .unwrap_or("");
             if owner.is_empty() || !owner.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
                 return None;
             }
@@ -500,11 +510,10 @@ impl<'a> FuncEmitter<'a> {
                     depth_brace -= 1;
                     cur.push(b'}');
                 }
-                b','
-                    if depth_paren == 0
-                        && depth_bracket == 0
-                        && depth_brace == 0
-                        && !in_string =>
+                b',' if depth_paren == 0
+                    && depth_bracket == 0
+                    && depth_brace == 0
+                    && !in_string =>
                 {
                     let piece = String::from_utf8_lossy(&cur);
                     let piece = piece.trim();
@@ -580,7 +589,6 @@ impl<'a> FuncEmitter<'a> {
         let digits = t.strip_prefix('-').unwrap_or(t);
         !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
     }
-
 }
 
 #[cfg(test)]

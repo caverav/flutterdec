@@ -1,4 +1,3 @@
-
 /// A stable identity for one function across two snapshots, when it has one.
 ///
 /// Unrecovered parts are the empty segment rather than a stand-in, so a

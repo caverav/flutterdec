@@ -46,9 +46,19 @@ fn emits_a_join_block_exactly_once() {
         blocks: vec![
             blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x2000)], vec![1, 2]),
             // Fall-through arm.
-            blk(1, 0x1004, vec![stmt(0x1004, "stur x1, [x29, #-0x10]")], vec![3]),
+            blk(
+                1,
+                0x1004,
+                vec![stmt(0x1004, "stur x1, [x29, #-0x10]")],
+                vec![3],
+            ),
             // Taken arm.
-            blk(2, 0x2000, vec![stmt(0x2000, "stur x2, [x29, #-0x18]")], vec![3]),
+            blk(
+                2,
+                0x2000,
+                vec![stmt(0x2000, "stur x2, [x29, #-0x18]")],
+                vec![3],
+            ),
             // Join.
             blk(
                 3,
@@ -230,10 +240,17 @@ fn uses_the_same_write_set_as_the_branch_merge() {
         .expect("regions")
         .predecessors(3)
         .to_vec();
-    assert_eq!(preds, vec![1, 2], "the join's own predecessor set drives capture");
+    assert_eq!(
+        preds,
+        vec![1, 2],
+        "the join's own predecessor set drives capture"
+    );
     let expected = emitter.registers_written_between(&preds, Some(3));
     emitter.record_join_candidates(3, &preds, &expected);
-    assert_eq!(expected.contains("x0"), emitter.join_candidates.contains_key(&(3, "x0".to_string())));
+    assert_eq!(
+        expected.contains("x0"),
+        emitter.join_candidates.contains_key(&(3, "x0".to_string()))
+    );
     assert!(
         emitter.join_candidates.contains_key(&(3, "x0".to_string())),
         "a register the merge drops must have predecessor-end evidence"
@@ -268,7 +285,10 @@ fn marks_a_join_with_an_extra_predecessor_non_exhaustive() {
     let complete = preds
         .iter()
         .all(|pred| provenance.iter().any(|candidate| candidate.pred == *pred));
-    assert!(!complete, "an uncovered predecessor makes the evidence non-exhaustive");
+    assert!(
+        !complete,
+        "an uncovered predecessor makes the evidence non-exhaustive"
+    );
     emitter.lines.push("  sink(x0);".to_string());
     emitter.join_candidates.insert(
         (3, "x0".to_string()),
@@ -342,14 +362,14 @@ fn drops_structural_delimiter_candidates_before_annotation() {
     emitter.join_candidates.insert(
         (0, "x0".to_string()),
         JoinCandidates {
-                    values: vec!["obj1.f8 { unsafe".to_string()],
-                    complete: true,
-                    provenance: vec![crate::control_flow::JoinCandidateProvenance {
-                        pred: 0,
-                        value: "obj1.f8 { unsafe".to_string(),
-                        snapshot_id: String::new(),
-                    }],
-                },
+            values: vec!["obj1.f8 { unsafe".to_string()],
+            complete: true,
+            provenance: vec![crate::control_flow::JoinCandidateProvenance {
+                pred: 0,
+                value: "obj1.f8 { unsafe".to_string(),
+                snapshot_id: String::new(),
+            }],
+        },
     );
     emitter.join_annotation_anchors.push(JoinAnnotationAnchor {
         join: 0,
@@ -381,49 +401,51 @@ fn drops_uninformative_candidates_and_marks_remaining_evidence_non_exhaustive() 
     emitter.lines.push("  sink(reg0);".to_string());
     let provenance = crate::control_flow::ordered_join_candidate_provenance([
         crate::control_flow::JoinCandidateProvenance {
-                            pred: 0,
-                            value: "x7".to_string(),
-                            snapshot_id: String::new(),
-                        },
+            pred: 0,
+            value: "x7".to_string(),
+            snapshot_id: String::new(),
+        },
         crate::control_flow::JoinCandidateProvenance {
-                            pred: 0,
-                            value: "reg7".to_string(),
-                            snapshot_id: String::new(),
-                        },
+            pred: 0,
+            value: "reg7".to_string(),
+            snapshot_id: String::new(),
+        },
         crate::control_flow::JoinCandidateProvenance {
-                            pred: 0,
-                            value: "cachedTarget".to_string(),
-                            snapshot_id: String::new(),
-                        },
+            pred: 0,
+            value: "cachedTarget".to_string(),
+            snapshot_id: String::new(),
+        },
         crate::control_flow::JoinCandidateProvenance {
-                            pred: 0,
-                            value: "framePointer".to_string(),
-                            snapshot_id: String::new(),
-                        },
+            pred: 0,
+            value: "framePointer".to_string(),
+            snapshot_id: String::new(),
+        },
         crate::control_flow::JoinCandidateProvenance {
-                            pred: 0,
-                            value: "returnAddress".to_string(),
-                            snapshot_id: String::new(),
-                        },
+            pred: 0,
+            value: "returnAddress".to_string(),
+            snapshot_id: String::new(),
+        },
         crate::control_flow::JoinCandidateProvenance {
-                            pred: 0,
-                            value: "dispatchTarget".to_string(),
-                            snapshot_id: String::new(),
-                        },
+            pred: 0,
+            value: "dispatchTarget".to_string(),
+            snapshot_id: String::new(),
+        },
         crate::control_flow::JoinCandidateProvenance {
-                            pred: 0,
-                            value: "indirectTarget9".to_string(),
-                            snapshot_id: String::new(),
-                        },
+            pred: 0,
+            value: "indirectTarget9".to_string(),
+            snapshot_id: String::new(),
+        },
         crate::control_flow::JoinCandidateProvenance {
-                            pred: 1,
-                            value: "arg0.f8".to_string(),
-                            snapshot_id: String::new(),
-                        },
+            pred: 1,
+            value: "arg0.f8".to_string(),
+            snapshot_id: String::new(),
+        },
     ]);
     let values = provenance
         .iter()
-        .filter(|candidate| crate::control_flow::is_informative_annotation_candidate(&candidate.value))
+        .filter(|candidate| {
+            crate::control_flow::is_informative_annotation_candidate(&candidate.value)
+        })
         .map(|candidate| candidate.value.clone())
         .collect::<Vec<_>>();
     // Every one of the seven register spellings is a bare unrecovered value, so the
@@ -503,7 +525,12 @@ fn does_not_annotate_a_register_that_the_join_did_not_drop() {
         name: "survivingRegister".to_string(),
         entry_va: 0x1000,
         blocks: vec![
-            blk(0, 0x1000, vec![stmt(0x1000, "mov x0, #7"), cbz(0x1004, "x1", 0x2000)], vec![1, 2]),
+            blk(
+                0,
+                0x1000,
+                vec![stmt(0x1000, "mov x0, #7"), cbz(0x1004, "x1", 0x2000)],
+                vec![1, 2],
+            ),
             blk(1, 0x1008, vec![stmt(0x1008, "mov x2, #1")], vec![3]),
             blk(2, 0x2000, vec![stmt(0x2000, "mov x2, #2")], vec![3]),
             blk(
@@ -690,9 +717,19 @@ fn an_arm_that_returns_does_not_leak_its_values() {
         blocks: vec![
             blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x2000)], vec![1, 2]),
             // Taken arm defines a value and returns.
-            blk(1, 0x2000, vec![call(0x2000, 0x9000), ret(0x2004)], Vec::new()),
+            blk(
+                1,
+                0x2000,
+                vec![call(0x2000, 0x9000), ret(0x2004)],
+                Vec::new(),
+            ),
             // Fall-through arm must not see it.
-            blk(2, 0x1004, vec![call(0x1004, 0x9100), ret(0x1008)], Vec::new()),
+            blk(
+                2,
+                0x1004,
+                vec![call(0x1004, 0x9100), ret(0x1008)],
+                Vec::new(),
+            ),
         ],
     };
 
@@ -707,7 +744,9 @@ fn an_arm_that_returns_does_not_leak_its_values() {
         }
         for used in stripped
             .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .filter(|t| t.len() >= 2 && t.starts_with('t') && t[1..].chars().all(|c| c.is_ascii_digit()))
+            .filter(|t| {
+                t.len() >= 2 && t.starts_with('t') && t[1..].chars().all(|c| c.is_ascii_digit())
+            })
         {
             assert!(
                 declared.iter().any(|d| d == used),
@@ -735,8 +774,18 @@ fn does_not_reissue_a_temporary_name_across_arms() {
         entry_va: 0x1000,
         blocks: vec![
             blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x2000)], vec![1, 2]),
-            blk(1, 0x2000, vec![call(0x2000, 0x9000), ret(0x2004)], Vec::new()),
-            blk(2, 0x1004, vec![call(0x1004, 0x9100), ret(0x1008)], Vec::new()),
+            blk(
+                1,
+                0x2000,
+                vec![call(0x2000, 0x9000), ret(0x2004)],
+                Vec::new(),
+            ),
+            blk(
+                2,
+                0x1004,
+                vec![call(0x1004, 0x9100), ret(0x1008)],
+                Vec::new(),
+            ),
         ],
     };
 
@@ -774,11 +823,21 @@ fn repeats_a_small_shared_region_that_is_not_a_follow_node() {
         entry_va: 0x1000,
         blocks: vec![
             blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x2000)], vec![1, 2]),
-            blk(1, 0x1004, vec![stmt(0x1004, "stur x1, [x29, #-0x10]")], vec![3]),
+            blk(
+                1,
+                0x1004,
+                vec![stmt(0x1004, "stur x1, [x29, #-0x10]")],
+                vec![3],
+            ),
             // This arm can leave through block 5 without reaching the tail.
             blk(2, 0x2000, vec![cbz(0x2000, "x2", 0x5000)], vec![3, 5]),
             // Shared, two blocks long, and not terminal.
-            blk(3, 0x3000, vec![stmt(0x3000, "stur x3, [x29, #-0x18]")], vec![4]),
+            blk(
+                3,
+                0x3000,
+                vec![stmt(0x3000, "stur x3, [x29, #-0x18]")],
+                vec![4],
+            ),
             blk(4, 0x3004, vec![ret(0x3004)], Vec::new()),
             blk(5, 0x5000, vec![ret(0x5000)], Vec::new()),
         ],
@@ -813,7 +872,12 @@ fn declines_to_repeat_a_shared_region_over_budget() {
     // Chain of 18 blocks, above the 16-block budget.
     let mut blocks = vec![
         blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x2000)], vec![1, 2]),
-        blk(1, 0x1004, vec![stmt(0x1004, "stur x1, [x29, #-0x10]")], vec![3]),
+        blk(
+            1,
+            0x1004,
+            vec![stmt(0x1004, "stur x1, [x29, #-0x10]")],
+            vec![3],
+        ),
         blk(2, 0x2000, vec![cbz(0x2000, "x2", 0x5000)], vec![3, 21]),
     ];
     for i in 0..18 {
@@ -822,7 +886,10 @@ fn declines_to_repeat_a_shared_region_over_budget() {
         blocks.push(blk(
             id,
             va,
-            vec![stmt(va, &format!("stur x{}, [x29, #-0x{:x}]", i % 4, 0x20 + i * 8))],
+            vec![stmt(
+                va,
+                &format!("stur x{}, [x29, #-0x{:x}]", i % 4, 0x20 + i * 8),
+            )],
             vec![id + 1],
         ));
     }
@@ -846,7 +913,12 @@ fn declines_to_repeat_a_shared_region_over_budget() {
 fn repeats_a_shared_region_within_expanded_budget() {
     let mut blocks = vec![
         blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x2000)], vec![1, 2]),
-        blk(1, 0x1004, vec![stmt(0x1004, "stur x1, [x29, #-0x10]")], vec![3]),
+        blk(
+            1,
+            0x1004,
+            vec![stmt(0x1004, "stur x1, [x29, #-0x10]")],
+            vec![3],
+        ),
         blk(2, 0x2000, vec![cbz(0x2000, "x2", 0x5000)], vec![3, 13]),
     ];
     for i in 0..10 {
@@ -855,7 +927,10 @@ fn repeats_a_shared_region_within_expanded_budget() {
         blocks.push(blk(
             id,
             va,
-            vec![stmt(va, &format!("stur x{}, [x29, #-0x{:x}]", i % 4, 0x20 + i * 8))],
+            vec![stmt(
+                va,
+                &format!("stur x{}, [x29, #-0x{:x}]", i % 4, 0x20 + i * 8),
+            )],
             vec![id + 1],
         ));
     }
@@ -942,7 +1017,10 @@ fn annotates_a_multi_entry_loop_header_with_every_entry_value() {
         "the loop must be structured for this site to exist:\n{src}"
     );
     assert!(
-        src.contains(&format!("reg0{}", LOOP_ENTRY_ANNOTATION.render(&["7", "9"]))),
+        src.contains(&format!(
+            "reg0{}",
+            LOOP_ENTRY_ANNOTATION.render(&["7", "9"])
+        )),
         "both entry arms' values must render under the N-ary loop form, \
          in ascending predecessor order:\n{src}"
     );
@@ -987,10 +1065,7 @@ fn multi_entry_loop_header_ir() -> FunctionIr {
             blk(
                 4,
                 0x3008,
-                vec![
-                    stmt(0x3008, "mov x0, #11"),
-                    stmt(0x300c, "sub x3, x3, #1"),
-                ],
+                vec![stmt(0x3008, "mov x0, #11"), stmt(0x300c, "sub x3, x3, #1")],
                 vec![3],
             ),
             blk(5, 0x5000, vec![ret(0x5000)], Vec::new()),
@@ -1052,9 +1127,7 @@ fn every_loop_entry_candidate_traces_to_its_own_predecessor_snapshot() {
             .snapshots
             .iter()
             .find(|snapshot| snapshot.snapshot_id == candidate.snapshot_id)
-            .unwrap_or_else(|| {
-                panic!("no recorded snapshot for {}", candidate.snapshot_id)
-            });
+            .unwrap_or_else(|| panic!("no recorded snapshot for {}", candidate.snapshot_id));
         assert_eq!(
             snapshot.site_key, candidate.path_key,
             "the snapshot must be the end state of the path the candidate claims"
@@ -1082,8 +1155,18 @@ fn never_repeats_a_region_containing_a_loop() {
         entry_va: 0x1000,
         blocks: vec![
             blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x2000)], vec![1, 2]),
-            blk(1, 0x1004, vec![stmt(0x1004, "stur x1, [x29, #-0x10]")], vec![3]),
-            blk(2, 0x2000, vec![stmt(0x2000, "stur x2, [x29, #-0x18]")], vec![3]),
+            blk(
+                1,
+                0x1004,
+                vec![stmt(0x1004, "stur x1, [x29, #-0x10]")],
+                vec![3],
+            ),
+            blk(
+                2,
+                0x2000,
+                vec![stmt(0x2000, "stur x2, [x29, #-0x18]")],
+                vec![3],
+            ),
             // Loop header reached from both arms.
             blk(3, 0x3000, vec![cbz(0x3000, "x3", 0x4000)], vec![4, 5]),
             blk(4, 0x3004, vec![stmt(0x3004, "sub x3, x3, #1")], vec![3]),
@@ -1111,11 +1194,26 @@ fn repeats_a_shared_path_ending_at_the_enclosing_loop() {
         blocks: vec![
             blk(0, 0x1000, Vec::new(), vec![1]),
             // The natural-loop header is emitted once before either shared path.
-            blk(1, 0x1004, vec![stmt(0x1004, "stur x0, [x29, #-0x10]")], vec![2]),
+            blk(
+                1,
+                0x1004,
+                vec![stmt(0x1004, "stur x0, [x29, #-0x10]")],
+                vec![2],
+            ),
             blk(2, 0x1008, vec![cbz(0x1008, "x1", 0x2000)], vec![3, 5]),
             // Both paths reach this shared latch and then continue the outer loop.
-            blk(3, 0x2000, vec![stmt(0x2000, "stur x3, [x29, #-0x18]")], vec![4]),
-            blk(4, 0x2004, vec![stmt(0x2004, "stur x4, [x29, #-0x20]")], vec![1]),
+            blk(
+                3,
+                0x2000,
+                vec![stmt(0x2000, "stur x3, [x29, #-0x18]")],
+                vec![4],
+            ),
+            blk(
+                4,
+                0x2004,
+                vec![stmt(0x2004, "stur x4, [x29, #-0x20]")],
+                vec![1],
+            ),
             // This arm can instead leave the loop, so block 3 is not a follow node.
             blk(5, 0x3000, vec![cbz(0x3000, "x2", 0x2000)], vec![3, 6]),
             blk(6, 0x4000, vec![ret(0x4000)], Vec::new()),
@@ -1288,7 +1386,11 @@ fn a_register_jump_through_anything_else_is_unresolved() {
             blocks: vec![blk(0, 0x2000, instrs, Vec::new())],
         };
         let out = emit_pseudocode(&ir, &HashMap::new());
-        assert!(out.source.contains("// unresolved jump: target "), "{}", out.source);
+        assert!(
+            out.source.contains("// unresolved jump: target "),
+            "{}",
+            out.source
+        );
         assert!(!out.source.contains("tailCall"), "{}", out.source);
         assert_eq!(out.unresolved_cf, 1, "{}", out.source);
     }
@@ -1363,7 +1465,12 @@ fn a_register_jump_through_an_unrecovered_register_is_unresolved() {
         function_id: 1013,
         name: "jumpUnknown".to_string(),
         entry_va: 0x3000,
-        blocks: vec![blk(0, 0x3000, vec![register_jump(0x3000, "x4")], Vec::new())],
+        blocks: vec![blk(
+            0,
+            0x3000,
+            vec![register_jump(0x3000, "x4")],
+            Vec::new(),
+        )],
     };
     let out = emit_pseudocode(&ir, &HashMap::new());
     assert!(
@@ -1404,10 +1511,7 @@ fn tail_jump(va: u64, target: u64) -> LlirInstr {
 
 /// One tail call through the structured emitter and one through the flat
 /// listing, each with the given symbol table.
-fn tail_call_artifacts(
-    target: u64,
-    symbols: &HashMap<u64, String>,
-) -> [PseudocodeArtifact; 2] {
+fn tail_call_artifacts(target: u64, symbols: &HashMap<u64, String>) -> [PseudocodeArtifact; 2] {
     let structured = FunctionIr {
         function_id: 1020,
         name: "tailNamedStructured".to_string(),
@@ -1421,9 +1525,24 @@ fn tail_call_artifacts(
         name: "tailNamedFlat".to_string(),
         entry_va: 0x1000,
         blocks: vec![
-            blk(0, 0x1000, vec![stmt(0x1000, "mov x0, x1"), cbz(0x1004, "x1", 0x2000)], vec![1, 2]),
-            blk(1, 0x1008, vec![stmt(0x1008, "mov x0, x2"), cbz(0x100c, "x2", 0x2000)], vec![2, 3]),
-            blk(2, 0x2000, vec![stmt(0x2000, "mov x0, x3"), cbz(0x2004, "x3", 0x1008)], vec![1, 3]),
+            blk(
+                0,
+                0x1000,
+                vec![stmt(0x1000, "mov x0, x1"), cbz(0x1004, "x1", 0x2000)],
+                vec![1, 2],
+            ),
+            blk(
+                1,
+                0x1008,
+                vec![stmt(0x1008, "mov x0, x2"), cbz(0x100c, "x2", 0x2000)],
+                vec![2, 3],
+            ),
+            blk(
+                2,
+                0x2000,
+                vec![stmt(0x2000, "mov x0, x3"), cbz(0x2004, "x3", 0x1008)],
+                vec![1, 3],
+            ),
             blk(3, 0x3000, vec![tail_jump(0x3000, target)], Vec::new()),
         ],
     };
@@ -1447,7 +1566,8 @@ fn a_tail_call_to_a_named_address_uses_the_name() {
     );
     for out in [&structured, &flat] {
         assert!(
-            out.source.contains("return allocate_object_stub(); // tail call"),
+            out.source
+                .contains("return allocate_object_stub(); // tail call"),
             "the name is used:\n{}",
             out.source
         );
@@ -1483,7 +1603,9 @@ fn a_return_with_a_comment_is_a_terminal_statement() {
     ] {
         assert!(FuncEmitter::is_terminal_statement(line), "{line}");
     }
-    assert!(!FuncEmitter::is_terminal_statement("allocate_object_stub(); // tail call"));
+    assert!(!FuncEmitter::is_terminal_statement(
+        "allocate_object_stub(); // tail call"
+    ));
 }
 
 /// `ldp` reads two consecutive registers' worth, so the second destination is
@@ -1789,8 +1911,16 @@ fn a_condition_says_how_its_operands_are_compared() {
         ("cmp x1, #1", "hi", "if (unsignedGreater(slot0, 1)) {"),
         ("cmp x1, #1", "ls", "if (unsignedLessOrEqual(slot0, 1)) {"),
         ("cmp x1, #1", "lo", "if (unsignedLess(slot0, 1)) {"),
-        ("cmp x1, #1", "hs", "if (unsignedGreaterOrEqual(slot0, 1)) {"),
-        ("subs x9, x1, x2", "hs", "if (unsignedGreaterOrEqual(slot0, slot1)) {"),
+        (
+            "cmp x1, #1",
+            "hs",
+            "if (unsignedGreaterOrEqual(slot0, 1)) {",
+        ),
+        (
+            "subs x9, x1, x2",
+            "hs",
+            "if (unsignedGreaterOrEqual(slot0, slot1)) {",
+        ),
         ("cmp x1, #1", "le", "if (slot0 <= 1) {"),
         ("cmp x1, #1", "gt", "if (slot0 > 1) {"),
         ("fcmp d0, d1", "eq", "if (d0 == d1) {"),
@@ -1811,7 +1941,11 @@ fn a_condition_says_how_its_operands_are_compared() {
         ("tst x1, #1", "hs", "if (flags.b_hs) {"),
         ("cmn x1, #1", "eq", "if (slot0 == -1) {"),
         ("cmn x1, #1", "lt", "if (slot0 < -1) {"),
-        ("cmn x1, #1", "hs", "if (unsignedGreaterOrEqual(slot0, -1)) {"),
+        (
+            "cmn x1, #1",
+            "hs",
+            "if (unsignedGreaterOrEqual(slot0, -1)) {",
+        ),
         ("cmn x1, #1, lsl #12", "le", "if (slot0 <= -0x1000) {"),
         ("cmn x1, #0", "hs", "if (flags.b_hs) {"),
         ("cmn x1, x2", "eq", "if ((slot0 + slot1) == 0) {"),
@@ -1907,7 +2041,12 @@ fn an_irreducible_function_emits_every_block_once() {
                 vec![call(0x2000, 0x9003), cbz(0x2004, "x3", 0x1008)],
                 vec![1, 3],
             ),
-            blk(3, 0x3000, vec![call(0x3000, 0x9004), ret(0x3004)], Vec::new()),
+            blk(
+                3,
+                0x3000,
+                vec![call(0x3000, 0x9004), ret(0x3004)],
+                Vec::new(),
+            ),
         ],
     };
     let out = emit_pseudocode(&ir, &HashMap::new()).source;
@@ -1966,10 +2105,18 @@ fn a_block_with_no_successor_does_not_fall_into_the_next() {
     };
     let out = emit_pseudocode(&ir, &HashMap::new()).source;
     let lines: Vec<&str> = out.lines().map(str::trim).collect();
-    let at_call = lines.iter().position(|l| *l == "fn_0x9005();").expect("call rendered");
-    let at_label = lines.iter().position(|l| *l == "L4:").expect("block 4 labelled");
+    let at_call = lines
+        .iter()
+        .position(|l| *l == "fn_0x9005();")
+        .expect("call rendered");
+    let at_label = lines
+        .iter()
+        .position(|l| *l == "L4:")
+        .expect("block 4 labelled");
     assert!(
-        lines[at_call + 1..at_label].iter().any(|l| l.starts_with("// no successor")),
+        lines[at_call + 1..at_label]
+            .iter()
+            .any(|l| l.starts_with("// no successor")),
         "a block with no successor must not read as falling into the next:\n{out}"
     );
 }
@@ -2002,9 +2149,19 @@ fn a_structured_block_with_no_successor_says_so() {
     };
     let out = emit_pseudocode(&ir, &HashMap::new()).source;
     let lines: Vec<&str> = out.lines().map(str::trim).collect();
-    assert!(lines.contains(&"while (true) {"), "the function is structured:\n{out}");
-    let at_call = lines.iter().position(|l| l.contains("fn_0x9005")).expect("call rendered");
-    assert_eq!(lines[at_call + 1..at_call + 3], [NO_SUCCESSOR, "}"], "{out}");
+    assert!(
+        lines.contains(&"while (true) {"),
+        "the function is structured:\n{out}"
+    );
+    let at_call = lines
+        .iter()
+        .position(|l| l.contains("fn_0x9005"))
+        .expect("call rendered");
+    assert_eq!(
+        lines[at_call + 1..at_call + 3],
+        [NO_SUCCESSOR, "}"],
+        "{out}"
+    );
 }
 
 /// Nothing receives the result of a call the path ends at, so no name is declared
@@ -2036,18 +2193,36 @@ fn a_call_that_never_returns_binds_no_result() {
             ],
         };
         let out = emit_pseudocode(&ir, &HashMap::new()).source;
-        assert!(out.contains("final t1 = fn_0x9001();"), "the first call returns:\n{out}");
-        let line = out.lines().find(|l| l.contains("0x9002") || l.contains("thread.f520"));
+        assert!(
+            out.contains("final t1 = fn_0x9001();"),
+            "the first call returns:\n{out}"
+        );
+        let line = out
+            .lines()
+            .find(|l| l.contains("0x9002") || l.contains("thread.f520"));
         line.expect("call rendered").trim().to_string()
     };
     let thrown = || call(0x1004, "#0x9002");
 
     assert_eq!(last_call(vec![thrown()], vec![]), "fn_0x9002();");
-    assert_eq!(last_call(vec![thrown(), trap.clone()], vec![]), "fn_0x9002();");
-    let indirect = vec![stmt(0x1004, "ldr x30, [x26, #0x208]"), call(0x1006, "x30"), trap];
-    assert_eq!(last_call(indirect, vec![]), "thread.f520(); // indirect via: dispatchTarget");
+    assert_eq!(
+        last_call(vec![thrown(), trap.clone()], vec![]),
+        "fn_0x9002();"
+    );
+    let indirect = vec![
+        stmt(0x1004, "ldr x30, [x26, #0x208]"),
+        call(0x1006, "x30"),
+        trap,
+    ];
+    assert_eq!(
+        last_call(indirect, vec![]),
+        "thread.f520(); // indirect via: dispatchTarget"
+    );
     // Code after the call, in the next block or in this one, means it returns.
-    assert_eq!(last_call(vec![thrown()], vec![1]), "final t2 = fn_0x9002();");
+    assert_eq!(
+        last_call(vec![thrown()], vec![1]),
+        "final t2 = fn_0x9002();"
+    );
     let cut_short = vec![thrown(), stmt(0x1008, "str x5, [x15]")];
     assert_eq!(last_call(cut_short, vec![]), "final t2 = fn_0x9002();");
 }
@@ -2060,7 +2235,12 @@ fn a_function_cut_short_does_not_claim_its_path_ends() {
         function_id: 1020,
         name: "cutShort".to_string(),
         entry_va: 0x1000,
-        blocks: vec![blk(0, 0x1000, vec![stmt(0x1000, "str x5, [x15]")], Vec::new())],
+        blocks: vec![blk(
+            0,
+            0x1000,
+            vec![stmt(0x1000, "str x5, [x15]")],
+            Vec::new(),
+        )],
     };
     let out = emit_pseudocode(&ir, &HashMap::new()).source;
     assert!(out.contains("sp[0] = "), "the store is shown:\n{out}");
@@ -2090,16 +2270,28 @@ fn an_arm_that_only_traps_is_not_elided() {
         };
         let out = emit_pseudocode(&ir, &HashMap::new());
         let lines: Vec<String> = out.source.lines().map(|l| l.trim().to_string()).collect();
-        let open = lines.iter().position(|l| l.starts_with("if (")).expect("the test is shown");
+        let open = lines
+            .iter()
+            .position(|l| l.starts_with("if ("))
+            .expect("the test is shown");
         let close = open + lines[open..].iter().position(|l| l == "}").expect("closed");
         (lines[open + 1..close].to_vec(), out.unlifted_instructions)
     };
 
-    assert_eq!(arm_lines(vec![trap.clone()]), (vec![NO_SUCCESSOR.to_string()], 0));
+    assert_eq!(
+        arm_lines(vec![trap.clone()]),
+        (vec![NO_SUCCESSOR.to_string()], 0)
+    );
     let unmodelled = stmt(0x2000, "UNMODELLED x9, x9");
     assert_eq!(
         arm_lines(vec![unmodelled, trap]),
-        (vec!["// 1 instructions not lifted".to_string(), NO_SUCCESSOR.to_string()], 1)
+        (
+            vec![
+                "// 1 instructions not lifted".to_string(),
+                NO_SUCCESSOR.to_string()
+            ],
+            1
+        )
     );
 }
 
@@ -2120,9 +2312,19 @@ fn a_back_edge_in_flat_output_is_a_goto() {
         entry_va: 0x1000,
         blocks: vec![
             blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x2000)], vec![1, 2]),
-            blk(1, 0x1004, vec![stmt(0x1004, "mov x9, x2"), jump(0x1008, 0x2000)], vec![2]),
+            blk(
+                1,
+                0x1004,
+                vec![stmt(0x1004, "mov x9, x2"), jump(0x1008, 0x2000)],
+                vec![2],
+            ),
             // The latch jumps back to the earlier header.
-            blk(2, 0x2000, vec![stmt(0x2000, "mov x10, x3"), jump(0x2004, 0x1004)], vec![1]),
+            blk(
+                2,
+                0x2000,
+                vec![stmt(0x2000, "mov x10, x3"), jump(0x2004, 0x1004)],
+                vec![1],
+            ),
         ],
     };
     let out = emit_pseudocode(&ir, &HashMap::new()).source;
@@ -2159,7 +2361,12 @@ fn flat_output_never_invents_a_null_return() {
         blocks: vec![
             blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x3000)], vec![1, 2]),
             // Two entries into the 1 <-> 2 cycle, so the structurer declines.
-            blk(1, 0x1004, vec![stmt(0x1004, "mov x9, x2"), jump(0x1008, 0x2000)], vec![2]),
+            blk(
+                1,
+                0x1004,
+                vec![stmt(0x1004, "mov x9, x2"), jump(0x1008, 0x2000)],
+                vec![2],
+            ),
             blk(
                 2,
                 0x2000,
@@ -2585,7 +2792,8 @@ fn load_pair_frame_slots_are_declared() {
     for name in &read {
         assert!(
             out.lines()
-                .any(|l| l.trim() == format!("dynamic {name};") || l.trim() == format!("var {name};")),
+                .any(|l| l.trim() == format!("dynamic {name};")
+                    || l.trim() == format!("var {name};")),
             "slot {name} is referenced without a declaration:\n{out}"
         );
     }
@@ -2619,7 +2827,12 @@ fn a_bool_phi_does_not_survive_its_join() {
                 }],
                 vec![5, 6],
             ),
-            blk(5, 0x6000, vec![stmt(0x6000, "stur x10, [x3, #7]"), ret(0x6004)], vec![]),
+            blk(
+                5,
+                0x6000,
+                vec![stmt(0x6000, "stur x10, [x3, #7]"), ret(0x6004)],
+                vec![],
+            ),
             blk(6, 0x7000, vec![ret(0x7000)], vec![]),
         ],
     };
@@ -3113,7 +3326,10 @@ fn computed_instruction_renderings_use_the_right_operands() {
         ("madd x9, x1, x2, x3", "(slot2 + (slot0 * slot1))"),
         ("sdiv x9, x1, x2", "signedDivide(slot0, slot1)"),
         ("umulh x9, x1, x2", "unsignedHighMultiply(slot0, slot1)"),
-        ("ubfiz x9, x1, #1, #0x1e", "unsignedBitFieldInsert(slot0, 1, 0x1e)"),
+        (
+            "ubfiz x9, x1, #1, #0x1e",
+            "unsignedBitFieldInsert(slot0, 1, 0x1e)",
+        ),
     ] {
         let out = render(instruction);
         assert!(
@@ -3476,7 +3692,10 @@ fn a_self_feeding_expression_stops_growing() {
         let line = format!("final {name} = ");
         out.lines().position(|l| l.trim_start().starts_with(&line))
     };
-    assert!(line_defining("t1").is_some(), "past the cap the value is printed:\n{out}");
+    assert!(
+        line_defining("t1").is_some(),
+        "past the cap the value is printed:\n{out}"
+    );
     assert!(line_defining("t1") < line_defining("t2"), "{out}");
     assert!(
         !["reg1", "reg2", "reg3"].iter().any(|reg| out.contains(reg)),

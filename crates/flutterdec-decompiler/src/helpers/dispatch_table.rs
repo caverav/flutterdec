@@ -134,15 +134,28 @@ pub(super) fn dispatch_table_calls(
 ) -> HashMap<u64, DispatchCall> {
     let mut found = HashMap::new();
     let uses_table = |ins: &LlirInstr| ins.src.contains("[x21, ");
-    if !ir.blocks.iter().any(|block| block.instrs.iter().any(uses_table)) {
+    if !ir
+        .blocks
+        .iter()
+        .any(|block| block.instrs.iter().any(uses_table))
+    {
         return found;
     }
     let blocks: HashMap<usize, &BasicBlock> = ir.blocks.iter().map(|b| (b.id, b)).collect();
     let mut entered: HashMap<usize, PassedSoFar> = HashMap::new();
     if let Some(first) = ir.blocks.first() {
         let registers = DART_ARGUMENT_REGISTERS.iter();
-        let held = registers.chain(&DART_DOUBLE_ARGUMENT_REGISTERS).copied().collect();
-        entered.insert(first.id, PassedSoFar { held, ..PassedSoFar::default() });
+        let held = registers
+            .chain(&DART_DOUBLE_ARGUMENT_REGISTERS)
+            .copied()
+            .collect();
+        entered.insert(
+            first.id,
+            PassedSoFar {
+                held,
+                ..PassedSoFar::default()
+            },
+        );
     }
     // Every block once, those no edge reaches included, and again when more reaches it.
     let mut pending: Vec<usize> = ir.blocks.iter().rev().map(|block| block.id).collect();
@@ -215,7 +228,9 @@ impl CallSetup {
             let mut registers = DART_ARGUMENT_REGISTERS
                 .iter()
                 .chain(&DART_DOUBLE_ARGUMENT_REGISTERS);
-            self.passed.held.extend(registers.find(|name| **name == reg));
+            self.passed
+                .held
+                .extend(registers.find(|name| **name == reg));
             let value = copied.unwrap_or_else(|| self.new_value());
             self.values.insert(reg.clone(), value);
             if reg == "x0" && self.passed.held.remove("x0") {
@@ -304,8 +319,13 @@ impl CallSetup {
         let mut arguments = Vec::new();
         let mut complete = in_x1 || receiver_slot.is_some();
         if receiver_slot.is_none() {
-            for registers in [&DART_ARGUMENT_REGISTERS[1..], &DART_DOUBLE_ARGUMENT_REGISTERS] {
-                let set = registers.iter().take_while(|reg| self.unread.contains(**reg));
+            for registers in [
+                &DART_ARGUMENT_REGISTERS[1..],
+                &DART_DOUBLE_ARGUMENT_REGISTERS,
+            ] {
+                let set = registers
+                    .iter()
+                    .take_while(|reg| self.unread.contains(**reg));
                 let set: Vec<_> = set.map(|reg| Argument::Register(reg)).collect();
                 let next = registers.get(set.len());
                 complete &= next.is_none_or(|reg| !self.passed.may_hold(reg));
@@ -329,7 +349,10 @@ impl CallSetup {
     /// Whether the call may pass an argument in every register of a kind. A register can
     /// also hold something older, so this takes one that the block set and did not read.
     fn registers_ran_out(&self) -> bool {
-        let kinds = [&DART_ARGUMENT_REGISTERS[1..], &DART_DOUBLE_ARGUMENT_REGISTERS];
+        let kinds = [
+            &DART_ARGUMENT_REGISTERS[1..],
+            &DART_DOUBLE_ARGUMENT_REGISTERS,
+        ];
         kinds.iter().any(|registers| {
             registers.iter().all(|reg| self.passed.may_hold(reg))
                 && registers.iter().any(|reg| self.unread.contains(*reg))
@@ -359,7 +382,10 @@ impl CallSetup {
                 // the shift in a debug build.
                 let mask = 0xffffi64.checked_shl(shift)?;
                 let kept = self.constants.get(&dst).copied().unwrap_or(0) & !mask;
-                Some(DispatchBinding::Constant(dst, kept | half.checked_shl(shift)?))
+                Some(DispatchBinding::Constant(
+                    dst,
+                    kept | half.checked_shl(shift)?,
+                ))
             }
             // The dispatch table load is a scaled register-offset form, which no
             // other Dart idiom uses off x21.
@@ -467,8 +493,21 @@ pub(super) fn written_registers(mnemonic: &str, ops: &[String]) -> Vec<String> {
         .collect();
     let reads_only = matches!(
         mnemonic,
-        "cmp" | "cmn" | "tst" | "ccmp" | "fcmp" | "ret" | "b" | "br" | "str" | "stur" | "strb"
-            | "sturb" | "strh" | "sturh" | "stp"
+        "cmp"
+            | "cmn"
+            | "tst"
+            | "ccmp"
+            | "fcmp"
+            | "ret"
+            | "b"
+            | "br"
+            | "str"
+            | "stur"
+            | "strb"
+            | "sturb"
+            | "strh"
+            | "sturh"
+            | "stp"
     ) || mnemonic.starts_with("b.")
         || matches!(mnemonic, "cbz" | "cbnz" | "tbz" | "tbnz");
     if reads_only {
@@ -564,7 +603,11 @@ pub(super) fn result_register(ir: &FunctionIr) -> &'static str {
             }
         }
     }
-    if leaves_double { "d0" } else { "x0" }
+    if leaves_double {
+        "d0"
+    } else {
+        "x0"
+    }
 }
 
 /// The base register a pre- or post-indexed memory operand writes back, with the
@@ -598,7 +641,10 @@ pub(super) fn index_writeback(ops: &[String]) -> Option<(String, Option<i64>)> {
                 }
             }
         };
-        return Some((canonical_reg(inner.split(',').next()?.trim())?, displacement));
+        return Some((
+            canonical_reg(inner.split(',').next()?.trim())?,
+            displacement,
+        ));
     }
     None
 }

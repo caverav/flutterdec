@@ -82,11 +82,7 @@ fn omission_rows(emitter: &FuncEmitter<'_>) -> Vec<(&'static str, &'static str, 
             stream.loss_site
         );
         for omission in &stream.cap_omissions {
-            rows.push((
-                omission.loss_site,
-                omission.budget,
-                omission.annotation_len,
-            ));
+            rows.push((omission.loss_site, omission.budget, omission.annotation_len));
         }
         // The label and the key tag are a declared pair, and they are not the same
         // string at the loop site: the reconciler's `LOSS_SITE_OF_TAG` maps tag `loop`
@@ -146,17 +142,22 @@ fn omits_the_whole_annotation_when_it_exceeds_the_per_annotation_budget() {
 
     // One byte under the budget goes in; one byte over it takes the whole span
     // with it, and the line is left exactly as it was.
-    for (span, fits) in [(MAX_JOIN_ANNOTATION, true), (MAX_JOIN_ANNOTATION + 1, false)] {
+    for (span, fits) in [
+        (MAX_JOIN_ANNOTATION, true),
+        (MAX_JOIN_ANNOTATION + 1, false),
+    ] {
         let value = value_rendering_to(&EXHAUSTIVE_JOIN_ANNOTATION, span);
-        let mut emitter =
-            emitter_with_candidates(&ir, &symbols, code, &[("x0", value.as_str())]);
+        let mut emitter = emitter_with_candidates(&ir, &symbols, code, &[("x0", value.as_str())]);
         emitter.append_join_annotations();
 
         let line = emitter.lines[1].clone();
         if fits {
             assert_eq!(
                 line,
-                format!("  sink(reg0{});", EXHAUSTIVE_JOIN_ANNOTATION.render(&[&value])),
+                format!(
+                    "  sink(reg0{});",
+                    EXHAUSTIVE_JOIN_ANNOTATION.render(&[&value])
+                ),
                 "a span of exactly {span} bytes is inside the budget"
             );
             assert!(
@@ -301,10 +302,19 @@ fn no_forbidden_sequence_survives_capture_or_insertion() {
     let symbols = HashMap::new();
     let terminator = {
         let rendered = EXHAUSTIVE_JOIN_ANNOTATION.render(&["A"]);
-        rendered.split_once('A').expect("rendered").1.trim().to_string()
+        rendered
+            .split_once('A')
+            .expect("rendered")
+            .1
+            .trim()
+            .to_string()
     };
-    let forbidden = ["obj1.f{8}", "obj1.f8}", format!("obj1{terminator}f8").as_str()]
-        .map(str::to_string);
+    let forbidden = [
+        "obj1.f{8}",
+        "obj1.f8}",
+        format!("obj1{terminator}f8").as_str(),
+    ]
+    .map(str::to_string);
 
     for value in forbidden {
         assert!(
@@ -317,8 +327,7 @@ fn no_forbidden_sequence_survives_capture_or_insertion() {
         );
 
         let code = "  sink(reg0);";
-        let mut emitter =
-            emitter_with_candidates(&ir, &symbols, code, &[("x0", value.as_str())]);
+        let mut emitter = emitter_with_candidates(&ir, &symbols, code, &[("x0", value.as_str())]);
         emitter.append_join_annotations();
         assert_eq!(
             emitter.lines[1], code,
