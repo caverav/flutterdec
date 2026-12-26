@@ -52,7 +52,7 @@ And this is what `flutterdec show` prints for the same function, from the APK al
 // class: :: (exact)
 // library: package:localsend_app/util/image_converter.dart (exact)
 // source: lib/util/image_converter.dart:6-31
-dynamic convertBmpToPng(dynamic slot0, dynamic slot1, dynamic slot2, dynamic slot3, dynamic slot4, dynamic slot5) {
+dynamic convertBmpToPng(dynamic slot0) {
   dynamic resultTmp1;
   dynamic resultTmp2;
   dynamic tmp3;
@@ -199,6 +199,8 @@ Debug builds, iOS, x86 and 32-bit ARM are not supported.
 flutterdec is alpha software, and its output is pseudocode to read, not source to compile.
 
 - Most values are `dynamic`, and some calls have no name (`fn_0x...`, `sel...()`).
+- A signature lists the arguments passed in registers, as inferred from the code: one can be missing, and
+  rarely there is one too many. The ones passed on the stack, such as those of a closure, are always missing.
 - `async`, `await` and `try` are not written back. An `await` appears as a call with no name, and exception
   handlers are listed without the `try` they belong to.
 - Some functions with complex control flow come out as a list of `goto`s.

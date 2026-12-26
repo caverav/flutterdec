@@ -59,12 +59,12 @@ fn a_value_every_path_agrees_on_needs_no_variable() {
     }
 }
 
-/// The call changes `x9` and `d1`, so past the merge their names mean either of two values.
+/// The call changes `x9` and `d6`, so past the merge their names mean either of two values.
 #[test]
 fn a_value_that_names_a_register_is_assigned_even_if_every_path_spells_it_the_same() {
     for (compute, register, value) in [
         ("add x3, x9, #1", "x3", "(reg9 + 1)"),
-        ("fadd d0, d1, d2", "d0", "(d1 + d2)"),
+        ("fadd d0, d6, d7", "d0", "(d6 + d7)"),
     ] {
         let store = format!("stur {register}, [x19, #7]");
         let out = two_arms(&["bl 0x9000", compute], &[compute], &[&store, "ret"]);
@@ -266,7 +266,7 @@ fn a_variable_of_a_double_is_not_declared_an_integer() {
         &["fadd d0, d0, d1", "fmul d0, d0, d2", "sub x7, x7, #1"],
         &["stur d0, [x1, #7]", "ret"],
     );
-    assert!(out.contains("tmp1 = ((tmp1 + d1) * d2);"), "{out}");
+    assert!(out.contains("tmp1 = ((tmp1 + dslot1) * dslot2);"), "{out}");
     assert!(out.contains("dynamic tmp1;"), "{out}");
 }
 

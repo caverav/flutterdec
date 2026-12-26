@@ -37,7 +37,7 @@ const DISPATCH_TABLE_ORIGIN_ELEMENT: i64 = 4096;
 pub(super) const DART_ARGUMENT_REGISTERS: [&str; 6] = ["x1", "x2", "x3", "x5", "x6", "x7"];
 
 /// `DartCallingConvention::kFpuRegistersForArgs`, for unboxed doubles.
-const DART_DOUBLE_ARGUMENT_REGISTERS: [&str; 6] = ["d0", "d1", "d2", "d3", "d4", "d5"];
+pub(super) const DART_DOUBLE_ARGUMENT_REGISTERS: [&str; 6] = ["d0", "d1", "d2", "d3", "d4", "d5"];
 
 /// The entry of the dispatch table a call goes through. An object is the number
 /// `CallSetup::values` gives it, which copies of it share.

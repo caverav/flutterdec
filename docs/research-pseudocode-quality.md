@@ -3642,6 +3642,15 @@ The `quality.json` comparison and the gate derivation also have retained copies 
 > `slot0..slot5`. The six-slot envelope survives, so a declaration is still at least as wide as any call and
 > the over-pass this section warned about cannot occur. No comment was added, no counter moved, and the line
 > is shorter than before. Read this section for why the obvious fix is wrong; read R32 for what landed.
+>
+> **Superseded since: a function declares the registers it is inferred to take.** The contradiction measured below came from
+> calls that passed whatever the argument registers held. A call to a known callee now passes the registers that
+> callee takes, and the callee declares that same set, so neither can have more than the other. What the body
+> reads is only part of the evidence: Dart fills the positions in order, so the ones below the last one read are
+> parameters too, and the calls show one that the body ignores. The LocalSend snapshot keeps the parameter count
+> of 4,187 functions that can take registers, 3,308 of them field getters. 3,803 declare exactly their fixed
+> parameters and none declares more. Of the others, 375 take theirs on the stack, seven ignore one, and two only
+> hand one on to a virtual call.
 
 Not a result. This records an investigation that stopped short of a change, because the obvious fix is
 measurably worse than the defect, and the next person to look at this should not have to re-derive that.
@@ -3844,6 +3853,9 @@ Applied to the two families that broke it:
 Kept, because each states something observed rather than inferred: `poolValN` (assigned from the object
 pool), `resultTmpN` (assigned from a call result), `tN` (the Nth call in this body), `local_mN` / `local_pN`
 (the stack offset).
+
+Since then a signature lists only the registers the function is inferred to take (see the note at R30), and an
+unboxed double is `dslotN`, by its position among `d0` to `d5`.
 
 The index on `slotN` is the one earned fact about a parameter - its position in the argument-register file -
 and it survives verbatim. It is **never renumbered**, because callers render arguments from the same file, so
@@ -4166,6 +4178,12 @@ label, not the key, so it stayed green through the whole defect. Fixed at both r
 pins the label-and-tag pairing at both - it fails when the tag is reverted to the label.
 
 ## R36. Switchable calls emit two values that are not arguments
+
+> **These are native calls, not switchable ones.** `NativeCallInstr::EmitNativeCode`
+> (`runtime/vm/compiler/backend/il_arm64.cc`) emits this shape: the arguments are on the stack, `x2` is the address
+> of the first one, `x1` the argument count and `x5` the entry point of the C function, loaded from the pool. So
+> `x5` holds no IC data here, and none of the four values printed is a Dart argument. A switchable call loads
+> `x5` and `x30` together, with `ldp x5, x30, [x16]`.
 
 An external observation, from a colleague reading the Dart runtime independently, pointed at a call
 shape this record already documented at R7's ABI notes but had never checked the emitter against.

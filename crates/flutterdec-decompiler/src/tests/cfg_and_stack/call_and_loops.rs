@@ -30,7 +30,7 @@ fn emits_callable_style_for_generic_indirect_targets() {
     assert!(
         artifact
             .source
-            .contains("indirectTarget9(); // indirect via: indirectTarget9"),
+            .contains("indirectTarget9(); // target: reg9, indirect via: indirectTarget9"),
         "generic indirect calls should render callable style:\n{}",
         artifact.source
     );
@@ -499,7 +499,7 @@ fn does_not_rewrite_dispatch_target_fallback_from_a_library_uri_argument() {
         pool.insert(*pool_index, uri.to_string());
         let artifact = emit_pseudocode_with_pool_hints(&ir, &HashMap::new(), &pool);
         let expected = format!(
-            "final t1 = dispatchTarget(slot0, \"{uri}\" /* pool[{pool_index}] */);{}",
+            "final t1 = dispatchTarget(reg1, \"{uri}\" /* pool[{pool_index}] */);{}",
             " // indirect via: dispatchTarget"
         );
         assert!(
@@ -913,7 +913,7 @@ fn does_not_rewrite_generic_direct_call_from_owner_and_library_arguments() {
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
         artifact.source.contains(
-            "sub_6141f8(slot0, \"package:flutter/src/widgets/heroes.dart\" /* pool[44] */, \"RenderErrorBox.\" /* pool[45] */);"
+            "sub_6141f8(reg1, \"package:flutter/src/widgets/heroes.dart\" /* pool[44] */, \"RenderErrorBox.\" /* pool[45] */);"
         ),
         "owner and library markers in arguments must not rename a direct call:\n{}",
         artifact.source
@@ -1030,7 +1030,7 @@ fn keeps_dispatch_target_slot_alias_with_a_library_uri_argument() {
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
         artifact.source.contains(
-            "dispatchTable.f0(slot0, \"package:flutter/src/widgets/heroes.dart\" /* pool[44] */); // indirect via: dispatchTarget"
+            "dispatchTable.f0(reg1, \"package:flutter/src/widgets/heroes.dart\" /* pool[44] */); // indirect via: dispatchTarget"
         ),
         "the dispatch table register is named, so the slot reads directly:\n{}",
         artifact.source
@@ -1100,7 +1100,7 @@ fn reports_selector_like_arguments_as_unverified_candidates() {
         let artifact = emit_pseudocode_with_pool_hints(&ir, &HashMap::new(), &pool);
         assert!(
             artifact.source.contains(&format!(
-                "indirectTarget9(\"{pool_value}\" /* pool[{pool_index}] */); // selector candidate, unverified: {candidate}, indirect via: indirectTarget9"
+                "indirectTarget9(\"{pool_value}\" /* pool[{pool_index}] */); // selector candidate, unverified: {candidate}, target: reg9, indirect via: indirectTarget9"
             )),
             "{pool_value} in an argument must stay an unverified candidate:\n{}",
             artifact.source
@@ -1186,7 +1186,7 @@ fn keeps_dispatch_fallback_for_plain_current_selector_name() {
     pool.insert(95u64, "current".to_string());
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
-        artifact.source.contains("indirectTarget9(\"current\" /* pool[95] */); // selector candidate, unverified: current, indirect via: indirectTarget9"),
+        artifact.source.contains("indirectTarget9(\"current\" /* pool[95] */); // selector candidate, unverified: current, target: reg9, indirect via: indirectTarget9"),
         "plain current pool string must be reported as an unverified candidate rather than used as a method name:\n{}",
         artifact.source
     );
@@ -1242,7 +1242,7 @@ fn keeps_dispatch_fallback_for_plain_equivalent_year_selector_name() {
     pool.insert(97u64, "equivalentYear".to_string());
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
-        artifact.source.contains("indirectTarget9(\"equivalentYear\" /* pool[97] */); // selector candidate, unverified: equivalentYear, indirect via: indirectTarget9"),
+        artifact.source.contains("indirectTarget9(\"equivalentYear\" /* pool[97] */); // selector candidate, unverified: equivalentYear, target: reg9, indirect via: indirectTarget9"),
         "plain equivalentYear pool string must be reported as an unverified candidate rather than used as a method name:\n{}",
         artifact.source
     );
@@ -1323,7 +1323,7 @@ fn does_not_name_a_call_from_argument_selector_metadata() {
         let artifact = emit_pseudocode_with_pool_context(&ir, &HashMap::new(), &pool, &metadata);
         assert!(
             artifact.source.contains(&format!(
-                "indirectTarget9(\"opaqueSelector\" /* pool[{pool_index}] */); // selector candidate, unverified: opaqueSelector, indirect via: indirectTarget9"
+                "indirectTarget9(\"opaqueSelector\" /* pool[{pool_index}] */); // selector candidate, unverified: opaqueSelector, target: reg9, indirect via: indirectTarget9"
             )),
             "pool selector metadata on an argument must not name the callee or the call:\n{}",
             artifact.source
@@ -1397,7 +1397,7 @@ fn does_not_name_a_call_from_argument_selector_metadata_without_pool_string() {
 
     let artifact = emit_pseudocode_with_pool_context(&ir, &symbols, &pool, &metadata);
     assert!(
-        artifact.source.contains("indirectTarget9(pool[89]); // indirect via: indirectTarget9"),
+        artifact.source.contains("indirectTarget9(pool[89]); // target: reg9, indirect via: indirectTarget9"),
         "selector metadata on an argument must not name the call:\n{}",
         artifact.source
     );
@@ -2190,7 +2190,7 @@ fn reports_nonstandard_pool_string_as_unverified_candidate() {
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
         artifact.source.contains(
-            "indirectTarget9(\"customAction@12345\" /* pool[12] */); // selector candidate, unverified: customAction, indirect via: indirectTarget9"
+            "indirectTarget9(\"customAction@12345\" /* pool[12] */); // selector candidate, unverified: customAction, target: reg9, indirect via: indirectTarget9"
         ),
         "nonstandard pool string must be reported as an unverified candidate rather than used as a method name:\n{}",
         artifact.source
@@ -2242,7 +2242,7 @@ fn reports_constructor_like_pool_string_as_unverified_candidate() {
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
         artifact.source.contains(
-            "indirectTarget9(\"AndroidPermission\" /* pool[13] */); // selector candidate, unverified: AndroidPermission, indirect via: indirectTarget9"
+            "indirectTarget9(\"AndroidPermission\" /* pool[13] */); // selector candidate, unverified: AndroidPermission, target: reg9, indirect via: indirectTarget9"
         ),
         "constructor-like pool string must be reported as an unverified candidate rather than used as a method name:\n{}",
         artifact.source
@@ -2294,7 +2294,7 @@ fn keeps_dispatch_fallback_for_single_word_titlecase_selector() {
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
         artifact.source.contains(
-            "indirectTarget9(\"Omiljeno\" /* pool[19] */); // selector candidate, unverified: Omiljeno, indirect via: indirectTarget9"
+            "indirectTarget9(\"Omiljeno\" /* pool[19] */); // selector candidate, unverified: Omiljeno, target: reg9, indirect via: indirectTarget9"
         ),
         "single-word titlecase pool string must be reported as an unverified candidate rather than used as a method name:\n{}",
         artifact.source
@@ -2346,7 +2346,7 @@ fn keeps_dispatch_fallback_for_acronym_like_selector_names() {
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
         artifact.source.contains(
-            "indirectTarget9(\"TORRENT\" /* pool[14] */); // selector candidate, unverified: TORRENT, indirect via: indirectTarget9"
+            "indirectTarget9(\"TORRENT\" /* pool[14] */); // selector candidate, unverified: TORRENT, target: reg9, indirect via: indirectTarget9"
         ),
         "acronym-like pool string must be reported as an unverified candidate rather than used as a method name:\n{}",
         artifact.source
@@ -2398,7 +2398,7 @@ fn keeps_dispatch_fallback_for_builtin_type_selector_names() {
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
         artifact.source.contains(
-            "indirectTarget9(\"Function\" /* pool[15] */); // selector candidate, unverified: Function, indirect via: indirectTarget9"
+            "indirectTarget9(\"Function\" /* pool[15] */); // selector candidate, unverified: Function, target: reg9, indirect via: indirectTarget9"
         ),
         "builtin type pool string must be reported as an unverified candidate rather than used as a method name:\n{}",
         artifact.source
@@ -2450,7 +2450,7 @@ fn resolves_dispatch_selector_from_string_prefixed_pool_value() {
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
         artifact.source.contains(
-            "indirectTarget9(\"String: \\\"icon\\\"\" /* pool[16] */); // selector candidate, unverified: icon, indirect via: indirectTarget9"
+            "indirectTarget9(\"String: \\\"icon\\\"\" /* pool[16] */); // selector candidate, unverified: icon, target: reg9, indirect via: indirectTarget9"
         ),
         "string-prefixed pool string must be reported as an unverified candidate rather than used as a method name:\n{}",
         artifact.source
@@ -2497,7 +2497,7 @@ fn keeps_callable_fallback_for_type_prefixed_pool_value() {
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
         artifact.source.contains(
-            "indirectTarget9(\"Type: CloseMenuIntent\" /* pool[17] */); // indirect via: indirectTarget9"
+            "indirectTarget9(\"Type: CloseMenuIntent\" /* pool[17] */); // target: reg9, indirect via: indirectTarget9"
         ),
         "type-prefixed values should not be promoted to selector fallbacks:\n{}",
         artifact.source
@@ -2549,7 +2549,7 @@ fn keeps_callable_fallback_for_null_pool_marker() {
     let artifact = emit_pseudocode_with_pool_hints(&ir, &symbols, &pool);
     assert!(
         artifact.source.contains(
-            "indirectTarget9(\"Null\" /* pool[18] */); // indirect via: indirectTarget9"
+            "indirectTarget9(\"Null\" /* pool[18] */); // target: reg9, indirect via: indirectTarget9"
         ),
         "null marker should avoid selector-based dispatch rewrites:\n{}",
         artifact.source
@@ -2619,7 +2619,7 @@ fn propagates_selector_hint_through_local_slot_assignment() {
     assert!(
         artifact
             .source
-            .contains("// selector candidate, unverified: icon, indirect via: indirectTarget9"),
+            .contains("// selector candidate, unverified: icon, target: reg9, indirect via: indirectTarget9"),
         "selector annotation should remain after local-slot load:\n{}",
         artifact.source
     );
@@ -2683,7 +2683,7 @@ fn propagates_selector_hint_through_stack_slot_assignment() {
     assert!(
         artifact
             .source
-            .contains("// selector candidate, unverified: icon, indirect via: indirectTarget9"),
+            .contains("// selector candidate, unverified: icon, target: reg9, indirect via: indirectTarget9"),
         "selector annotation should remain after stack-slot load:\n{}",
         artifact.source
     );
@@ -2826,7 +2826,7 @@ fn propagates_selector_hint_through_object_field_assignment() {
     assert!(
         artifact
             .source
-            .contains("// selector candidate, unverified: icon, indirect via: indirectTarget9"),
+            .contains("// selector candidate, unverified: icon, target: reg9, indirect via: indirectTarget9"),
         "selector annotation should remain after object-field load:\n{}",
         artifact.source
     );
@@ -2901,7 +2901,7 @@ fn propagates_selector_hint_through_object_base_alias() {
     assert!(
         artifact
             .source
-            .contains("// selector candidate, unverified: icon, indirect via: indirectTarget9"),
+            .contains("// selector candidate, unverified: icon, target: reg9, indirect via: indirectTarget9"),
         "selector annotation should remain after object base aliasing:\n{}",
         artifact.source
     );
@@ -2984,7 +2984,7 @@ fn drops_stale_selector_hint_after_object_base_alias_reassignment() {
         artifact
             .source
             .contains("indirectTarget9(")
-            && artifact.source.contains("// indirect via: indirectTarget9"),
+            && artifact.source.contains("// target: reg9, indirect via: indirectTarget9"),
         "without live selector hints, indirect call should fall back:\n{}",
         artifact.source
     );

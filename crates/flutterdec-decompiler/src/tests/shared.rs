@@ -4,6 +4,11 @@ use flutterdec_ir::{BasicBlock, FunctionIr, IROp, LlirInstr};
 use std::fs;
 use std::path::PathBuf;
 
+/// What `ir` takes, for an emitter that is not built by the program path.
+fn taking(ir: &FunctionIr, registers: &[&str]) -> Cow<'static, HashMap<u64, RegisterSet>> {
+    Cow::Owned(HashMap::from([(ir.entry_va, RegisterSet::of(registers))]))
+}
+
 fn golden_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("testdata")

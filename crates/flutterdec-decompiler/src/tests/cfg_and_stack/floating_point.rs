@@ -8,26 +8,26 @@ fn stored_float(sources: &[&str], stored: &str) -> String {
 #[test]
 fn a_double_reads_as_the_expression_that_computes_it() {
     for (sources, stored, expected) in [
-        (["fmov d1, #2.00000000", "fadd d0, d2, d1"].as_slice(), "d0", "(d2 + 2.0)"),
-        (&["fsub d0, d1, d2"], "d0", "(d1 - d2)"),
-        (&["fmul d0, d1, d2"], "d0", "(d1 * d2)"),
-        (&["fdiv d0, d1, d2"], "d0", "(d1 / d2)"),
-        (&["fneg d0, d1"], "d0", "(-d1)"),
+        (["fmov d1, #2.00000000", "fadd d0, d2, d1"].as_slice(), "d0", "(dslot2 + 2.0)"),
+        (&["fsub d0, d1, d2"], "d0", "(dslot1 - dslot2)"),
+        (&["fmul d0, d1, d2"], "d0", "(dslot1 * dslot2)"),
+        (&["fdiv d0, d1, d2"], "d0", "(dslot1 / dslot2)"),
+        (&["fneg d0, d1"], "d0", "(-dslot1)"),
         (&["fmov d1, #2.00000000", "fneg d2, d1", "fneg d0, d2"], "d0", "(-(-2.0))"),
-        (&["fsqrt d0, d1"], "d0", "sqrt(d1)"),
+        (&["fsqrt d0, d1"], "d0", "sqrt(dslot1)"),
         (&["ldur d1, [x2, #0xf]", "mov v0.16b, v1.16b"], "d0", "slot1.f16"),
         (&["eor v0.16b, v0.16b, v0.16b"], "d0", "0.0"),
         (&["scvtf d0, x2"], "d0", "toDouble(slot1)"),
         (&["scvtf d0, w2"], "d0", "toDouble(signExtend(slot1, 32))"),
         (&["sbfx x3, x2, #1, #0x1f", "scvtf d0, w3"], "d0", "toDouble(smiUntag(slot1))"),
-        (&["fcvt s0, d1"], "s0", "toFloat32(d1)"),
+        (&["fcvt s0, d1"], "s0", "toFloat32(dslot1)"),
         (&["ldur s1, [x2, #7]", "fcvt d0, s1"], "d0", "slot1.f8"),
-        (&["fcvtzs x0, d1"], "x0", "truncateToInt(d1)"),
-        (&["fcvtms x0, d1"], "x0", "floorToInt(d1)"),
-        (&["fcvtps x0, d1"], "x0", "ceilToInt(d1)"),
-        (&["fmov x0, d1"], "x0", "doubleToBits(d1)"),
-        (&["mov x0, v1.d[0]"], "x0", "doubleToBits(d1)"),
-        (&["mov v0.16b, v1.16b"], "d0", "d1"),
+        (&["fcvtzs x0, d1"], "x0", "truncateToInt(dslot1)"),
+        (&["fcvtms x0, d1"], "x0", "floorToInt(dslot1)"),
+        (&["fcvtps x0, d1"], "x0", "ceilToInt(dslot1)"),
+        (&["fmov x0, d1"], "x0", "doubleToBits(dslot1)"),
+        (&["mov x0, v1.d[0]"], "x0", "doubleToBits(dslot1)"),
+        (&["mov v0.16b, v1.16b"], "d0", "dslot1"),
         (&["fmov d0, x2"], "d0", "bitsToDouble(slot1)"),
     ] {
         let out = stored_float(sources, stored);
@@ -117,13 +117,14 @@ fn a_call_leaves_only_its_result_in_the_float_registers() {
     assert!(out.contains(".f8 = d1;"), "{out}");
 }
 
-/// Past the merge `d1` names whichever value arrived, so a text that says `d1` for the
-/// value from before the branch may not be carried over it.
+/// Past the merge `d6` names whichever value arrived, so a text that says `d6` for the
+/// value from before the branch may not be carried over it. No argument is passed in it, so
+/// its name is the register's.
 #[test]
 fn a_value_naming_a_float_register_an_arm_writes_does_not_cross_the_merge() {
     let past_an_arm = |write: &str| {
         stored_over(vec![
-            blk(0, 0x1000, lines_at(0x1000, &["fadd d0, d1, d2"]), vec![1]),
+            blk(0, 0x1000, lines_at(0x1000, &["fadd d0, d6, d7"]), vec![1]),
             blk(1, 0x1004, lines_at(0x1004, &["cbz x2, 0x1010"]), vec![2, 3]),
             blk(
                 2,
@@ -139,13 +140,13 @@ fn a_value_naming_a_float_register_an_arm_writes_does_not_cross_the_merge() {
             ),
         ])
     };
-    let out = past_an_arm("fmov d1, #2.00000000");
+    let out = past_an_arm("fmov d6, #2.00000000");
     let (without_write, with_write) = out.split_once("else {").expect(&out);
-    assert!(without_write.contains("tmp1 = (d1 + d2);"), "{out}");
+    assert!(without_write.contains("tmp1 = (d6 + d7);"), "{out}");
     assert!(with_write.contains("tmp1 = d0;"), "{out}");
     assert!(out.contains("slot0.f8 = tmp1;"), "{out}");
     let out = past_an_arm("fmov d3, #2.00000000");
-    assert!(out.contains("slot0.f8 = (d1 + d2);"), "{out}");
+    assert!(out.contains("slot0.f8 = (d6 + d7);"), "{out}");
 }
 
 /// An arm that computes a double shows it where something reads it, and otherwise must
@@ -160,7 +161,7 @@ fn an_arm_that_only_computes_a_double_says_so() {
         ])
     };
     let out = stored_after("stur d0, [x1, #7]");
-    assert!(out.contains("tmp1 = (d1 * d2);"), "{out}");
+    assert!(out.contains("tmp1 = (dslot1 * dslot2);"), "{out}");
     assert!(!out.contains("not lifted"), "{out}");
     let out = stored_after("stur d3, [x1, #7]");
     assert!(out.contains("// 1 instructions not lifted"), "{out}");
@@ -174,7 +175,7 @@ fn a_function_that_leaves_a_double_returns_it() {
     };
     for (sources, expected) in [
         (["mov x0, x1", "fmov d0, #2.00000000"].as_slice(), "return 2.0;"),
-        (&["fmov d0, #2.00000000", "fadd d0, d0, d1"], "return (2.0 + d1);"),
+        (&["fmov d0, #2.00000000", "fadd d0, d0, d1"], "return (2.0 + dslot1);"),
         (&["fmul s0, s1, s2"], "return d0;"),
         (&["fmov d0, #2.00000000", "mov x0, x1"], "return slot0;"),
         (&["mov x0, x1", "fmov d0, #2.00000000", "stur d0, [x0, #7]"], "return slot0;"),

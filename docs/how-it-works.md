@@ -129,7 +129,7 @@ sequenceDiagram
 - repeated read-only stack slots can be hoisted into named locals (for example `stackSlot8`) to reduce repeated stack-offset noise; the hoist covers only slots at or above the entry stack pointer (incoming arguments), since a slot below it has no contents until this function writes it
 - wrapped member-access chains are normalized to cleaner dotted form when safe (for example `((((obj.f7)).f23)).f7` -> `obj.f7.f23.f7`)
 - canonical names derived from adapter class/library ownership can deterministically label Flutter framework calls (`framework:flutter.*`), Dart stdlib calls (`stdlib:dart.*`), and package-owned calls (`package:*`)
-- argument/local declaration typing uses deterministic context from semantic call ownership and literal assignments, allowing concrete types like `flutter.widgets.State`, `dart.async.Future`, `String`, and `bool` instead of defaulting to `dynamic`
+- argument/local declaration typing uses deterministic context from semantic call ownership and literal assignments, allowing concrete types like `flutter.widgets.State`, `dart.async.Future`, `String`, and `bool` instead of defaulting to `dynamic`; a `dslotN` is a `double`, the only thing Dart passes in a `d` register
 
 3. `adapter`
 - management path for adapter installation and listing
@@ -799,6 +799,10 @@ The decompiler has two layers:
   - for a call to any other callee they are the argument registers up to the last one the caller has written, which can be too few or too many; a tail call to one prints none
   - the whole program is read for this, so `--function-scope` and `--max-functions` choose the functions to print and do not change what their calls pass
   - arguments passed on the stack are not in the list yet; the stores that pass them are printed before the call, as `sp[-0x38] = ...;`
+- the signature: a function declares the registers it is inferred to take, the same ones that a call to it passes:
+  - `slotN` came in the register at position N of `x1`, `x2`, `x3`, `x5`, `x6` and `x7`, and `dslotN` in `dN`; a stub that takes another register declares it by name, as in `throw_stub(dynamic reg0)`
+  - parameters on the stack are not declared yet
+  - a register that the body ignores, or only hands on to a callee that is not known, is missing unless the body reads a later one or every direct call sets it
 
 2. post processing passes:
 - unwrapping synthetic single-iteration `while (true)` wrappers with no `continue` and no `break;` leaving the loop except a trailing top-level one, which is dropped with the loop

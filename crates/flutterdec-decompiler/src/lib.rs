@@ -93,8 +93,7 @@ struct FuncEmitter<'a> {
     /// Per-target facts for calls into known runtime stubs; empty when the SDK
     /// table did not apply, in which case every call is modelled as a Dart call.
     runtime_stubs: Cow<'a, HashMap<u64, RuntimeStubEffect>>,
-    /// The argument registers each direct callee takes; empty when the function is
-    /// emitted on its own, with no callee or other caller to tell from.
+    /// By entry address, the function being emitted included.
     register_arguments: Cow<'a, HashMap<u64, RegisterSet>>,
     locals: BTreeMap<i64, String>,
     block_by_id: HashMap<usize, &'a BasicBlock>,
@@ -181,7 +180,7 @@ impl<'a> FuncEmitter<'a> {
             loop_stack: Vec::new(),
             stack_pointer_at_end: HashMap::new(),
             lines: Vec::new(),
-            state: init_state(),
+            state: entry_state(RegisterSet::NONE),
             placeholder_ifs: 0,
             unresolved_cf: 0,
             raw_register_calls: 0,
@@ -199,19 +198,13 @@ impl<'a> FuncEmitter<'a> {
 
     fn emit(mut self) -> PseudocodeArtifact {
         let fn_name = sanitize_name(&self.ir.name);
+        self.state = entry_state(self.arguments_of(self.ir.entry_va));
         self.dispatch_calls = dispatch_table_calls(self.ir, |before, target| {
             let stub = self.called_stub(before, target);
             stub.is_some_and(|stub| stub.preserves_registers)
         });
 
-        // One parameter per register the Dart convention passes an argument in.
-        // A lower bound, not a signature: arguments past the sixth are
-        // stack-passed and not modelled.
-        let params = (0..DART_ARGUMENT_REGISTERS.len())
-            .map(|i| format!("dynamic arg{i}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        self.lines.push(format!("dynamic {fn_name}({params}) {{"));
+        self.lines.push(format!("dynamic {fn_name}() {{"));
         for name in self.locals.values() {
             self.lines.push(format!("  var {};", name));
         }
@@ -262,6 +255,15 @@ impl<'a> FuncEmitter<'a> {
         }
     }
 
+    /// The registers the function at `va` takes its arguments in, none when nothing
+    /// says.
+    fn arguments_of(&self, va: u64) -> RegisterSet {
+        self.register_arguments
+            .get(&va)
+            .copied()
+            .unwrap_or_default()
+    }
+
     fn push_line(&mut self, indent: usize, line: &str) {
         self.lines.push(format!("{}{}", "  ".repeat(indent), line));
     }
@@ -279,7 +281,7 @@ pub struct RuntimeStubEffect {
 }
 
 pub fn emit_pseudocode(ir: &FunctionIr, symbol_names: &HashMap<u64, String>) -> PseudocodeArtifact {
-    FuncEmitter::new(ir, symbol_names).emit()
+    emit_pseudocode_with_pool_hints(ir, symbol_names, &HashMap::new())
 }
 
 pub fn emit_pseudocode_with_pool_hints(
@@ -297,10 +299,9 @@ pub fn emit_pseudocode_with_pool_context(
     pool_value_hints: &HashMap<u64, String>,
     pool_semantic_hints: &HashMap<u64, PoolSemanticHint>,
 ) -> PseudocodeArtifact {
-    let mut emitter = FuncEmitter::new(ir, symbol_names);
-    emitter.pool_value_hints = Cow::Borrowed(pool_value_hints);
-    emitter.pool_semantic_hints = Cow::Borrowed(pool_semantic_hints);
-    emitter.emit()
+    let alone = std::slice::from_ref(ir);
+    emit_program_with_pool_context(alone, symbol_names, pool_value_hints, pool_semantic_hints)
+        .remove(0)
 }
 
 pub fn emit_program(

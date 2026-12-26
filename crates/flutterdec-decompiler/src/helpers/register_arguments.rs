@@ -211,6 +211,9 @@ fn register_use(
             return from_caller;
         }
         let (mnemonic, ops) = instruction_parts(ins);
+        if only_sets_carry(&mnemonic, &ops) {
+            return RegisterSet::NONE;
+        }
         let mut read = RegisterSet::of(registers_read(&mnemonic, &ops));
         let pushed = pushed_registers(&mnemonic, &ops);
         if !pushed.is_empty() {
@@ -247,7 +250,9 @@ fn register_use(
         }
     }
 
-    // A Dart function is passed its arguments descriptor in x4 and loads the counts from it.
+    // A Dart function is passed its arguments descriptor in x4. It loads the counts from it,
+    // or keeps it in its frame. A stub can keep any value there.
+    let is_stub = runtime_stubs.contains_key(&ir.entry_va);
     let mut descriptor = RegisterSet::NONE;
     for block in &ir.blocks {
         let Some(mut held) = held_at.get(&block.id).copied() else {
@@ -259,7 +264,7 @@ fn register_use(
             found.takes_stack |= uses_stack_argument(ins);
             let read = step(&mut held, block, at);
             found.reads = found.reads.with(read);
-            if ins.src.contains("[x4,") {
+            if ins.src.contains("[x4,") || (!is_stub && ins.src.contains("x4, [x29,")) {
                 descriptor = descriptor.with(read.and(RegisterSet::of(["x4"])));
             }
         }
@@ -301,6 +306,13 @@ pub(crate) fn callee(
         target = canonical_reg(ops.get(1)?.trim_start_matches('[').split(',').next()?)?;
     }
     None
+}
+
+/// Whether an instruction leaves its register as it is, as intrinsics do to set or clear the
+/// carry before a chain of `adcs` or `sbcs`.
+fn only_sets_carry(mnemonic: &str, ops: &[String]) -> bool {
+    matches!(mnemonic, "adds" | "subs")
+        && matches!(ops, [to, from, zero] if to == from && zero == "#0")
 }
 
 /// Whether an instruction goes to memory above the frame record, where a caller puts the
