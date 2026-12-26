@@ -798,6 +798,7 @@ The decompiler has two layers:
   - a Dart call fills `x1`, `x2`, `x3`, `x5`, `x6` and `x7` in that order, so the ones below the last that a Dart function reads are arguments too. A parameter its body ignores leaves no read; it is printed when every call sets that register just before
   - a runtime stub picks its own registers, and only those are printed: `throw_stub(t7)` passes `x0`
   - for a call to any other callee they are the argument registers up to the last one the caller has written, which can be too few or too many; a tail call to one prints none
+  - the whole program is read for this, so `--function-scope` and `--max-functions` choose the functions to print and do not change what their calls pass
   - arguments passed on the stack are not in the list yet; the stores that pass them are printed before the call, as `sp[-0x38] = ...;`
 
 2. post processing passes:
@@ -994,7 +995,7 @@ File naming convention:
 - embedded `quality` object
 - `name_resolution` aggregate (final name-quality mix and merge replacement diagnostics)
 - `pool_value_hints`, `pool_semantic_hints`, and `pool_target_symbols` counts; `pool_semantic_hints` includes the `Field` and `Immediate` entries that carry only an annotation, and is zero with `--no-pool-semantic-hints` even when value hints still print those annotations
-- `shared_stub_naming`: stub and write-barrier-wrapper names derived from bytes; a name the model already gave is never replaced (`model_named` counts them); `write_barrier_wrappers_named` counts the wrappers; `analysis_only_scanned` counts the callees outside the selection, disassembled only for their names and the registers they take (never emitted or counted in `function_count`)
+- `shared_stub_naming`: stub and write-barrier-wrapper names derived from bytes; a name the model already gave is never replaced (`model_named` counts them); `write_barrier_wrappers_named` counts the wrappers; `analysis_only_scanned` counts the functions outside the selection, and the code direct calls reach that no record of the model covers, disassembled only for their names and the registers calls pass (never emitted or counted in `function_count`)
 - `semantic_rewrite` aggregate
 - `semantic_intent` aggregate
 - `selector_fallback` aggregate

@@ -28,6 +28,7 @@ pub const HASH: &str = "80a49c7111088100a233b2ae788e1f48";
 pub const OTHER_HASH: &str = "ace654289f5abc240509fc941453ebc5";
 pub const FEATURES: &str = "product arm64 android compressed-pointers";
 pub const ARTIFACT_RELATIVE: &str = "artifacts/dart_adapter";
+pub const RET: u32 = 0xD65F_03C0;
 
 pub fn digest(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
@@ -434,12 +435,17 @@ pub fn text(value: &str) -> Value {
 /// header layout is `runtime/vm/snapshot.h`: magic, `int64` length, `int64`
 /// kind, then the 32-character hash and the NUL-terminated features string.
 pub fn synthetic_libapp(hash: &str, features: &str) -> Vec<u8> {
+    synthetic_libapp_with_code(hash, features, &[RET; 4])
+}
+
+/// The same with these isolate instructions.
+pub fn synthetic_libapp_with_code(hash: &str, features: &str, code: &[u32]) -> Vec<u8> {
     const EHDR: usize = 64;
     const PHDR: usize = 56;
     const SHDR: usize = 64;
     const SYM: usize = 24;
-    const RET: [u8; 4] = 0xD65F_03C0u32.to_le_bytes();
 
+    let code: Vec<u8> = code.iter().flat_map(|word| word.to_le_bytes()).collect();
     let mut vm_data = vec![0u8; 8];
     vm_data.extend_from_slice(&[0xf5, 0xf5, 0xdc, 0xdc]);
     let payload = 20 + hash.len() + features.len() + 1;
@@ -458,8 +464,8 @@ pub fn synthetic_libapp(hash: &str, features: &str) -> Vec<u8> {
     let spans = [
         place(&mut out, &vm_data),
         place(&mut out, &[0u8; 32]),
-        place(&mut out, &RET),
-        place(&mut out, &RET.repeat(4)),
+        place(&mut out, &RET.to_le_bytes()),
+        place(&mut out, &code),
     ];
 
     let mut strtab = vec![0u8];

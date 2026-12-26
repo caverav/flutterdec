@@ -12,7 +12,7 @@ use runners_split::{split_inflated_records, SplitStats};
 #[path = "runners/stubs.rs"]
 mod runners_stubs;
 use runners_stubs::{
-    merge_stub_names, non_returning_from_code, out_of_selection_callees,
+    merge_stub_names, non_returning_from_code, code_out_of_selection,
     prune_calls_that_never_return, shared_stub_names, DisasmView,
 };
 
@@ -1570,25 +1570,30 @@ pub fn run_decompile(
             );
         }
     }
-    // A call out of the selection still needs the callee's registers and, for a stub, its
-    // name and register effect, so those callees are decoded but not printed.
+    // What a call passes depends on its callee, on what that one calls and on the callee's
+    // other callers, and a stub's name and register effect come from its code. The selection
+    // may leave out any of them, so the rest of the program is decoded but not printed.
     let analysis_only = {
-        let callees = out_of_selection_callees(&disasm, &model);
-        if callees.is_empty() {
-            Vec::new()
+        let instr = &bundle.isolate_instr;
+        let base_va = bundle.isolate_instr_va;
+        let (functions, codes) = code_out_of_selection(&disasm, &model, instr, base_va);
+        let selected_functions = std::mem::replace(&mut selected_model.functions, functions);
+        let selected_codes = std::mem::replace(&mut selected_model.codes, codes);
+        let (decoded, _, _) = disassemble_program_with_priorities_and_package_hints(
+            &selected_model,
+            &hints,
+            instr,
+            base_va,
+            None,
+            None,
+            &[],
+            false,
+        );
+        selected_model.functions = selected_functions;
+        selected_model.codes = selected_codes;
+        if opt.split_records {
+            split_inflated_records(decoded).0
         } else {
-            let saved = std::mem::replace(&mut selected_model.functions, callees);
-            let (decoded, _, _) = disassemble_program_with_priorities_and_package_hints(
-                &selected_model,
-                &hints,
-                &bundle.isolate_instr,
-                bundle.isolate_instr_va,
-                None,
-                None,
-                &[],
-                false,
-            );
-            selected_model.functions = saved;
             decoded
         }
     };
