@@ -286,7 +286,9 @@ Install:
 flutterdec adapter install --dart-hash <HASH> [--target-arch <ARCH>] [--from <PATH>] [--json]
 ```
 
-- `--dart-hash <HASH>`: 32 lowercase hexadecimal characters, as `info` reports it
+- `--dart-hash <HASH>`: 32 lowercase hexadecimal characters, as `info` reports it. One hash can have a
+  record per feature tuple. If those records name different artifacts or profiles, install refuses the
+  hash with `store_ambiguous`
 - `--target-arch <ARCH>`: required only when one hash has records for more than one target
 - `--from <PATH>`: publish this artifact instead of the packaged one. Without it, install reads the
   artifact the package bundles at the record's artifact path under the data directory (Serwalker, in

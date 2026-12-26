@@ -597,10 +597,21 @@ fn supported_majors(record: &CompatibilityRecord) -> Result<(), String> {
     Ok(())
 }
 
-/// Select the single record that authorizes installing `hash`.
+/// Whether installing either record puts the same adapter in the store.
+fn same_install(left: &CompatibilityRecord, right: &CompatibilityRecord) -> bool {
+    left.target_arch == right.target_arch
+        && left.parser_family == right.parser_family
+        && left.profile == right.profile
+        && left.artifact == right.artifact
+        && left.protocol_major == right.protocol_major
+        && left.model_major == right.model_major
+}
+
+/// Select a record that authorizes installing `hash`.
 ///
 /// `install` has no snapshot in scope, so it cannot resolve a feature tuple.
-/// More than one record for a hash is therefore refused rather than guessed at.
+/// Records for one hash that authorize different installs are therefore refused
+/// rather than guessed at.
 fn select_record<'a>(
     registry: &'a CompatibilityRegistry,
     hash: &str,
@@ -630,7 +641,10 @@ fn select_record<'a>(
         }
         None => candidates,
     };
-    if candidates.len() > 1 {
+    if candidates
+        .iter()
+        .any(|record| !same_install(candidates[0], record))
+    {
         let fingerprints = candidates
             .iter()
             .map(|record| record.feature_fingerprint.as_str())
@@ -1465,6 +1479,28 @@ mod tests {
         .expect_err("no record");
         assert!(matches!(err, StoreError::NoRecord(_)), "{err}");
         assert_store_is_untouched(fixture.layout.store_dir());
+    }
+
+    #[test]
+    fn records_that_share_a_hash_install_only_when_they_authorize_the_same_install() {
+        let mut fixture = default_fixture();
+        let mut other = fixture.registry.records[0].clone();
+        other.features.push("dwarf_stack_traces_mode".to_string());
+        other.feature_fingerprint = canonical_feature_fingerprint(&other.features);
+        fixture.registry.records.push(other);
+
+        fixture.registry.records[1].artifact.variants[0].sha256 = digest_of(b"other bytes");
+        let err = install_default(&fixture).expect_err("the records name different bytes");
+        assert!(matches!(err, StoreError::Ambiguous(_)), "{err}");
+        assert_store_is_untouched(fixture.layout.store_dir());
+
+        fixture.registry.records[1].artifact = fixture.registry.records[0].artifact.clone();
+        install_default(&fixture).expect("the records name one install");
+        let rows = inspect(&fixture.layout, &fixture.registry).expect("inspect");
+        assert_eq!(
+            rows.iter().map(|row| row.state).collect::<Vec<_>>(),
+            [EntryState::Verified, EntryState::Verified]
+        );
     }
 
     /// Every publish step, failed on purpose, leaves the store as it was.
