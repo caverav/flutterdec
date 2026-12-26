@@ -125,9 +125,8 @@ const THREAD_REGISTER: &str = "x26";
 const PROLOGUE_WINDOW: usize = 48;
 
 /// The code the byte recognisers read. `analysis_only` holds callees of the
-/// selection that the selection itself leaves out. They are read to identify the
-/// callee and nothing else: never lifted, emitted or counted, and a call site
-/// inside them is not evidence.
+/// selection that the selection itself leaves out. The recognisers read them to
+/// identify the callee and nothing else: a call site inside them is not evidence.
 #[derive(Clone, Copy)]
 pub(super) struct DisasmView<'a> {
     pub(super) selection: &'a [FunctionDisassembly],

@@ -667,9 +667,19 @@ allocation sequence to `new`, Smi tag algebra to integer values, the sign test t
 `< 0`, class-id compares and cid intervals to `is` tests, and the decompression
 sequence kept as a type fact rather than deleted as text.
 
-**R4, Real arity, both conventions.** Backward liveness on x1-x7 at entry
-**and** the maximum positive frame offset, un-reversing the stack case. Validate
-by consensus: every call site of one selector must agree. A first attempt with a
+**R4, Real arity, both conventions. Implemented for registers.** A call whose
+callee is known prints the registers that callee takes, read from its own code;
+`docs/how-it-works.md` has the rules. On LocalSend 1.17.0 the call-site
+descriptors give an argument count for 748 of those callees, and 746 have that
+many registers. Counting the registers written before the call, as R7 did, gave
+too many arguments to 8,641 of 49,806 such calls and too few to 11,658, most of
+those to runtime stubs, which printed none.
+
+Still open for those calls is the stack half: the maximum positive frame offset,
+un-reversing the stack case.
+
+The callee of a dispatch-table call is not known. Validate those by consensus:
+every call site of one selector must agree. A first attempt with a
 naive "registers written before the call" proxy achieved only 41% unanimity
 across 671 multi-site selectors, which is evidence the naive version is not good
 enough rather than evidence the check is wrong.
@@ -969,7 +979,8 @@ The monotone decline through x1, x2, x3, x5, x6, x7 is the convention's order.
 Prologues corroborate it: they spill x1 and x2 and never read x0.
 
 Arity is now a lower bound rather than a fixed count, matching what
-`DispatchCall::argument_registers` already reported. A trailing position whose
+`DispatchCall::argument_registers` already reported. (R4 has since replaced it for
+calls whose callee is known.) A trailing position whose
 register still holds its entry seed was never written, and one that was
 invalidated says nothing either, because x5-x7 are general scratch in
 `kDartAvailableCpuRegs`. Over 325,376 direct calls, 44.7% define no argument

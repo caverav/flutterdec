@@ -262,8 +262,9 @@
     }
 
     fn emit_source(ir: &[FunctionIr], symbol_names: &HashMap<u64, String>) -> String {
-        emit_program_with_runtime_stubs(
+        emit_program_with_callees(
             ir,
+            &[],
             symbol_names,
             &HashMap::new(),
             &HashMap::new(),
@@ -3543,8 +3544,9 @@ assert instructions == [0x2000], instructions
                 succs: vec![],
             }],
         };
-        let artifacts = emit_program_with_runtime_stubs(
+        let artifacts = emit_program_with_callees(
             &[ir],
+            &[],
             &targets,
             &HashMap::new(),
             &HashMap::new(),

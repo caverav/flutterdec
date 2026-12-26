@@ -1588,14 +1588,8 @@ pub fn run_decompile(
             );
         }
     }
-    // Shared stubs name themselves: each loads its own `Code` object from a
-    // fixed `Thread` slot in its prologue, so this is read from the callee
-    // rather than inferred from how often it is called. `Exact` for that
-    // reason. Gated on the exact (snapshot hash, pointer mode, build mode) a
-    // table was taken from and cross-checked against the binary's own offset
-    // set, so an unknown SDK names nothing instead of naming everything wrong.
-    // A call into a stub the selection leaves out still needs the stub's name and
-    // register effect, so those callees are decoded for the recognisers alone.
+    // A call out of the selection still needs the callee's registers and, for a stub, its
+    // name and register effect, so those callees are decoded but not printed.
     let analysis_only = {
         let callees = out_of_selection_callees(&disasm, &model);
         if callees.is_empty() {
@@ -1616,6 +1610,12 @@ pub fn run_decompile(
             decoded
         }
     };
+    // Shared stubs name themselves: each loads its own `Code` object from a
+    // fixed `Thread` slot in its prologue, so this is read from the callee
+    // rather than inferred from how often it is called. `Exact` for that
+    // reason. Gated on the exact (snapshot hash, pointer mode, build mode) a
+    // table was taken from and cross-checked against the binary's own offset
+    // set, so an unknown SDK names nothing instead of naming everything wrong.
     let stub_view = DisasmView::with_analysis_only(&disasm, &analysis_only);
     let stub_naming = shared_stub_names(stub_view, &bundle.identity);
     // A call that raises has no fall-through, so the edge the disassembler
@@ -1625,6 +1625,8 @@ pub fn run_decompile(
     let mut non_returning = stub_naming.non_returning.clone();
     non_returning.extend(derived_non_returning.iter().copied());
     let noreturn_prune = prune_calls_that_never_return(&mut ir, &non_returning);
+    let mut callee_ir = build_program_ir(&analysis_only);
+    prune_calls_that_never_return(&mut callee_ir, &non_returning);
     let model_named_stubs = merge_stub_names(
         &stub_naming,
         &model_named_vas,
@@ -1649,8 +1651,9 @@ pub fn run_decompile(
     let symbol_quality_counts =
         collect_selected_symbol_quality_counts(&symbol_quality, &counted_vas);
     let (call_symbols, body_only_labels) = call_target_symbols(&model, &symbol_names);
-    let pseudo = emit_program_with_runtime_stubs(
+    let pseudo = emit_program_with_callees(
         &ir,
+        &callee_ir,
         &call_symbols,
         &pool_value_hints,
         &pool_semantic_hints,

@@ -126,3 +126,8 @@ pub(super) fn normalize_target(target: &str) -> String {
     }
     target.trim_start_matches('#').to_string()
 }
+
+/// The address a direct call or branch goes to.
+pub(super) fn target_va(target: &str) -> Option<u64> {
+    u64::from_str_radix(normalize_target(target).strip_prefix("0x")?, 16).ok()
+}

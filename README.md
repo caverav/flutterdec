@@ -63,7 +63,7 @@ dynamic convertBmpToPng(dynamic slot0, dynamic slot1, dynamic slot2, dynamic slo
   final t2 = allocate_Command();
   resultTmp1 = t2;
   t2.f20 = true;
-  final t3 = decodeBmp(t2, resultTmp2, t2);
+  final t3 = decodeBmp(t2, resultTmp2);
   final t4 = encodePng(resultTmp1);
   final t5 = getBytesThread(resultTmp1);
   resultTmp2 = t5;

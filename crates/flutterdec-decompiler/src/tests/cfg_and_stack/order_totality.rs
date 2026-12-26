@@ -407,6 +407,7 @@ fn worker_count_does_not_change_pseudocode() {
     ];
     let sequential = emit_program_with_workers(
         &ir,
+        &[],
         &HashMap::new(),
         &HashMap::new(),
         &HashMap::new(),
@@ -415,6 +416,7 @@ fn worker_count_does_not_change_pseudocode() {
     );
     let parallel = emit_program_with_workers(
         &ir,
+        &[],
         &HashMap::new(),
         &HashMap::new(),
         &HashMap::new(),
