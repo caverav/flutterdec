@@ -30,6 +30,7 @@ Common commands:
 nix flake check
 ./scripts/fmt.sh --check
 ./scripts/lint-shell.sh
+./scripts/lint-python.sh
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
@@ -127,6 +128,7 @@ Workflow checks:
 - `nix flake check`
 - `scripts/fmt.sh --check`, which also covers the files that `cargo fmt` skips because they are pulled in with `include!`
 - `scripts/lint-shell.sh`
+- `scripts/lint-python.sh`
 - `cargo clippy` with warnings denied
 - `cargo test --workspace`
 - `cargo build -p flutterdec-cli --release`
