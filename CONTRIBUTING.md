@@ -30,6 +30,20 @@ For decompiler behavior changes, validate with real binaries using:
 - `scripts/real-golden-matrix.sh`
 - CI's Real Snapshot job diffs `quality.json` for the pinned LocalSend fixture against `testdata/quality/localsend-1.17.0.json`; regenerate it as described in `docs/development.md`
 
+## Code Changes
+
+- Add new files with `mod`, not `include!`. `cargo fmt` skips included files.
+- Fix the class of bug, not only the reported case. Search for the same pattern and fix every instance in the same PR.
+- A bug fix needs a test that fails without it.
+
+### Decompiler
+
+- Decide from the IR or the lift state, not from emitted text. A pass that must read text has to skip string literals
+  and comments, and needs a test with its pattern inside a string.
+- Name a value or a call only from evidence about that value or call. Otherwise leave it visibly unresolved.
+- State in the commit how often a new rewrite rule fires on a real binary. Remove rules that never fire.
+- Test through `emit_pseudocode` where possible, instead of assigning `emitter.lines`.
+
 ## Comments
 
 The code is the only source of truth. Express intent with names and types first, then with a test, and use a comment
