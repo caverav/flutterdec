@@ -18,6 +18,8 @@
 //!    checkout. This is a fixed position relative to the executable, not a
 //!    search: exactly one directory is examined.
 //!
+//! `<exe dir>` is where the executable itself is, after following symlinks.
+//!
 //! The writable adapter store is `FLUTTERDEC_ADAPTER_STORE` when set, else
 //! `<data home>/flutterdec/adapters`, where the data home is `XDG_DATA_HOME`
 //! or `$HOME/.local/share`. The local symbol cache follows the same rule under
@@ -204,6 +206,8 @@ impl Layout {
             return Ok((path, DataSource::Override));
         }
 
+        // On macOS `current_exe` returns the symlink the binary was called through.
+        let exe = exe.canonicalize().unwrap_or_else(|_| exe.to_path_buf());
         let exe_dir = exe.parent().unwrap_or(Path::new("."));
         let candidates = [
             (
@@ -337,6 +341,24 @@ mod tests {
             layout.symbols_dir(),
             td.path().join(".local/share/flutterdec/symbols")
         );
+    }
+
+    #[test]
+    fn a_symlink_to_the_executable_finds_the_prefix_it_points_into() {
+        let td = tempdir().expect("tempdir");
+        let prefix = td.path().join("prefix");
+        let links = td.path().join("links");
+        fs::create_dir_all(prefix.join("bin")).expect("mkdir bin");
+        fs::create_dir_all(&links).expect("mkdir links");
+        seed_data(&prefix.join("share/flutterdec"));
+        fs::write(prefix.join("bin/flutterdec"), "").expect("write executable");
+        let link = links.join("flutterdec");
+        std::os::unix::fs::symlink(prefix.join("bin/flutterdec"), &link).expect("symlink");
+
+        let layout = Layout::resolve_with(&link, &env(&[("HOME", td.path().to_str().unwrap())]))
+            .expect("resolve");
+        assert_eq!(layout.data_source(), DataSource::PackagePrefix);
+        assert!(layout.registry_path().is_file());
     }
 
     #[test]
