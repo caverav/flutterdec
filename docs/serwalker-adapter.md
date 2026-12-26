@@ -21,9 +21,11 @@ each exact identity below. Each pins its checked-in profile by digest:
 | snapshot hash | SDK alias | profile | evidence |
 | --- | --- | --- | --- |
 | `78da37fed6bf1489361a312568249f3f` | Dart 3.11.1 | `profile_78da37fe_compr_arm64.json` | the 3.11.1 snapshot hash; a Flutter release arm64 build |
+| the same, built with `--split-debug-info` | Dart 3.11.1 | the same | [compared with the symbols files of two builds](#builds-with-split-debug-info) |
 | `80a49c7111088100a233b2ae788e1f48` | Dart 3.5.0 | `profile_80a49c71_compr_arm64.json` | the LocalSend 1.17.0 fixture and its real-snapshot tests |
 
-Neither has been compared against an SDK-matched reference yet, which is why both
+The first and the last have not been compared against an SDK-matched reference yet.
+The comparison of the second does not cover the object pool or the fields. All three
 stay experimental.
 
 The checked-in records do not pin the executable: those bytes only exist once a
@@ -136,6 +138,8 @@ The `Function` record's id is the Code object's reference ID, which cannot be a 
 object's. Code that a Function record already reports is not reported twice, and
 deferred Code has no instructions in this unit.
 
+Builds with `--split-debug-info` have a third kind, described in the next section.
+
 The other Code objects have no name in the snapshot and are not reported: 964 owned
 by a `Type`, 5 owned by an object of class 50 (`record_type` in the profile), and
 13 with a null owner that no ObjectStore field references.
@@ -149,6 +153,41 @@ A `Field` object pool entry shows the field's name: `<class>.<field>`, or only t
 field name for a top-level field (its class is named `::`) and when the owner does
 not resolve to a named class. A field whose own name does not resolve is
 `undecoded`.
+
+## Builds with split debug info
+
+`flutter build --split-debug-info` moves the debug symbols to a file outside the app.
+The compiler then also drops the `Function` object of most functions, and the `Code`
+object of most of those. Their machine code stays in `libapp.so`, and the instruction
+table still has its address. Serwalker reports each one as a `Code` and a `Function`
+record without a name or an owner:
+
+- A body without a `Code` object is in the first part of the instruction table. Its size
+  is the distance to the next entry. The `Function` record's id is the number of objects
+  in the snapshot plus the code id, because the body has no reference ID.
+- A body that kept its `Code`, for example because it has a `catch`, has the class id of
+  `Function` as the owner. The record's id is the `Code` object's reference ID.
+
+Serwalker does not read the symbols file. The registry has a separate record for these
+builds, because their snapshot has the feature `dwarf_stack_traces_mode`. Only the
+Dart 3.11.1 profile has that record.
+
+The symbols file comes from the same compiler run, so it is a reference for the result.
+Two apps built with Flutter 3.41.4 were compared with theirs, one of them also built
+with `--obfuscate`:
+
+| | not obfuscated | obfuscated |
+| --- | --- | --- |
+| functions in the symbols file | 11,631 | 11,492 |
+| bodies Serwalker reports | 11,201 | 11,062 |
+| of these, at an address that is not in the symbols file | 0 | 0 |
+| type tests, not reported | 421 | 421 |
+| runtime stubs without a name in the snapshot, not reported | 9 | 9 |
+
+In the first app each size is equal to the symbol's, except the last body's, which also
+counts 8 bytes of padding. The same app built without `--split-debug-info` has the same
+23,553 filled dispatch table slots, and the function that each slot leads to has the
+name of the symbol at the address that the split build gives.
 
 ## Dispatch table
 
