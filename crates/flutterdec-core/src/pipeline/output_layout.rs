@@ -917,11 +917,11 @@ fn artifact_path(kind: &str, source_path: &str, extension: &str) -> String {
 }
 
 /// Remove the artifact trees this writer owns before a run. The source tree may
-/// keep a file that a previous run also produced, so stale asm/IR/audit-source
-/// files cannot be found by comparing source paths alone. Clearing the trees
-/// keeps layout switches and emit-flag changes deterministic.
+/// keep a file that a previous run also produced, so stale asm and IR files
+/// cannot be found by comparing source paths alone. Clearing the trees keeps
+/// layout switches and emit-flag changes deterministic.
 fn reset_artifact_trees(out_dir: &Path) -> Result<()> {
-    for kind in ["asm", "ir", "functions"] {
+    for kind in ["asm", "ir"] {
         let path = out_dir.join("artifacts").join(kind);
         if path.is_dir() {
             fs::remove_dir_all(&path)?;
@@ -1331,23 +1331,6 @@ fn write_library_layout(
     // the same file on a case-insensitive filesystem, so writing first and
     // removing the old spelling would delete the new library.
     cleanup_stale_files(out_dir, &new_paths)?;
-
-    // The provenance audit records coordinates against each function's own
-    // source, before composition changes line numbers or helper names. Keep
-    // those exact sources under artifacts/functions when an audit is requested
-    // so the coordinates remain resolvable in library layout.
-    if std::env::var_os("FLUTTERDEC_PROV_AUDIT").is_some() {
-        for entry in &entries {
-            let artifact = pseudo_by_id.get(&entry.function_id).with_context(|| {
-                format!(
-                    "layout entry {} has no pseudocode artifact",
-                    entry.function_id
-                )
-            })?;
-            let path = format!("artifacts/functions/{}.dart", entry.function_id);
-            write_relative(out_dir, &path, terminated(&artifact.source).as_bytes())?;
-        }
-    }
 
     for group in &groups {
         let mut composed = format!(

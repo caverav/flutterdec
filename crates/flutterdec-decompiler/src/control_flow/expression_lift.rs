@@ -18,15 +18,6 @@ use super::*;
 /// 2x, not 1x. Every read that substitutes into a larger expression goes through
 /// `capped_reg_value`, which is what keeps that from compounding.
 pub(super) const MAX_SUBSTITUTED_EXPR: usize = 512;
-/// Longest join-value annotation added to one existing pseudocode line.
-///
-/// The cap is intentionally independent of substitution: candidates are
-/// evidence, not executable expression text, and must never make a line
-/// uninspectable. A site that cannot fit its whole candidate list is omitted
-/// rather than truncated into an ambiguous claim.
-pub(crate) const MAX_JOIN_ANNOTATION: usize = 512;
-/// Maximum physical line length after a join-value annotation.
-pub(crate) const MAX_JOIN_ANNOTATED_LINE: usize = 3000;
 
 impl<'a> FuncEmitter<'a> {
     /// Resolve a register read that is consumed as a whole value.
@@ -132,9 +123,9 @@ impl<'a> FuncEmitter<'a> {
 
     /// Whether an arm made only of this instruction may be printed as empty.
     ///
-    /// Vector work is not lifted at all. Floating-point arithmetic is, but its result
-    /// lives in a register a merge forgets without the candidates an integer one leaves,
-    /// so an arm that only computes one still has to say that something ran.
+    /// Vector work is not lifted at all. Floating-point arithmetic is, but its result may
+    /// go to a call that does not print it, so an arm that only computes one still has to
+    /// say that something ran.
     pub(super) fn lifts_mnemonic(mnemonic: &str) -> bool {
         matches!(
             mnemonic,
@@ -364,9 +355,6 @@ impl<'a> FuncEmitter<'a> {
             mentions_place(&cmp.lhs, &target) || mentions_place(&cmp.rhs, &target)
         });
         self.state
-            .call_clobbers
-            .retain(|_, clobber| !mentions_place(&clobber.value, &target));
-        self.state
             .spilled
             .retain(|_, value| !mentions_place(value, &target));
         self.state
@@ -530,21 +518,6 @@ impl<'a> FuncEmitter<'a> {
         spill.pop == at || spill.registers.iter().all(|reg| is_float_reg(reg))
     }
 
-    /// Lift one non-terminator instruction, then retire any pre-call value it
-    /// invalidated.
-    ///
-    /// The retirement is the point of the wrapper. A register a call dropped can
-    /// be written again afterwards - `blr` then `eor x0, x1, #0x10` - and if the
-    /// new write is one the lifter does not model, the register goes back to
-    /// reading unresolved. It is unresolved for the *second* reason by then, so
-    /// annotating it with the value the call took describes a binding two writes
-    /// old. The value would be genuine and the claim about that read false,
-    /// which is the failure this site exists to avoid.
-    ///
-    /// It runs after the body so an instruction that reads a register and writes
-    /// it in one step - `eor x0, x0, #1` - still annotates its own read.
-    /// `written_registers` is the same authority the join merge uses, so a write
-    /// form cannot be modelled here and missed there.
     pub(super) fn apply_other_lift(&mut self, block: &BasicBlock, at: usize, indent: usize) {
         let ins_src = &block.instrs[at].src;
         self.apply_other_lift_body(block, at, indent);
@@ -556,11 +529,8 @@ impl<'a> FuncEmitter<'a> {
             }
         }
         let written = written_registers(&mnemonic, &ops);
-        for reg in &written {
-            self.state.call_clobbers.remove(reg);
-            if reg == "x15" {
-                self.state.outgoing.clear();
-            }
+        if written.iter().any(|reg| reg == "x15") {
+            self.state.outgoing.clear();
         }
         self.forget_values_naming(|reg| written.iter().any(|w| w == reg));
         let site = StoreSite { block, at, also_read: None };
@@ -600,9 +570,6 @@ impl<'a> FuncEmitter<'a> {
             .retain(|reg, value| rewritten(reg) || !names_one(value));
         state.spilled.retain(|_, value| !names_one(value));
         state.outgoing.retain(|_, value| !names_one(value));
-        state
-            .call_clobbers
-            .retain(|_, clobber| !names_one(&clobber.value));
         state
             .last_cmp
             .take_if(|cmp| names_one(&cmp.lhs) || names_one(&cmp.rhs));
@@ -668,8 +635,6 @@ impl<'a> FuncEmitter<'a> {
         })
     }
 
-    /// A pool load rebinds the register, so whatever a call took from it earlier no
-    /// longer describes it.
     pub(super) fn lift_pool_load(&mut self, ins: &LlirInstr) {
         let ops = split_operands(&ins.src);
         let Some(dst) = ops.first().and_then(|o| canonical_reg(o)) else {
@@ -681,7 +646,6 @@ impl<'a> FuncEmitter<'a> {
             self.pool_double(&ops[0], &ins.target)
                 .unwrap_or_else(|| Self::clean_expr(ins.target.clone()))
         };
-        self.state.call_clobbers.remove(&dst);
         self.state.reg_values.insert(dst.clone(), value);
         self.forget_values_naming(|reg| reg == dst);
     }

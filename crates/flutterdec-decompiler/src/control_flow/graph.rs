@@ -178,11 +178,8 @@ impl<'a> FuncEmitter<'a> {
         if handlers.is_empty() {
             return;
         }
-        let anchors = self.call_annotation_anchors.len();
-        self.push_line(1, HANDLERS_HEADER);
+        self.push_line(1, "// exception handlers: blocks in address order");
         self.list_blocks(None, &handlers, &body);
-        // An anchor is an index into `render_lines`, which holds the body alone.
-        self.call_annotation_anchors.truncate(anchors);
     }
 
     /// Emit every reachable block exactly once, in address order, with `L<n>:`

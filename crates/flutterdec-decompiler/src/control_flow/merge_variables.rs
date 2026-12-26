@@ -16,7 +16,7 @@ use super::*;
 /// least one binding towards `Same`, a settled variable or none at all, so this only
 /// bounds the time a long chain of them takes. No function of the two sample binaries
 /// takes more than 19.
-pub(crate) const MAX_MERGE_ROUNDS: usize = 24;
+const MAX_MERGE_ROUNDS: usize = 24;
 
 /// Where the function's entry comes from, an edge that no block has.
 pub(super) const FUNCTION_ENTRY: usize = usize::MAX;
@@ -373,7 +373,6 @@ impl<'a> FuncEmitter<'a> {
                 Binding::Same { value, .. } => value.clone(),
             };
             self.state.reg_values.insert(reg.clone(), value);
-            self.state.call_clobbers.remove(reg);
         }
     }
 
@@ -434,7 +433,7 @@ impl<'a> FuncEmitter<'a> {
         if self.merges.bindings.is_empty() {
             return true;
         }
-        if self.merges.rounds >= self.merge_round_limit {
+        if self.merges.rounds >= MAX_MERGE_ROUNDS {
             self.merges.bindings.clear();
             return false;
         }
@@ -622,8 +621,7 @@ impl<'a> FuncEmitter<'a> {
     /// which of its values is meant.
     fn reads_the_same_past_a_merge(value: &str) -> bool {
         !names_a_register(value)
-            && !Self::code_identifiers(value)
-                .any(|(start, end)| is_opaque_temporary(&value[start..end]))
+            && !Self::code_identifiers(value).any(|(start, end)| is_temporary(&value[start..end]))
     }
 }
 
@@ -631,15 +629,37 @@ impl<'a> FuncEmitter<'a> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_value_that_doubles_at_every_merge_stays_short() {
-        let ir = FunctionIr {
+    fn no_blocks() -> FunctionIr {
+        FunctionIr {
             function_id: 1,
-            name: "doubled".to_string(),
+            name: "merged".to_string(),
             entry_va: 0x1000,
             blocks: Vec::new(),
-        };
-        let symbols = HashMap::new();
+        }
+    }
+
+    #[test]
+    fn bindings_that_take_too_many_rounds_are_given_up() {
+        let (ir, symbols) = (no_blocks(), HashMap::new());
+        for (rounds, held) in [(MAX_MERGE_ROUNDS - 1, true), (MAX_MERGE_ROUNDS, false)] {
+            let mut emitter = FuncEmitter::new(&ir, &symbols);
+            let key = (1, "x3".to_string());
+            let binding = Binding::Same {
+                value: "7".to_string(),
+                rejected: Vec::new(),
+            };
+            let edges = vec![(0, Some("7".to_string()))];
+            emitter.merges.incoming.insert(key.clone(), edges);
+            emitter.merges.bindings.insert(key, binding);
+            emitter.merges.rounds = rounds;
+            assert_eq!(emitter.settle_merge_variables(0), held);
+            assert_eq!(emitter.merges.bindings.is_empty(), !held);
+        }
+    }
+
+    #[test]
+    fn a_value_that_doubles_at_every_merge_stays_short() {
+        let (ir, symbols) = (no_blocks(), HashMap::new());
         for order in [|i: usize| i, |i: usize| 17 - i] {
             let mut emitter = FuncEmitter::new(&ir, &symbols);
             for i in 1..=16 {

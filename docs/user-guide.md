@@ -529,37 +529,10 @@ Arguments in registers are recognised by what the code before the call writes, s
 one too many: a value the compiler loaded early for something else. Compare calls with the same `selector_offset`
 when it matters.
 
-## Reading Value Annotations In The Pseudocode
+## Values That Differ At A Merge
 
 When the paths into a merge leave different values in a register, the code after it reads a local that each
-path assigns. A register whose value the decompiler still could not carry through a merge renders as a bare
-`regN`. Where the value it *held* is known, `flutterdec` appends it as a comment rather than substituting it,
-so the comment never changes what the code says. Four forms appear, and the distinction between the first two
-is the one worth learning:
-
-| form | meaning |
-|---|---|
-| `regN /* = a \| b */` | **exhaustive.** Every path reaching this merge contributed a value, and they are all listed. `regN` is one of these. |
-| `regN /* possible (non-exhaustive): a \| b */` | **incomplete.** At least one incoming path contributed no usable value, so the real value may be something not listed. |
-| `regN /* loop-entry value: a \| b */` | the value held on **entry** to the loop, one per entry arm - several when the loop has more than one entry arm and they disagree. The value on the back edge is never shown, and is usually different. |
-| `regN /* value before this call: a */` | the value held **immediately before** the adjacent call, which clobbered the register. Not the value after it. Always a single value. |
-
-Expect the incomplete form to dominate, and expect the call form to be rare. Measured on LocalSend 1.17 at
-default scope: 74 non-exhaustive, 6 exhaustive, 1 loop-entry, **2** pre-call. Values are listed in
-ascending predecessor order, so the order is stable across runs.
-
-Two properties are worth relying on:
-
-- **The annotations are comments and nothing else.** Strip every one and you get byte-identical output to a
-  build without them. They do not participate in naming, aliasing or type inference, so they cannot make the
-  surrounding code wrong.
-- **A listed value was actually observed on the path it is attributed to**, not guessed from context. Values
-  the analysis could not attribute are omitted rather than approximated, which is why the non-exhaustive form
-  exists and is the more common of the two.
-
-Absence of an annotation means the value was not recovered, not that the register is unimportant. Most bare
-`regN` occurrences carry no annotation: see `docs/research-pseudocode-quality.md` R29 for the measured
-coverage per site and its limits.
+path assigns. A register whose value the decompiler could not recover renders as a bare `regN`.
 
 ## Troubleshooting
 
