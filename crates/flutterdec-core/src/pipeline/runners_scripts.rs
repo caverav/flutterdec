@@ -14,18 +14,13 @@ fn parse_pool_annotation_index(annotation: &str) -> Option<u64> {
 }
 
 fn pool_comment_literal(value: &str) -> String {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let mut out = String::new();
-    for ch in trimmed.chars().take(160) {
-        match ch {
-            '\n' | '\r' | '\t' => out.push(' '),
-            _ => out.push(ch),
-        }
-    }
-    out
+    let line: String = value
+        .trim()
+        .chars()
+        .take(160)
+        .map(|c| if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c })
+        .collect();
+    flutterdec_decompiler::escape_pool_string_text(&line)
 }
 
 /// A pool string as a comment shows it: the literal the pseudocode prints, cut at 160

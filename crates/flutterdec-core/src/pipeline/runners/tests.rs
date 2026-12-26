@@ -3123,6 +3123,43 @@
     }
 
     #[test]
+    fn a_pool_comment_keeps_a_field_name_on_one_line_and_out_of_the_terminal() {
+        let long = "f".repeat(200);
+        let model = test_model(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            hardware_pool(vec![
+                pool_field(1, "a\u{2028}b"),
+                pool_field(2, "a\u{1b}[2Jb"),
+                pool_field(3, "a\nb"),
+                pool_field(4, "AnimationController._value"),
+                pool_field(5, &long),
+            ]),
+        );
+        let semantic = build_pool_semantic_hints(&model, &program_hints(vec![]));
+        for (index, name) in [
+            (1, "a\\u{2028}b"),
+            (2, "a\\u{1b}[2Jb"),
+            (3, "a b"),
+            (4, "AnimationController._value"),
+            (5, &long[..160]),
+        ] {
+            let ins = AsmInstruction {
+                va: 0x1000,
+                word: 0,
+                mnemonic: "ldr".to_string(),
+                op_str: "x0, [x27, #24]".to_string(),
+                annotation: format!("pool[{index}]"),
+            };
+            assert_eq!(
+                pool_load_comment(&ins, &HashMap::new(), &semantic),
+                Some(format!("pool[{index}] (field: {name})"))
+            );
+        }
+    }
+
+    #[test]
     fn a_library_top_level_class_gets_no_canonical_or_pool_target_name() {
         let model = test_model(
             vec![lib(0, "package:flutter/src/widgets/framework.dart")],
