@@ -780,6 +780,13 @@ The decompiler has two layers:
 - double arithmetic, as operators and `sqrt(a)`, with `toDouble`, `toFloat32`, `truncateToInt`, `floorToInt`, `ceilToInt`, `bitsToDouble` and `doubleToBits` for the conversions; single-precision and vector arithmetic is not lifted, and its result keeps the register name
 - the result of a function, read from `x0`, or from `d0` when a path to a `ret` writes `d0` last: a function that returns an unboxed double leaves nothing meaningful in `x0`
 - basic memory and local handling
+- values that differ between the paths into a block: a register the code after the merge reads becomes a local, and each path assigns it just before the merge, so a value computed only in a register is not lost:
+  - a loop counter or accumulator is assigned before the loop and again at the end of each iteration: `tmp13 = (((tmp13 * 0x2021) ^ tmp14) & 0xffffffffffff);`
+  - when every path brings the same value, that value is used and there is no local; a local that nothing reads is not written either
+  - a register that a path leaves with no known value is assigned its register name on that path: `tmp3 = reg5;`
+  - finding them takes several renderings of the function; one that has not settled after 24 is rendered without these locals, and the registers read as regN
+- a value that names a register is dropped when that register is written, so `reg9 + 1` is never read after `x9` changed
+- a computed value too long to substitute (over 512 characters) is written once as `final tN = ...;`
 - call emission for direct and indirect targets
 
 2. post processing passes:
@@ -861,7 +868,7 @@ Fallback for functions the structurer declines (irreducible control flow, or a s
 - the body opens with `// unstructured control flow: blocks in address order`
 - every reachable block is listed once, in address order; a block not reached by falling through from the previous one is labelled `L<block id>:`
 - branches render as `if (cond) goto L<n>;`, jumps and back edges as `goto L<n>;` - this is not Dart source
-- a block with several predecessors (or reached only by a later back edge) starts from the reserved registers, the stack pointer, and each argument register no block that can reach it writes; a register some path writes reads as regN
+- a block with several predecessors (or reached only by a later back edge) starts from the reserved registers, the stack pointer, and each argument register no block that can reach it writes; a register some path writes is a local that each path assigns before its `goto` or before falling through, as in a structured body
 - a block with no successor ends with `// no successor: control does not continue below` when another block is listed after it
 - the call such a block ends with has no result name here either, also in the last block listed
 
@@ -869,7 +876,7 @@ Exception handlers (`catch` and `finally` code):
 
 - no branch leads to a handler, so it is recognised by its shape: a block with no predecessor that sets the stack pointer from the frame pointer (`sub x15, x29, #N`) in its first three instructions
 - one that comes after another function's frame push belongs to that function and is left out
-- each opens with `// exception handler at 0x<address>: starts with exception and stackTrace`, the names of the two values the runtime passes it; the reserved registers and the frame pointer are known too, and any other register reads as regN until the handler writes it
+- each opens with `// exception handler at 0x<address>: starts with exception and stackTrace`, the names of the two values the runtime passes it; the reserved registers and the frame pointer are known too, and any other register reads as regN until the handler writes it; blocks inside the handler code get locals like those of the flat listing
 - after a structured body they follow `// exception handlers: blocks in address order`, in the format of the flat listing; code they share with the body is listed again there, as the handlers reach it and with no label for the body's jumps to it, and counted in `repeated_blocks`
 - in a flat listing they are blocks like any other
 - which code a handler guards is not shown

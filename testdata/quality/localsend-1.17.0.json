@@ -16,11 +16,11 @@
   "dispatch_selector_calls": 0,
   "dispatch_table_calls": 10673,
   "repeated_blocks": 33624,
-  "unlifted_instructions": 1482,
+  "unlifted_instructions": 211,
   "target_va_symbol_calls": 0,
   "block_helper_refs": 0,
   "raw_arg_name_refs": 0,
-  "raw_register_name_refs": 123664,
+  "raw_register_name_refs": 26379,
   "placeholder_cond_markers": 0,
   "omitted_path_markers": 0,
   "loop_backedge_markers": 0

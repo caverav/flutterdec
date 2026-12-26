@@ -314,8 +314,13 @@ pub(super) fn instruction_parts(ins: &LlirInstr) -> (String, Vec<String>) {
 
 /// Whether an instruction that is not a call reads `reg`.
 pub(super) fn reads_register(mnemonic: &str, ops: &[String], reg: &str) -> bool {
+    registers_read(mnemonic, ops).iter().any(|read| read == reg)
+}
+
+/// Registers an instruction that is not a call reads.
+pub(super) fn registers_read(mnemonic: &str, ops: &[String]) -> Vec<String> {
     if mnemonic == "eor" && ops.len() == 3 && ops[1] == ops[2] {
-        return false;
+        return Vec::new();
     }
     let written = written_registers(mnemonic, ops);
     let updates_first = mnemonic == "movk" || mnemonic.starts_with("bf");
@@ -328,7 +333,8 @@ pub(super) fn reads_register(mnemonic: &str, ops: &[String], reg: &str) -> bool 
     ops.iter()
         .skip(destinations)
         .flat_map(|op| op.split(|c: char| !c.is_ascii_alphanumeric()))
-        .any(|token| canonical_reg(token).as_deref() == Some(reg))
+        .filter_map(canonical_reg)
+        .collect()
 }
 
 /// The register a function leaves its result in: `d0` for an unboxed double, `x0`

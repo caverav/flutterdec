@@ -512,7 +512,8 @@ class id for one offset therefore contains wrong targets.
 
 ## Reading Value Annotations In The Pseudocode
 
-A register whose binding the decompiler could not carry through a control-flow merge renders as a bare
+When the paths into a merge leave different values in a register, the code after it reads a local that each
+path assigns. A register whose value the decompiler still could not carry through a merge renders as a bare
 `regN`. Where the value it *held* is known, `flutterdec` appends it as a comment rather than substituting it,
 so the comment never changes what the code says. Four forms appear, and the distinction between the first two
 is the one worth learning:
@@ -525,7 +526,7 @@ is the one worth learning:
 | `regN /* value before this call: a */` | the value held **immediately before** the adjacent call, which clobbered the register. Not the value after it. Always a single value. |
 
 Expect the incomplete form to dominate, and expect the call form to be rare. Measured on LocalSend 1.17 at
-default scope: 917 non-exhaustive, 246 exhaustive, 148 loop-entry, **3** pre-call. Values are listed in
+default scope: 74 non-exhaustive, 6 exhaustive, 1 loop-entry, **2** pre-call. Values are listed in
 ascending predecessor order, so the order is stable across runs.
 
 Two properties are worth relying on:

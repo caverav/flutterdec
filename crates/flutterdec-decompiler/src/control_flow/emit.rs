@@ -443,6 +443,8 @@ impl<'a> FuncEmitter<'a> {
                 Some(v) if *v == format!("arg{i}") => (false, format!("arg{i}")),
                 // The same, since the exception handler this is in was entered.
                 Some(v) if *reg == "x1" && v == HANDLER_STACK_TRACE => (false, v.clone()),
+                // The same, since the paths into this code met.
+                Some(v) if is_own_merge_variable(v, reg) => (false, v.clone()),
                 Some(v) => (true, v.clone()),
                 // Invalidated, so something wrote it, but x5-x7 are also
                 // general scratch in `kDartAvailableCpuRegs`, so a write is no
@@ -822,6 +824,7 @@ impl<'a> FuncEmitter<'a> {
         self.state
             .reg_values
             .retain(|reg, _| !is_clobbered_by_call(reg));
+        self.forget_values_naming(is_clobbered_by_call);
         // NZCV is caller-saved, so a call does not preserve the comparison
         // either. Left set, `cmp` then a call then `b.eq` rendered the pre-call
         // comparison as the condition, which is the same stale-flag class as an

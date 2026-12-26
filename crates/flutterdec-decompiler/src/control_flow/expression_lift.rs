@@ -551,13 +551,54 @@ impl<'a> FuncEmitter<'a> {
     pub(super) fn apply_other_lift(&mut self, block: &BasicBlock, at: usize, indent: usize) {
         let ins_src = &block.instrs[at].src;
         self.apply_other_lift_body(block, at, indent);
-        if self.state.call_clobbers.is_empty() {
+        let (mnemonic, ops) = split_instruction(ins_src);
+        let written = written_registers(&mnemonic, &ops);
+        for reg in &written {
+            self.state.call_clobbers.remove(reg);
+        }
+        self.forget_values_naming(|reg| written.iter().any(|w| w == reg));
+        let site = StoreSite { block, at, also_read: None };
+        for reg in written {
+            self.print_long_value(&reg, site, indent);
+        }
+    }
+
+    /// Give a value too long to inline a `tN` when something still reads the register, so that
+    /// the computation is printed once instead of nowhere.
+    fn print_long_value(&mut self, reg: &str, site: StoreSite<'_>, indent: usize) {
+        let too_long = |value: &&String| Self::capped_expr(value).is_none();
+        let Some(value) = self.state.reg_values.get(reg).filter(too_long) else {
+            return;
+        };
+        let printed = self.annotate_pool_refs(&Self::clean_expr(value.clone()));
+        if !self.is_read_after(site, reg) {
             return;
         }
-        let (mnemonic, ops) = split_instruction(ins_src);
-        for reg in written_registers(&mnemonic, &ops) {
-            self.state.call_clobbers.remove(&reg);
-        }
+        self.call_index += 1;
+        let name = format!("t{}", self.call_index);
+        self.push_line(indent, &format!("final {name} = {printed};"));
+        self.state.reg_values.insert(reg.to_string(), name);
+    }
+
+    /// Drop the values of other registers that name a rewritten one, whose name now stands
+    /// for what was just written to it.
+    pub(super) fn forget_values_naming(&mut self, rewritten: impl Fn(&str) -> bool) {
+        let names_one = |value: &str| {
+            Self::code_identifiers(value).any(|(start, end)| {
+                canonical_reg(&value[start..end]).is_some_and(|reg| rewritten(&reg))
+            })
+        };
+        let state = &mut self.state;
+        state
+            .reg_values
+            .retain(|reg, value| rewritten(reg) || !names_one(value));
+        state.spilled.retain(|_, value| !names_one(value));
+        state
+            .call_clobbers
+            .retain(|_, clobber| !names_one(&clobber.value));
+        state
+            .last_cmp
+            .take_if(|cmp| names_one(&cmp.lhs) || names_one(&cmp.rhs));
     }
 
     /// An unmodelled instruction still writes its destination, and whatever the last
@@ -634,7 +675,8 @@ impl<'a> FuncEmitter<'a> {
                 .unwrap_or_else(|| Self::clean_expr(ins.target.clone()))
         };
         self.state.call_clobbers.remove(&dst);
-        self.state.reg_values.insert(dst, value);
+        self.state.reg_values.insert(dst.clone(), value);
+        self.forget_values_naming(|reg| reg == dst);
     }
 
     /// The double an `Immediate` pool entry holds, when it is loaded into a `d` register.

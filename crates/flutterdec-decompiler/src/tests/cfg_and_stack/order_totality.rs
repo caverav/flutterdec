@@ -148,8 +148,7 @@ fn loop_entry_multi_register_ir(function_id: u64) -> FunctionIr {
 /// register list - and shows up only in the order the audit records its
 /// snapshots, which is a file a validator diffs across runs.
 fn emission_fingerprint(ir: &FunctionIr) -> String {
-    let symbols = Box::leak(Box::new(HashMap::new()));
-    let mut emitter = FuncEmitter::new(ir, symbols);
+    let mut emitter = emitter_without_merge_variables(ir);
     assert!(
         emitter.try_emit_structured(),
         "the fixture must structure, or capture never runs"
@@ -256,6 +255,24 @@ fn a_loop_header_emits_one_fingerprint_under_every_hash_seed() {
     }
 }
 
+/// Merge variables are settled over hash maps of what each edge left, so a value that
+/// depended on their order would move the body itself.
+#[test]
+fn merge_variables_emit_one_body_under_every_hash_seed() {
+    assert_hash_order_varies(&["x0", "x2", "x3", "x5"], 24);
+    for ir in [
+        disjoint_coverage_join_ir(0x3105),
+        loop_entry_multi_register_ir(0x3106),
+    ] {
+        let emitted = || emit_pseudocode(&ir, &HashMap::new()).source;
+        let first = emitted();
+        assert!(first.contains("tmp3 = "), "the fixture needs variables:\n{first}");
+        for round in 1..24 {
+            assert_eq!(emitted(), first, "emission {round} differs from the first");
+        }
+    }
+}
+
 /// The snapshot register list is built by iterating a `HashMap`, so its order is
 /// hash-derived and its sort is what fixes it. Asserted on the value rather than
 /// on run-to-run equality: an audit row whose registers came out in a different
@@ -292,12 +309,11 @@ fn a_recorded_snapshot_lists_its_registers_in_sorted_order() {
 #[test]
 fn two_annotations_on_one_line_land_on_their_own_registers() {
     let ir = disjoint_coverage_join_ir(0x3103);
-    let artifact = emit_pseudocode(&ir, &HashMap::new());
-    let line = artifact
-        .source
+    let source = emitted_without_merge_variables(&ir);
+    let line = source
         .lines()
         .find(|line| line.contains("reg2") && line.contains("reg0"))
-        .unwrap_or_else(|| panic!("the two-read line must be emitted:\n{}", artifact.source));
+        .unwrap_or_else(|| panic!("the two-read line must be emitted:\n{}", source));
     assert_eq!(
         line.trim(),
         format!(

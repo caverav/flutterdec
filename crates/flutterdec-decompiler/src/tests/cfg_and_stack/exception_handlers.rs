@@ -59,7 +59,7 @@ fn a_handler_is_listed_after_the_structured_body() {
     assert!(lines[4].contains("fn_0x9000();"), "{with}");
     assert_eq!(lines.last(), Some(&"}"), "{with}");
     assert!(!body.contains("exception"), "{with}");
-    assert!(body.trim_end().ends_with("return reg0;"), "{with}");
+    assert!(body.trim_end().ends_with("return resultTmp3;"), "{with}");
 }
 
 /// Code a handler goes back to is listed again after a structured body, because

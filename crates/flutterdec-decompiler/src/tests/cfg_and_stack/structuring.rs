@@ -140,15 +140,23 @@ fn each_arm_returns_its_own_value_when_they_meet_at_a_return() {
     assert!(not_taken.contains("return 7;"), "{out}");
 }
 
-/// `x9` may have been written again between the value and the `return`, and its
-/// name would then stand for the later value.
+/// Once `x9` is written again its name stands for the later value, so a value that
+/// names it no longer describes what `x0` holds.
 #[test]
-fn an_arm_does_not_return_a_value_that_names_a_register() {
-    for value in ["add x0, x9, #1", "ldur x0, [x9, #7]"] {
-        let out = arms_meeting_at_a_return(value, "mov x0, #7");
-        assert!(out.contains("return reg0;"), "{out}");
-        assert!(out.contains("return 7;"), "{out}");
-        assert!(!out.contains("reg9"), "{out}");
+fn an_arm_does_not_return_a_value_naming_a_register_written_since() {
+    let arm = |sources: &[&str]| {
+        stored_over(vec![
+            blk(0, 0x1000, lines_at(0x1000, &["cbz x1, 0x2000"]), vec![1, 2]),
+            blk(1, 0x1004, lines_at(0x1004, &["mov x0, #7"]), vec![3]),
+            blk(2, 0x2000, lines_at(0x2000, sources), vec![3]),
+            blk(3, 0x3000, lines_at(0x3000, &["ret"]), vec![]),
+        ])
+    };
+    let out = arm(&["add x0, x9, #1"]);
+    assert!(out.contains("return (reg9 + 1);"), "{out}");
+    for rewrite in ["mov x9, #3", "ldur x9, [x2, #7]", "bl 0x9000"] {
+        let out = arm(&["add x0, x9, #1", "stur x3, [x2, #15]", rewrite]);
+        assert!(!out.contains("reg9"), "`{rewrite}`:\n{out}");
     }
 }
 
@@ -177,16 +185,16 @@ fn annotates_a_dropped_register_at_a_two_arm_join() {
         ],
     };
 
-    let artifact = emit_pseudocode(&ir, &HashMap::new());
+    let source = emitted_without_merge_variables(&ir);
     assert!(
-        artifact.source.contains("reg0"),
+        source.contains("reg0"),
         "the join must be emitted as an unresolved register:\n{}",
-        artifact.source
+        source
     );
     assert!(
-        artifact.source.contains("reg0 /* = 7 | 9 */"),
+        source.contains("reg0 /* = 7 | 9 */"),
         "the join read must retain both arm-end candidates in lexical order:\n{}",
-        artifact.source
+        source
     );
 }
 
@@ -625,7 +633,7 @@ fn structures_a_natural_loop_without_duplicating_its_body() {
         "the back edge is the only continue:\n{src}"
     );
     assert_eq!(
-        src.lines().filter(|l| l.contains("- 1)")).count(),
+        src.matches("tmp1 = (tmp2 - 1);").count(),
         1,
         "the latch body must be emitted once:\n{src}"
     );
@@ -898,8 +906,8 @@ fn annotates_a_loop_header_with_the_entry_value_not_the_back_edge_value() {
         ],
     };
 
-    let artifact = emit_pseudocode(&ir, &HashMap::new());
-    let src = &artifact.source;
+    let source = emitted_without_merge_variables(&ir);
+    let src = &source;
     assert!(
         src.contains(&format!("reg0{}", LOOP_ENTRY_ANNOTATION.render(&["7"]))),
         "the loop header read must carry the entry value through the shared literal:\n{src}"
@@ -927,8 +935,7 @@ fn annotates_a_loop_header_with_the_entry_value_not_the_back_edge_value() {
 /// the exhaustive join form must not claim here.
 #[test]
 fn annotates_a_multi_entry_loop_header_with_every_entry_value() {
-    let artifact = emit_pseudocode(&multi_entry_loop_header_ir(), &HashMap::new());
-    let src = &artifact.source;
+    let src = emitted_without_merge_variables(&multi_entry_loop_header_ir());
     assert_eq!(
         src.matches("while (true) {").count(),
         1,
@@ -1000,8 +1007,7 @@ fn multi_entry_loop_header_ir() -> FunctionIr {
 #[test]
 fn every_loop_entry_candidate_traces_to_its_own_predecessor_snapshot() {
     let ir = multi_entry_loop_header_ir();
-    let symbols = HashMap::new();
-    let (_, provenance) = FuncEmitter::new(&ir, &symbols).emit_with_provenance();
+    let (_, provenance) = emitter_without_merge_variables(&ir).emit_with_provenance();
     let loop_site: Vec<&FunctionProvenance> = provenance
         .iter()
         .filter(|site| {
@@ -2231,11 +2237,11 @@ fn a_register_no_path_writes_keeps_its_entry_value_in_flat_output() {
     );
 }
 
-/// The same shape with one path into the merge writing x1: which value reaches
-/// the merge is then exactly what no single path answers, so the register reads
-/// as itself. This guards the kept-entry-value rule against over-keeping.
+/// The same shape with one path into the merge writing x1: no single value describes
+/// the register there, so every edge hands over its own. This guards the
+/// kept-entry-value rule against over-keeping.
 #[test]
-fn a_register_written_on_one_path_is_dropped_at_the_merge() {
+fn a_register_written_on_one_path_is_a_variable_at_the_merge() {
     let ir = FunctionIr {
         function_id: 1019,
         name: "flatWrittenArgument".to_string(),
@@ -2271,8 +2277,16 @@ fn a_register_written_on_one_path_is_dropped_at_the_merge() {
         "an irreducible CFG takes the flat listing:\n{out}"
     );
     assert!(
-        out.contains("return reg1;"),
-        "a register one path writes reads as itself at the merge:\n{out}"
+        out.contains("    tmp1 = slot0;\n    goto L2;"),
+        "the entry reaches the cycle with the argument:\n{out}"
+    );
+    assert!(
+        out.contains("    tmp2 = 7;\n    goto L3;") && out.contains("  tmp1 = 7;\n  L2:"),
+        "both ways out of the arm that writes x1 carry what it wrote:\n{out}"
+    );
+    assert!(
+        out.contains("  tmp2 = tmp1;\n  L3:\n  return tmp2;"),
+        "the merge returns what the path taken left in x1:\n{out}"
     );
 }
 
@@ -2281,7 +2295,7 @@ fn a_register_written_on_one_path_is_dropped_at_the_merge() {
 /// instruction reads the destination as the mnemonic and the write is lost: the
 /// merge then printed the argument where a pool object was loaded.
 #[test]
-fn a_pool_load_on_one_path_is_dropped_at_the_merge() {
+fn a_pool_load_on_one_path_is_a_variable_at_the_merge() {
     let ir = FunctionIr {
         function_id: 1020,
         name: "flatPoolLoadArgument".to_string(),
@@ -2326,9 +2340,17 @@ fn a_pool_load_on_one_path_is_dropped_at_the_merge() {
         "an irreducible CFG takes the flat listing:\n{out}"
     );
     assert!(
-        out.contains("return reg1;"),
-        "a pool load on one path writes x1, so the merge reads the register rather \
-         than the argument:\n{out}"
+        out.contains("    poolVal1 = slot0;\n    goto L2;"),
+        "the entry reaches the cycle with the argument:\n{out}"
+    );
+    assert!(
+        out.contains("    poolVal2 = pool[8];\n    goto L3;")
+            && out.contains("  poolVal1 = pool[8];\n  L2:"),
+        "both ways out of the arm that loads x1 carry the pool object:\n{out}"
+    );
+    assert!(
+        out.contains("  poolVal2 = poolVal1;\n  L3:\n  return poolVal2;"),
+        "the merge returns what the path taken left in x1:\n{out}"
     );
 }
 
@@ -3411,8 +3433,7 @@ fn a_register_preserving_stub_still_drops_the_comparison() {
 /// 217 straight-line instructions of `add`, `and` and `lsl` over three registers
 /// that reference each other reached a one-gigabyte allocation and the process was
 /// killed. No branch is involved, so no visit budget or depth limit applies. Past
-/// the cap the register reads as itself and renders as `regN`, which is the gap the
-/// emitter prefers to a value nobody can read.
+/// the cap the value is printed once, as a `tN` the later ones read.
 ///
 /// The chain here is deliberately short. It has to be long enough that an uncapped
 /// emitter fails the assertion, and short enough that it fails in milliseconds
@@ -3451,9 +3472,15 @@ fn a_self_feeding_expression_stops_growing() {
         longest <= 1100,
         "a self-feeding expression must stop being inlined, longest line was {longest}"
     );
+    let line_defining = |name: &str| {
+        let line = format!("final {name} = ");
+        out.lines().position(|l| l.trim_start().starts_with(&line))
+    };
+    assert!(line_defining("t1").is_some(), "past the cap the value is printed:\n{out}");
+    assert!(line_defining("t1") < line_defining("t2"), "{out}");
     assert!(
-        out.contains("reg1") || out.contains("reg2") || out.contains("reg3"),
-        "past the cap the register reads as itself:\n{out}"
+        !["reg1", "reg2", "reg3"].iter().any(|reg| out.contains(reg)),
+        "and nothing reads a register it does not know:\n{out}"
     );
 }
 
