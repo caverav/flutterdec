@@ -339,6 +339,23 @@ fn a_register_read_before_the_call_is_no_argument() {
     assert!(call.starts_with("slot0.sel163(6);"), "{call}");
 }
 
+/// A store saves the old value of its place only for a register something reads later.
+#[test]
+fn a_call_through_the_table_reads_only_what_it_passes() {
+    let printed = |before: &[&str], arguments: &[&str]| {
+        emit_pseudocode(&sel163(before, arguments), &HashMap::new()).source
+    };
+    let stored_over_x3 = ["ldur x3, [x1, #7]", "stur x6, [x1, #7]"];
+
+    let argument = printed(&stored_over_x3, &["mov x2, #6"]);
+    assert!(argument.contains("final t1 = slot0.f8;"), "{argument}");
+    assert!(argument.contains("slot0.sel163(6, t1);"), "{argument}");
+
+    let not_passed = printed(&stored_over_x3, &[]);
+    assert!(!not_passed.contains("= slot0.f8;"), "{not_passed}");
+    assert!(not_passed.contains("slot0.sel163();"), "{not_passed}");
+}
+
 /// The register allocator restores values from the frame before the class id is loaded.
 /// The arguments are moved after it, from the frame included.
 #[test]
