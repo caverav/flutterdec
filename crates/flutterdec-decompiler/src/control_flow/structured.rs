@@ -745,8 +745,7 @@ impl<'a> FuncEmitter<'a> {
         let (mnemonic, ops) = instruction_parts(ins);
         let mut written = written_registers(&mnemonic, &ops);
         if ins.op == IROp::Call || mnemonic == "br" {
-            written.extend(CALL_CLOBBERED_REGISTERS.iter().map(|r| (*r).to_string()));
-            written.extend((0..32).map(|n| format!("d{n}")));
+            written.extend(RegisterSet::clobbered_by_call().names());
         }
         written
     }
