@@ -819,6 +819,53 @@ fn does_not_alias_a_slot_below_the_entry_stack_pointer() {
     );
 }
 
+fn calls_with_pool_string(pool_string: &str, sources: &[&str]) -> String {
+    let mut instrs = lines_at(0x1000, sources);
+    for instr in &mut instrs {
+        if instr.src == "x1" {
+            instr.op = IROp::LoadPool;
+            instr.target = "pool[5]".to_string();
+        }
+    }
+    let ir = FunctionIr {
+        function_id: 911,
+        name: "slotText".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![blk(0, 0x1000, instrs, vec![])],
+    };
+    let pool = HashMap::from([(5, pool_string.to_string())]);
+    emit_pseudocode_with_pool_hints(&ir, &HashMap::new(), &pool).source
+}
+
+#[test]
+fn a_stack_slot_alias_leaves_recovered_text_alone() {
+    let out = calls_with_pool_string(
+        "see sp[0x10]",
+        &[
+            "ldr x2, [x15, #0x10]",
+            "bl #0x2000",
+            "ldr x2, [x15, #0x10]",
+            "bl #0x2000",
+            "ldr x2, [x15, #0x10]",
+            "x1",
+            "bl #0x2000",
+            "ret",
+        ],
+    );
+    assert!(out.contains("final stackSlot0x10 = sp[0x10];"), "{out}");
+    assert!(out.contains(r#""see sp[0x10]""#), "{out}");
+}
+
+#[test]
+fn recovered_text_that_spells_a_stack_slot_is_not_a_read_of_it() {
+    let out = calls_with_pool_string(
+        "see sp[0x10]",
+        &["x1", "bl #0x2000", "x1", "bl #0x2000", "x1", "bl #0x2000", "ret"],
+    );
+    assert_eq!(out.matches(r#""see sp[0x10]""#).count(), 1, "{out}");
+    assert!(!out.contains("stackSlot0x10"), "{out}");
+}
+
 #[test]
 fn does_not_alias_non_repeated_stack_slot_reads() {
     let ir = FunctionIr {

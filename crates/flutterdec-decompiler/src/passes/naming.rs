@@ -55,8 +55,9 @@ impl<'a> FuncEmitter<'a> {
 
             let mut replaced = false;
             for line in &mut self.lines {
-                if line.contains(&needle) {
-                    *line = line.replace(&needle, &alias);
+                let renamed = Self::replace_identifier_token(line, &needle, &alias);
+                if renamed != *line {
+                    *line = renamed;
                     replaced = true;
                 }
             }
@@ -128,24 +129,13 @@ impl<'a> FuncEmitter<'a> {
     }
 
     fn stack_slot_refs(line: &str) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut i = 0usize;
-        while i < line.len() {
-            let Some(rel) = line[i..].find("sp[") else {
-                break;
-            };
-            let start = i + rel + 3;
-            let Some(end_rel) = line[start..].find(']') else {
-                break;
-            };
-            let end = start + end_rel;
-            let token = line[start..end].trim();
-            if Self::is_simple_stack_slot_token(token) {
-                out.push(token.to_string());
-            }
-            i = end + 1;
-        }
-        out
+        Self::code_identifiers(line)
+            .filter(|&(start, end)| &line[start..end] == "sp")
+            .filter_map(|(_, end)| {
+                let token = line[end..].strip_prefix('[')?.split_once(']')?.0.trim();
+                Self::is_simple_stack_slot_token(token).then(|| token.to_string())
+            })
+            .collect()
     }
 
     fn stack_slot_is_written(lines: &[String], slot: &str) -> bool {
