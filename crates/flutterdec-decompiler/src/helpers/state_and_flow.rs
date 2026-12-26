@@ -83,9 +83,6 @@ pub(super) fn pinned_state() -> LiftState {
 pub(super) const HANDLER_EXCEPTION: &str = "exception";
 pub(super) const HANDLER_STACK_TRACE: &str = "stackTrace";
 
-/// Opens the exception handlers listed after a structured body.
-pub(super) const HANDLERS_HEADER: &str = "// exception handlers: blocks in address order";
-
 /// Ends a block control does not leave: one that stops at a `brk`, or that
 /// `prune_calls_that_never_return` cut after a call that does not come back.
 pub(super) const NO_SUCCESSOR: &str = "// no successor: control does not continue below";

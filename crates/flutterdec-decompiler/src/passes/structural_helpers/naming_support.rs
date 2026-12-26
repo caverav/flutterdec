@@ -62,8 +62,8 @@ impl<'a> FuncEmitter<'a> {
         String::from_utf8(out).unwrap_or_else(|_| line.to_string())
     }
 
-    /// `code` holds one entry per line, already cut at its annotation and trimmed.
-    /// The caller prepares it once because it asks about many identifiers.
+    /// `code` holds one trimmed entry per line. The caller prepares it once because it
+    /// asks about many identifiers.
     ///
     /// There is no left boundary check, so `xarg1.` counts for `arg1`.
     pub(super) fn collect_ident_stats(code: &[&str], id: &str) -> IdentStats {
@@ -99,7 +99,7 @@ impl<'a> FuncEmitter<'a> {
                     // inside one of the two names that rule kept.
                     //
                     // `pool_assign` above never had this shape: it requires a literal
-                    // `pool[`. Same digits-only discipline as `is_opaque_temporary`.
+                    // `pool[`. Same digits-only discipline as `is_temporary`.
                     if t.strip_prefix(id).and_then(|rest| rest.strip_prefix(" = t")).is_some_and(|rest| {
                         let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
                         digits.len() < rest.len() && (digits.is_empty() || digits.starts_with(';'))
@@ -164,9 +164,7 @@ impl<'a> FuncEmitter<'a> {
     }
 
     pub(super) fn name_taken(lines: &[String], name: &str) -> bool {
-        lines
-                    .iter()
-                    .any(|line| crate::code_before_annotation(line).contains(name))
+        lines.iter().any(|line| line.contains(name))
     }
 
     pub(super) fn infer_declared_types_from_context(
@@ -178,7 +176,6 @@ impl<'a> FuncEmitter<'a> {
         let mut assigned_types: HashMap<&str, Option<&str>> = HashMap::new();
 
         for line in lines {
-                    let line = crate::code_before_annotation(line);
                     if let Some(condition) = Self::extract_if_condition(line) {
                         for id in ids {
                             if Self::condition_suggests_bool(&condition, id) {

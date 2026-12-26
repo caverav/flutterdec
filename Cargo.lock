@@ -397,7 +397,6 @@ dependencies = [
  "flutterdec-disasm-arm64",
  "flutterdec-ir",
  "serde",
- "serde_json",
 ]
 
 [[package]]
