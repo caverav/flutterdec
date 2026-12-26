@@ -1,5 +1,10 @@
 fn handler_ins(va: u64, op: IROp, src: &str, target: &str) -> LlirInstr {
-    LlirInstr { va, op, src: src.to_string(), target: target.to_string() }
+    LlirInstr {
+        va,
+        op,
+        src: src.to_string(),
+        target: target.to_string(),
+    }
 }
 
 /// A function with a frame, one guarded call and a block after its `ret`:
@@ -21,8 +26,18 @@ fn function_with_handler(handler: Vec<LlirInstr>, succs: Vec<usize>) -> Function
                 ],
                 vec![1, 2],
             ),
-            blk(1, 0x1010, vec![handler_ins(0x1010, IROp::Call, "bl #0x8000", "#0x8000")], vec![2]),
-            blk(2, 0x1014, vec![stmt(0x1014, "stur x22, [x29, #-0x10]"), ret(0x1018)], vec![]),
+            blk(
+                1,
+                0x1010,
+                vec![handler_ins(0x1010, IROp::Call, "bl #0x8000", "#0x8000")],
+                vec![2],
+            ),
+            blk(
+                2,
+                0x1014,
+                vec![stmt(0x1014, "stur x22, [x29, #-0x10]"), ret(0x1018)],
+                vec![],
+            ),
             blk(3, 0x101c, handler, succs),
         ],
     }
@@ -79,7 +94,10 @@ fn a_handler_that_rejoins_the_body_repeats_the_shared_code() {
     // The shared block comes first in address order.
     let label = listed.find("L2:").expect(out);
     let start = listed.find("// exception handler at 0x101c").expect(out);
-    assert!(label < start && listed[start..].contains("goto L2;"), "{out}");
+    assert!(
+        label < start && listed[start..].contains("goto L2;"),
+        "{out}"
+    );
     assert_eq!(artifact.repeated_blocks, 1, "{out}");
 }
 
@@ -91,7 +109,12 @@ fn shared_code_after_a_handler_keeps_the_state_of_the_handler() {
     let mut ir = function_with_handler(vec![stmt(0x101c, "sub x15, x29, #0x20")], vec![4]);
     ir.blocks[2].instrs[1] = handler_ins(0x1018, IROp::Jump, "b #0x1020", "#0x1020");
     ir.blocks[2].succs = vec![4];
-    ir.blocks.push(blk(4, 0x1020, vec![stmt(0x1020, "str x0, [x15, #8]"), ret(0x1024)], vec![]));
+    ir.blocks.push(blk(
+        4,
+        0x1020,
+        vec![stmt(0x1020, "str x0, [x15, #8]"), ret(0x1024)],
+        vec![],
+    ));
     let out = emit_pseudocode(&ir, &HashMap::new()).source;
     let (_, listed) = out.split_once("// exception handlers:").expect(&out);
     assert!(listed.contains("sp[-0x28] = exception;"), "{out}");
@@ -164,12 +187,13 @@ fn an_annotation_of_the_body_does_not_land_on_a_handler() {
     let symbols = HashMap::new();
     let (join_read, call_read) = ("  sink(reg0);", "  sink(reg9);");
     let annotated = |lines: &[&str]| {
-        let mut emitter =
-            emitter_with_candidates(&ir, &symbols, join_read, &[("x0", "obj1.f8")]);
+        let mut emitter = emitter_with_candidates(&ir, &symbols, join_read, &[("x0", "obj1.f8")]);
         // The body as rendered: the signature, `sink(obj1.f8);` and both reads.
         emitter.lines.remove(1);
         emitter.render_lines = emitter.lines.clone();
-        emitter.render_lines.extend([join_read.to_string(), call_read.to_string()]);
+        emitter
+            .render_lines
+            .extend([join_read.to_string(), call_read.to_string()]);
         emitter.call_annotation_anchors.push(CallAnnotationAnchor {
             call_va: 0x1010,
             register: "x9".to_string(),
@@ -177,7 +201,9 @@ fn an_annotation_of_the_body_does_not_land_on_a_handler() {
             snapshot_id: "1:0".to_string(),
             line_index: 3,
         });
-        emitter.lines.extend(lines.iter().map(|line| line.to_string()));
+        emitter
+            .lines
+            .extend(lines.iter().map(|line| line.to_string()));
         emitter.append_annotations();
         emitter.lines.split_off(2)
     };
@@ -210,6 +236,10 @@ fn a_handler_records_no_call_annotation() {
     let mut emitter = FuncEmitter::new(&ir, &symbols);
     emitter.emit_handlers();
     // The call loses x2, which the store then reads.
-    assert!(emitter.lines.contains(&"  sp[-0x30] = x2;".to_string()), "{:?}", emitter.lines);
+    assert!(
+        emitter.lines.contains(&"  sp[-0x30] = x2;".to_string()),
+        "{:?}",
+        emitter.lines
+    );
     assert!(emitter.call_annotation_anchors.is_empty());
 }

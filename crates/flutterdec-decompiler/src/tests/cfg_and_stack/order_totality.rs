@@ -172,11 +172,12 @@ fn emission_fingerprint(ir: &FunctionIr) -> String {
 /// order it was handed, so the six permutations disagree.
 #[test]
 fn candidate_order_is_total_over_every_permutation_of_its_input() {
-    let candidate = |pred: usize, value: &str, snapshot: &str| crate::control_flow::JoinCandidateProvenance {
-        pred,
-        value: value.to_string(),
-        snapshot_id: snapshot.to_string(),
-    };
+    let candidate =
+        |pred: usize, value: &str, snapshot: &str| crate::control_flow::JoinCandidateProvenance {
+            pred,
+            value: value.to_string(),
+            snapshot_id: snapshot.to_string(),
+        };
     let a = candidate(1, "arg0.f8", "join:4:pred:1:0");
     let b = candidate(1, "arg1.f16", "join:4:pred:1:0");
     let c = candidate(3, "9", "join:4:pred:3:0");
@@ -266,7 +267,10 @@ fn merge_variables_emit_one_body_under_every_hash_seed() {
     ] {
         let emitted = || emit_pseudocode(&ir, &HashMap::new()).source;
         let first = emitted();
-        assert!(first.contains("tmp3 = "), "the fixture needs variables:\n{first}");
+        assert!(
+            first.contains("tmp3 = "),
+            "the fixture needs variables:\n{first}"
+        );
         for round in 1..24 {
             assert_eq!(emitted(), first, "emission {round} differs from the first");
         }

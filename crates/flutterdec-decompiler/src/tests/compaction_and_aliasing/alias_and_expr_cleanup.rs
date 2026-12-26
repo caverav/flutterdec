@@ -221,8 +221,7 @@ fn keeps_parentheses_for_non_member_field_base() {
 /// Flutter engine build.
 #[test]
 fn clean_expr_does_not_rewrite_inside_string_literals() {
-    let line =
-        "\"a native peer has been collected (nullptr). This is usually a bug\"".to_string();
+    let line = "\"a native peer has been collected (nullptr). This is usually a bug\"".to_string();
     assert_eq!(FuncEmitter::clean_expr(line.clone()), line);
 }
 

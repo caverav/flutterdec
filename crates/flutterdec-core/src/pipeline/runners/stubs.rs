@@ -1,6 +1,6 @@
 use flutterdec_adapter::model::{Function, ProgramModel};
-use flutterdec_disasm_arm64::FunctionDisassembly;
 use flutterdec_decompiler::RuntimeStubEffect;
+use flutterdec_disasm_arm64::FunctionDisassembly;
 use flutterdec_ir::{FunctionIr, IROp};
 use flutterdec_loader::identity::{PointerCompression, SnapshotIdentity};
 use std::collections::{HashMap, HashSet};
@@ -42,23 +42,125 @@ struct StubSlot {
 /// (`stub_code_compiler_arm64.cc:326-331`; `constants_arm64.h:170-172`), so x0
 /// alone changes. The two non-shared rows carry no such guarantee.
 const STUB_SLOTS_3_5: &[StubSlot] = &[
-    StubSlot { offset: 0xc8, name: "lateInitializationErrorSharedWithoutFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0xd0, name: "lateInitializationErrorSharedWithFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0xd8, name: "nullErrorSharedWithoutFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0xe0, name: "nullErrorSharedWithFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0xe8, name: "nullArgErrorSharedWithoutFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0xf0, name: "nullArgErrorSharedWithFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0xf8, name: "nullCastErrorSharedWithoutFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x100, name: "nullCastErrorSharedWithFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x108, name: "rangeErrorSharedWithoutFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x110, name: "rangeErrorSharedWithFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x118, name: "writeErrorSharedWithoutFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x120, name: "writeErrorSharedWithFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x128, name: "allocateMintWithFpuRegs", returns: true, writes_result: true, preserves_registers: true },
-    StubSlot { offset: 0x130, name: "allocateMintWithoutFpuRegs", returns: true, writes_result: true, preserves_registers: true },
-    StubSlot { offset: 0x178, name: "stackOverflowSharedWithoutFpuRegs", returns: true, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x180, name: "stackOverflowSharedWithFpuRegs", returns: true, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x1c8, name: "slowTypeTest", returns: true, writes_result: false, preserves_registers: false },
+    StubSlot {
+        offset: 0xc8,
+        name: "lateInitializationErrorSharedWithoutFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0xd0,
+        name: "lateInitializationErrorSharedWithFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0xd8,
+        name: "nullErrorSharedWithoutFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0xe0,
+        name: "nullErrorSharedWithFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0xe8,
+        name: "nullArgErrorSharedWithoutFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0xf0,
+        name: "nullArgErrorSharedWithFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0xf8,
+        name: "nullCastErrorSharedWithoutFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x100,
+        name: "nullCastErrorSharedWithFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x108,
+        name: "rangeErrorSharedWithoutFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x110,
+        name: "rangeErrorSharedWithFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x118,
+        name: "writeErrorSharedWithoutFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x120,
+        name: "writeErrorSharedWithFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x128,
+        name: "allocateMintWithFpuRegs",
+        returns: true,
+        writes_result: true,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x130,
+        name: "allocateMintWithoutFpuRegs",
+        returns: true,
+        writes_result: true,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x178,
+        name: "stackOverflowSharedWithoutFpuRegs",
+        returns: true,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x180,
+        name: "stackOverflowSharedWithFpuRegs",
+        returns: true,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x1c8,
+        name: "slowTypeTest",
+        returns: true,
+        writes_result: false,
+        preserves_registers: false,
+    },
 ];
 
 /// Dart 3.11.1 and 3.12, product ARM64, compressed pointers.
@@ -86,26 +188,146 @@ const STUB_SLOTS_3_5: &[StubSlot] = &[
 /// (`stub_code_compiler_arm64.cc:326-331`; `constants_arm64.h:170-172`), so x0
 /// alone changes. The two non-shared rows carry no such guarantee.
 const STUB_SLOTS_3_12: &[StubSlot] = &[
-    StubSlot { offset: 0xd0, name: "invokeDartCode", returns: true, writes_result: true, preserves_registers: false },
-    StubSlot { offset: 0xe8, name: "lateInitializationErrorSharedWithoutFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0xf0, name: "lateInitializationErrorSharedWithFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0xf8, name: "nullErrorSharedWithoutFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x100, name: "nullErrorSharedWithFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x108, name: "nullArgErrorSharedWithoutFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x110, name: "nullArgErrorSharedWithFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x118, name: "nullCastErrorSharedWithoutFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x120, name: "nullCastErrorSharedWithFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x128, name: "rangeErrorSharedWithoutFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x130, name: "rangeErrorSharedWithFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x138, name: "writeErrorSharedWithoutFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x140, name: "writeErrorSharedWithFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x148, name: "fieldAccessErrorSharedWithoutFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x150, name: "fieldAccessErrorSharedWithFpuRegs", returns: false, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x158, name: "allocateMintWithFpuRegs", returns: true, writes_result: true, preserves_registers: true },
-    StubSlot { offset: 0x160, name: "allocateMintWithoutFpuRegs", returns: true, writes_result: true, preserves_registers: true },
-    StubSlot { offset: 0x190, name: "stackOverflowSharedWithoutFpuRegs", returns: true, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x198, name: "stackOverflowSharedWithFpuRegs", returns: true, writes_result: false, preserves_registers: true },
-    StubSlot { offset: 0x1d8, name: "slowTypeTest", returns: true, writes_result: false, preserves_registers: false },
+    StubSlot {
+        offset: 0xd0,
+        name: "invokeDartCode",
+        returns: true,
+        writes_result: true,
+        preserves_registers: false,
+    },
+    StubSlot {
+        offset: 0xe8,
+        name: "lateInitializationErrorSharedWithoutFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0xf0,
+        name: "lateInitializationErrorSharedWithFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0xf8,
+        name: "nullErrorSharedWithoutFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x100,
+        name: "nullErrorSharedWithFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x108,
+        name: "nullArgErrorSharedWithoutFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x110,
+        name: "nullArgErrorSharedWithFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x118,
+        name: "nullCastErrorSharedWithoutFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x120,
+        name: "nullCastErrorSharedWithFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x128,
+        name: "rangeErrorSharedWithoutFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x130,
+        name: "rangeErrorSharedWithFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x138,
+        name: "writeErrorSharedWithoutFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x140,
+        name: "writeErrorSharedWithFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x148,
+        name: "fieldAccessErrorSharedWithoutFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x150,
+        name: "fieldAccessErrorSharedWithFpuRegs",
+        returns: false,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x158,
+        name: "allocateMintWithFpuRegs",
+        returns: true,
+        writes_result: true,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x160,
+        name: "allocateMintWithoutFpuRegs",
+        returns: true,
+        writes_result: true,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x190,
+        name: "stackOverflowSharedWithoutFpuRegs",
+        returns: true,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x198,
+        name: "stackOverflowSharedWithFpuRegs",
+        returns: true,
+        writes_result: false,
+        preserves_registers: true,
+    },
+    StubSlot {
+        offset: 0x1d8,
+        name: "slowTypeTest",
+        returns: true,
+        writes_result: false,
+        preserves_registers: false,
+    },
 ];
 
 /// The Dart thread register on ARM64 AOT: `const Register THR = R26`
@@ -473,10 +695,7 @@ fn stub_slots(identity: &SnapshotIdentity) -> Option<&'static [StubSlot]> {
 /// would have hidden a null check. `GenerateSharedStubGeneric` always saves the
 /// register set first, so the self-load must follow at least one push onto the
 /// Dart stack. The thunks push nothing.
-fn prologue_stub_name(
-    f: &FunctionDisassembly,
-    slots: &'static [StubSlot],
-) -> Option<String> {
+fn prologue_stub_name(f: &FunctionDisassembly, slots: &'static [StubSlot]) -> Option<String> {
     let (slot, index, saw_push) = prologue_stub_hit(f, slots)?;
     if saw_push {
         return Some(slot.name.to_string());
@@ -1043,7 +1262,11 @@ fn reachable_block_count(f: &FunctionIr) -> usize {
 
 /// The VA a `Call` target names, e.g. `"#0x17368d0"`.
 fn parse_target_va(target: &str) -> Option<u64> {
-    u64::from_str_radix(target.trim().trim_start_matches('#').strip_prefix("0x")?, 16).ok()
+    u64::from_str_radix(
+        target.trim().trim_start_matches('#').strip_prefix("0x")?,
+        16,
+    )
+    .ok()
 }
 
 #[cfg(test)]
@@ -1078,7 +1301,11 @@ mod tests {
         for i in 1..11 {
             instructions.push(ins(entry_va + i * 4, "stp", "x2, x3, [x15, #-0x10]!"));
         }
-        instructions.push(ins(entry_va + 44, "ldr", &format!("x16, [x26, #{slot:#x}]")));
+        instructions.push(ins(
+            entry_va + 44,
+            "ldr",
+            &format!("x16, [x26, #{slot:#x}]"),
+        ));
         FunctionDisassembly {
             function_id: entry_va,
             function_name: None,
@@ -1158,7 +1385,11 @@ mod tests {
 
     #[test]
     fn dart_3_11_1_names_its_stubs_and_knows_which_ones_raise() {
-        let disasm = vec![stub(0x2000, 0x118), stub(0x2100, 0x148), stub(0x2200, 0x160)];
+        let disasm = vec![
+            stub(0x2000, 0x118),
+            stub(0x2100, 0x148),
+            stub(0x2200, 0x160),
+        ];
         let named = shared_stub_names(&disasm, &header(HASH_3_11, RELEASE));
         assert_eq!(named.status, "named");
         assert_eq!(
@@ -1285,7 +1516,10 @@ mod trampoline_tests {
     use super::tests::{header, ins, stub, HASH_3_12, RELEASE};
     use super::*;
 
-    fn body(entry_va: u64, instrs: Vec<flutterdec_disasm_arm64::AsmInstruction>) -> FunctionDisassembly {
+    fn body(
+        entry_va: u64,
+        instrs: Vec<flutterdec_disasm_arm64::AsmInstruction>,
+    ) -> FunctionDisassembly {
         FunctionDisassembly {
             function_id: entry_va,
             function_name: None,
@@ -1451,7 +1685,11 @@ mod prune_tests {
         assert_eq!(stats.instructions_cut, 2, "the two bytes after the throw");
 
         let blocks = &ir[0].blocks;
-        assert_eq!(blocks.len(), 3, "no block may be removed: ids must stay dense");
+        assert_eq!(
+            blocks.len(),
+            3,
+            "no block may be removed: ids must stay dense"
+        );
         assert_eq!(
             blocks.iter().map(|b| b.id).collect::<Vec<_>>(),
             vec![0, 1, 2],
@@ -1481,7 +1719,11 @@ mod prune_tests {
         }];
         let stats = prune_calls_that_never_return(&mut ir, &HashSet::from([0x9000]));
         assert_eq!(stats.functions, 0);
-        assert_eq!(ir[0].blocks[0].succs, vec![1], "a returning call falls through");
+        assert_eq!(
+            ir[0].blocks[0].succs,
+            vec![1],
+            "a returning call falls through"
+        );
     }
 
     /// Every row of both vendored tables must agree with the SDK's `allow_return`
@@ -1505,11 +1747,9 @@ mod prune_tests {
             for slot in *table {
                 let should_raise = raises.iter().any(|r| slot.name.starts_with(r));
                 assert_eq!(
-                    slot.returns,
-                    !should_raise,
+                    slot.returns, !should_raise,
                     "{} returns={}",
-                    slot.name,
-                    slot.returns
+                    slot.name, slot.returns
                 );
                 // `store_runtime_result_in_result_register` is set only for the
                 // mint allocator among the shared stubs. The type test and the
@@ -1521,11 +1761,9 @@ mod prune_tests {
                 let defines_value =
                     slot.name.starts_with("allocateMint") || slot.name == "invokeDartCode";
                 assert_eq!(
-                    slot.writes_result,
-                    defines_value,
+                    slot.writes_result, defines_value,
                     "{} writes_result={}",
-                    slot.name,
-                    slot.writes_result
+                    slot.name, slot.writes_result
                 );
                 // A stub that raises defines nothing, so the two flags are never
                 // both set: `ASSERT(!store_runtime_result || allow_return)`.
@@ -1537,7 +1775,10 @@ mod prune_tests {
                 checked += 1;
             }
         }
-        assert!(checked >= 30, "control failed: only {checked} slots checked");
+        assert!(
+            checked >= 30,
+            "control failed: only {checked} slots checked"
+        );
     }
 }
 
@@ -1626,9 +1867,18 @@ mod allocation_tests {
         let disasm = vec![alloc_stub(0x7000, 8270, 6)];
         for (identity, expected) in [
             (header(HASH_3_12, RELEASE), "no_stub_prologues"),
-            (header("0123456789abcdef0123456789abcdef", RELEASE), "unknown_key"),
-            (header(HASH_3_12, "product arm64 android no-compressed-pointers"), "unknown_key"),
-            (SnapshotIdentity::without_header(TargetArch::Arm64, None), "unknown_key"),
+            (
+                header("0123456789abcdef0123456789abcdef", RELEASE),
+                "unknown_key",
+            ),
+            (
+                header(HASH_3_12, "product arm64 android no-compressed-pointers"),
+                "unknown_key",
+            ),
+            (
+                SnapshotIdentity::without_header(TargetArch::Arm64, None),
+                "unknown_key",
+            ),
         ] {
             let named = shared_stub_names(&disasm, &identity);
             assert_eq!(named.status, expected, "{identity:?}");
@@ -2134,10 +2384,7 @@ mod wrapper_tests {
         let model = model_with(&[(0x1000, 0x20), (0xd5_0244, 0x280)]);
         let selection = vec![caller(0x1000, "bl", 0xd5_0264)];
         let callees = out_of_selection_callees(&selection, &model);
-        assert_eq!(
-            starts(&model, &callees),
-            vec![0xd5_0244]
-        );
+        assert_eq!(starts(&model, &callees), vec![0xd5_0244]);
         // With that record decoded as analysis-only, the interior entry the
         // caller targets has its name and effect, and the record is not selected.
         let analysis_only = vec![fixture_table()];
@@ -2170,10 +2417,7 @@ mod wrapper_tests {
         c.instructions.push(word(0x1018, 0, "bl", "#0x5040")); // one past the end
         c.instructions.push(word(0x101c, 0, "bl", "#0x9000")); // in no record
         let got = out_of_selection_callees(&[c], &model);
-        assert_eq!(
-            starts(&model, &got),
-            vec![0x2000, 0x3000]
-        );
+        assert_eq!(starts(&model, &got), vec![0x2000, 0x3000]);
     }
 
     #[test]

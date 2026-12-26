@@ -122,10 +122,15 @@ fn selector_from_pool_hint(
     if let Some(sel) = hint.selector.as_deref().and_then(extract_selector_name) {
         return Some(sel);
     }
-    fallback_value.map(String::as_str).and_then(extract_selector_name)
+    fallback_value
+        .map(String::as_str)
+        .and_then(extract_selector_name)
 }
 
-fn semantic_intent_from_pool_hint(hint: &crate::PoolSemanticHint, selector: &str) -> Option<String> {
+fn semantic_intent_from_pool_hint(
+    hint: &crate::PoolSemanticHint,
+    selector: &str,
+) -> Option<String> {
     let owner = sanitize_semantic_token(hint.owner_class.as_deref()?);
     if owner.is_empty() {
         return None;
@@ -228,7 +233,11 @@ fn dart_library_segment(uri: &str) -> Option<String> {
 fn flutter_library_segment(uri: &str) -> Option<String> {
     let rest = uri.strip_prefix("package:flutter/")?;
     let rest = rest.strip_prefix("src/").unwrap_or(rest);
-    let seg = rest.split('/').next().unwrap_or("").trim_end_matches(".dart");
+    let seg = rest
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(".dart");
     let seg = sanitize_semantic_token(seg).to_ascii_lowercase();
     if seg.is_empty() {
         None

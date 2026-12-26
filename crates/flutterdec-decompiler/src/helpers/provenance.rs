@@ -261,10 +261,7 @@ pub(super) struct CapOmissionFacts {
 /// only exists under an environment variable is one a fixture cannot assert on -
 /// which is how a cap becomes silent again. Only the write to the audit file is
 /// gated; the emitted bytes are identical either way.
-pub(super) fn record_cap_omission(
-    provenance: &mut FunctionProvenance,
-    facts: CapOmissionFacts,
-) {
+pub(super) fn record_cap_omission(provenance: &mut FunctionProvenance, facts: CapOmissionFacts) {
     provenance.omitted_at_insertion += 1;
     provenance.cap_omissions.push(CapOmission {
         loss_site: facts.loss_site,

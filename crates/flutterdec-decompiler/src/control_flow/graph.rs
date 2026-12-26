@@ -12,8 +12,12 @@ struct Listing<'b> {
 
 impl Listing<'_> {
     fn merge_graph(&self, ir: &FunctionIr) -> MergeGraph {
-        let position: HashMap<usize, usize> =
-            self.order.iter().enumerate().map(|(at, id)| (*id, at)).collect();
+        let position: HashMap<usize, usize> = self
+            .order
+            .iter()
+            .enumerate()
+            .map(|(at, id)| (*id, at))
+            .collect();
         let mut merges = BTreeSet::new();
         let mut entered_with: HashMap<usize, &'static [&'static str]> = HashMap::new();
         for id in &self.order {
@@ -116,8 +120,12 @@ impl<'a> FuncEmitter<'a> {
     /// Code merged in from a neighbouring function has handlers too. One belongs
     /// here only when the closest frame push before it is code the entry reaches.
     fn handler_blocks(&self, body: &HashSet<usize>) -> Vec<usize> {
-        let targets: HashSet<usize> =
-            self.ir.blocks.iter().flat_map(|b| b.succs.iter().copied()).collect();
+        let targets: HashSet<usize> = self
+            .ir
+            .blocks
+            .iter()
+            .flat_map(|b| b.succs.iter().copied())
+            .collect();
         let mut own_frame = false;
         let mut handlers = Vec::new();
         for block in &self.ir.blocks {
@@ -148,9 +156,16 @@ impl<'a> FuncEmitter<'a> {
     /// is gone: `N` is the size of the first frame in every handler measured.
     fn handler_state(&self) -> LiftState {
         let mut state = pinned_state();
-        state.reg_values.insert("x0".to_string(), HANDLER_EXCEPTION.to_string());
-        state.reg_values.insert("x1".to_string(), HANDLER_STACK_TRACE.to_string());
-        let mut offsets = StackPointerOffsets { pointer: Some(0), frame: None };
+        state
+            .reg_values
+            .insert("x0".to_string(), HANDLER_EXCEPTION.to_string());
+        state
+            .reg_values
+            .insert("x1".to_string(), HANDLER_STACK_TRACE.to_string());
+        let mut offsets = StackPointerOffsets {
+            pointer: Some(0),
+            frame: None,
+        };
         let frame = self.ir.blocks.first().and_then(|entry| {
             entry.instrs.iter().find_map(|ins| {
                 offsets = Self::stack_pointer_after(offsets, &ins.op, &ins.src);
@@ -210,12 +225,7 @@ impl<'a> FuncEmitter<'a> {
 
     /// List the blocks `entry` and `handlers` reach. `rendered` holds the blocks
     /// a structured body already shows, if there is one.
-    fn list_blocks(
-        &mut self,
-        entry: Option<usize>,
-        handlers: &[usize],
-        rendered: &HashSet<usize>,
-    ) {
+    fn list_blocks(&mut self, entry: Option<usize>, handlers: &[usize], rendered: &HashSet<usize>) {
         let roots: Vec<usize> = entry.into_iter().chain(handlers.iter().copied()).collect();
         let reachable = self.reachable_from(&roots);
         // IR order is address order, so filtering it is the listing order and
@@ -384,8 +394,7 @@ impl<'a> FuncEmitter<'a> {
                         // one is a wrong address, not a missing one.
                         // Withholding the name degrades to `reg15`, which is
                         // honest.
-                        let all_listed =
-                            block_predecessors.iter().all(|p| order.contains(p));
+                        let all_listed = block_predecessors.iter().all(|p| order.contains(p));
                         let mut known = block_predecessors
                             .iter()
                             .filter_map(|p| end_states.get(p))

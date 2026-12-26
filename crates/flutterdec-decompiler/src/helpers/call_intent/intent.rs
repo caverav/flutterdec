@@ -85,8 +85,16 @@ fn infer_dart_stdlib_intent(call_name: &str) -> Option<String> {
     // out. Only an exact library, or a patch file, is a split worth printing.
     let known_lib = matches!(
         lib.as_str(),
-        "core" | "async" | "collection" | "convert" | "io" | "isolate" | "math"
-            | "typed_data" | "ffi" | "developer"
+        "core"
+            | "async"
+            | "collection"
+            | "convert"
+            | "io"
+            | "isolate"
+            | "math"
+            | "typed_data"
+            | "ffi"
+            | "developer"
     ) || lib.contains("_patch_");
     if !known_lib || method.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -99,10 +107,7 @@ fn infer_dart_stdlib_intent(call_name: &str) -> Option<String> {
 }
 
 fn is_probable_dart_owner_token(token: &str) -> bool {
-    token
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_uppercase())
+    token.chars().next().is_some_and(|c| c.is_ascii_uppercase())
 }
 
 fn render_dart_library_display_segment(lib: &str) -> String {
@@ -232,10 +237,7 @@ fn infer_package_intent(call_name: &str) -> Option<String> {
 }
 
 fn is_probable_owner_token(token: &str) -> bool {
-    token
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_uppercase())
+    token.chars().next().is_some_and(|c| c.is_ascii_uppercase())
 }
 
 pub(super) fn readable_call_name_from_intent(

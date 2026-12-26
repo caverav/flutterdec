@@ -12,8 +12,9 @@ Run:
 
 ```bash
 nix flake check
-cargo fmt --all --check
+./scripts/fmt.sh --check
 ./scripts/lint-shell.sh
+./scripts/lint-python.sh
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```

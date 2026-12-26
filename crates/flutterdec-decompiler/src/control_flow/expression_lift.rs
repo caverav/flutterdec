@@ -230,9 +230,7 @@ impl<'a> FuncEmitter<'a> {
         };
         if let Some(extended) = extended {
             return match amount.as_deref() {
-                Some(shift) if shift != "0" => {
-                    simplify_bin_expr(extended, "<<", shift.to_string())
-                }
+                Some(shift) if shift != "0" => simplify_bin_expr(extended, "<<", shift.to_string()),
                 _ => extended,
             };
         }
@@ -312,7 +310,10 @@ impl<'a> FuncEmitter<'a> {
             let off = off + extra_offset;
             frame_slot = base == "x29";
             if frame_slot {
-                self.locals.get(&off).cloned().unwrap_or_else(|| local_name(off))
+                self.locals
+                    .get(&off)
+                    .cloned()
+                    .unwrap_or_else(|| local_name(off))
             } else {
                 let base_expr = self.capped_reg_value(&base).unwrap_or(base);
                 Self::field_expr(&base_expr, off)
@@ -360,9 +361,10 @@ impl<'a> FuncEmitter<'a> {
             .filter(|(_, value)| mentions_place(value, &target))
             .map(|(reg, _)| reg.clone())
             .collect();
-        let stale_cmp = self.state.last_cmp.take_if(|cmp| {
-            mentions_place(&cmp.lhs, &target) || mentions_place(&cmp.rhs, &target)
-        });
+        let stale_cmp = self
+            .state
+            .last_cmp
+            .take_if(|cmp| mentions_place(&cmp.lhs, &target) || mentions_place(&cmp.rhs, &target));
         self.state
             .call_clobbers
             .retain(|_, clobber| !mentions_place(&clobber.value, &target));
@@ -573,7 +575,11 @@ impl<'a> FuncEmitter<'a> {
             }
         }
         self.forget_values_naming(|reg| written.iter().any(|w| w == reg));
-        let site = StoreSite { block, at, also_read: None };
+        let site = StoreSite {
+            block,
+            at,
+            also_read: None,
+        };
         for reg in written {
             self.print_long_value(&reg, site, indent);
         }
@@ -831,7 +837,9 @@ impl<'a> FuncEmitter<'a> {
                         "umulh" => "unsignedHighMultiply",
                         _ => "signedHighMultiply",
                     };
-                    self.state.reg_values.insert(dst, format!("{name}({a}, {b})"));
+                    self.state
+                        .reg_values
+                        .insert(dst, format!("{name}({a}, {b})"));
                 }
             }
             "msub" | "madd" if ops.len() >= 4 => {
@@ -850,9 +858,10 @@ impl<'a> FuncEmitter<'a> {
                     let src = self.operand_expr(&ops[1]);
                     let lsb = self.operand_expr(&ops[2]);
                     let width = self.operand_expr(&ops[3]);
-                    self.state
-                        .reg_values
-                        .insert(dst, format!("unsignedBitFieldInsert({src}, {lsb}, {width})"));
+                    self.state.reg_values.insert(
+                        dst,
+                        format!("unsignedBitFieldInsert({src}, {lsb}, {width})"),
+                    );
                 }
             }
             // Compressed-pointer decompression. These binaries use compressed
@@ -1051,8 +1060,8 @@ impl<'a> FuncEmitter<'a> {
                     let src = self.operand_expr(&ops[1]);
                     let lsb = self.operand_expr(&ops[2]);
                     let width = self.operand_expr(&ops[3]);
-                    let smi_position =
-                        parse_int(&lsb) == Some(1) && matches!(parse_int(&width), Some(31) | Some(63));
+                    let smi_position = parse_int(&lsb) == Some(1)
+                        && matches!(parse_int(&width), Some(31) | Some(63));
                     let value = match (mnemonic.as_str(), smi_position) {
                         ("sbfx", true) => format!("smiUntag({src})"),
                         ("sbfx", false) => format!("signedBitField({src}, {lsb}, {width})"),
@@ -1065,8 +1074,8 @@ impl<'a> FuncEmitter<'a> {
             // Byte and half-word loads read the same field as `ldr`; the width
             // is part of the field's type, not of the address. The `s` forms
             // sign-extend, which changes the value, so they say so.
-            "ldur" | "ldr" | "ldrb" | "ldurb" | "ldrh" | "ldurh" | "ldrsb" | "ldursb"
-            | "ldrsh" | "ldursh" | "ldrsw" | "ldursw"
+            "ldur" | "ldr" | "ldrb" | "ldurb" | "ldrh" | "ldurh" | "ldrsb" | "ldursb" | "ldrsh"
+            | "ldursh" | "ldrsw" | "ldursw"
                 if ops.len() >= 2 =>
             {
                 if let Some(dst) = canonical_reg(&ops[0]) {
@@ -1111,7 +1120,11 @@ impl<'a> FuncEmitter<'a> {
                 self.apply_index_writeback(&ops);
             }
             "stur" | "str" | "strb" | "sturb" | "strh" | "sturh" if ops.len() >= 2 => {
-                let site = StoreSite { block, at, also_read: None };
+                let site = StoreSite {
+                    block,
+                    at,
+                    also_read: None,
+                };
                 self.emit_store(&ops[0], &ops[1], 0, site, indent);
                 self.apply_index_writeback(&ops);
             }
@@ -1127,8 +1140,15 @@ impl<'a> FuncEmitter<'a> {
             "stp" if ops.len() >= 3 => {
                 if !is_frame_record_push(&ops) {
                     let stride = pair_stride(&ops[0]);
-                    let site = StoreSite { block, at, also_read: None };
-                    let first = StoreSite { also_read: Some(&ops[1]), ..site };
+                    let site = StoreSite {
+                        block,
+                        at,
+                        also_read: None,
+                    };
+                    let first = StoreSite {
+                        also_read: Some(&ops[1]),
+                        ..site
+                    };
                     self.emit_store(&ops[0], &ops[2], 0, first, indent);
                     self.emit_store(&ops[1], &ops[2], stride, site, indent);
                 }

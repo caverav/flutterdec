@@ -82,7 +82,11 @@ fn class_matches_manifest_activity(owner_class: &str, activities: &HashSet<Strin
     if owner.is_empty() {
         return false;
     }
-    let tail = owner.rsplit(['.', '$']).next().unwrap_or(owner).to_ascii_lowercase();
+    let tail = owner
+        .rsplit(['.', '$'])
+        .next()
+        .unwrap_or(owner)
+        .to_ascii_lowercase();
     activities.contains(&tail)
 }
 
@@ -142,7 +146,12 @@ fn decode_string_pool_entry(bytes: &[u8], at: usize, utf8: bool) -> Option<Strin
     Some(String::from_utf16_lossy(&out))
 }
 
-fn parse_string_pool_chunk(bytes: &[u8], offset: usize, header_size: usize, size: usize) -> Option<Vec<String>> {
+fn parse_string_pool_chunk(
+    bytes: &[u8],
+    offset: usize,
+    header_size: usize,
+    size: usize,
+) -> Option<Vec<String>> {
     if header_size < 28 || offset + size > bytes.len() {
         return None;
     }
@@ -257,7 +266,9 @@ fn parse_binary_android_manifest(bytes: &[u8]) -> Result<ParsedBinaryManifest, S
         }
 
         if chunk_type == RES_STRING_POOL_TYPE {
-            if let Some(parsed_pool) = parse_string_pool_chunk(bytes, offset, header_size, chunk_size) {
+            if let Some(parsed_pool) =
+                parse_string_pool_chunk(bytes, offset, header_size, chunk_size)
+            {
                 pool = parsed_pool;
             }
         } else if chunk_type == RES_XML_START_ELEMENT_TYPE {
@@ -307,8 +318,7 @@ fn parse_binary_android_manifest(bytes: &[u8]) -> Result<ParsedBinaryManifest, S
                 }
                 "application" => {
                     if let Some(name) = attrs.get("name") {
-                        let fq =
-                            fully_qualify_component_name(parsed.package_name.as_deref(), name);
+                        let fq = fully_qualify_component_name(parsed.package_name.as_deref(), name);
                         if !fq.is_empty() {
                             parsed.application_name = Some(fq);
                         }
@@ -336,7 +346,8 @@ fn parse_binary_android_manifest(bytes: &[u8]) -> Result<ParsedBinaryManifest, S
                     }
                 }
                 "action" => {
-                    if let (Some(activity_ix), Some(filter_ix)) = (parent_activity_ix, parent_filter_ix)
+                    if let (Some(activity_ix), Some(filter_ix)) =
+                        (parent_activity_ix, parent_filter_ix)
                     {
                         if let Some(action) = attrs.get("name") {
                             if let Some(filter) = parsed
@@ -350,7 +361,8 @@ fn parse_binary_android_manifest(bytes: &[u8]) -> Result<ParsedBinaryManifest, S
                     }
                 }
                 "category" => {
-                    if let (Some(activity_ix), Some(filter_ix)) = (parent_activity_ix, parent_filter_ix)
+                    if let (Some(activity_ix), Some(filter_ix)) =
+                        (parent_activity_ix, parent_filter_ix)
                     {
                         if let Some(category) = attrs.get("name") {
                             if let Some(filter) = parsed
@@ -358,13 +370,16 @@ fn parse_binary_android_manifest(bytes: &[u8]) -> Result<ParsedBinaryManifest, S
                                 .get_mut(activity_ix)
                                 .and_then(|a| a.filters.get_mut(filter_ix))
                             {
-                                filter.categories.insert(category.trim().to_ascii_lowercase());
+                                filter
+                                    .categories
+                                    .insert(category.trim().to_ascii_lowercase());
                             }
                         }
                     }
                 }
                 "data" => {
-                    if let (Some(activity_ix), Some(filter_ix)) = (parent_activity_ix, parent_filter_ix)
+                    if let (Some(activity_ix), Some(filter_ix)) =
+                        (parent_activity_ix, parent_filter_ix)
                     {
                         if let Some(filter) = parsed
                             .activities
@@ -451,14 +466,18 @@ fn signals_from_parsed_binary_manifest(parsed: &ParsedBinaryManifest) -> Android
         }
         for filter in &activity.filters {
             let has_main = filter.actions.contains("android.intent.action.main");
-            let has_launcher = filter.categories.contains("android.intent.category.launcher");
+            let has_launcher = filter
+                .categories
+                .contains("android.intent.category.launcher");
             if has_main && has_launcher {
                 has_main_launcher = true;
                 launcher_activities.insert(activity.name.trim().to_string());
             }
 
             let has_view = filter.actions.contains("android.intent.action.view");
-            let has_browsable = filter.categories.contains("android.intent.category.browsable");
+            let has_browsable = filter
+                .categories
+                .contains("android.intent.category.browsable");
             if has_view && has_browsable {
                 has_view_browsable = true;
                 deeplink_activities.insert(activity.name.trim().to_string());
@@ -497,7 +516,10 @@ fn signals_from_parsed_binary_manifest(parsed: &ParsedBinaryManifest) -> Android
     }
 }
 
-fn confidence_for_signals(signals: &AndroidManifestSignals, structured: bool) -> AndroidManifestConfidence {
+fn confidence_for_signals(
+    signals: &AndroidManifestSignals,
+    structured: bool,
+) -> AndroidManifestConfidence {
     AndroidManifestConfidence {
         package_name: if signals.package_name.is_some() {
             if structured {
@@ -560,7 +582,11 @@ fn collect_ascii_strings(bytes: &[u8], min_len: usize, max_items: usize) -> Vec<
     out
 }
 
-fn collect_utf16le_ascii_like_strings(bytes: &[u8], min_len: usize, max_items: usize) -> Vec<String> {
+fn collect_utf16le_ascii_like_strings(
+    bytes: &[u8],
+    min_len: usize,
+    max_items: usize,
+) -> Vec<String> {
     let mut out = Vec::new();
     let mut i = 0usize;
     while i + 1 < bytes.len() {
@@ -686,9 +712,7 @@ fn extract_manifest_attr_value(raw: &str, attr_name: &str) -> Option<String> {
     } else {
         let end = tail
             .find(|c: char| {
-                c.is_ascii_whitespace()
-                    || matches!(c, '/' | '>' | '"' | '\'')
-                    || c == '\0'
+                c.is_ascii_whitespace() || matches!(c, '/' | '>' | '"' | '\'') || c == '\0'
             })
             .unwrap_or(tail.len());
         &tail[..end]
@@ -786,7 +810,10 @@ fn infer_activity_names(strings: &BTreeSet<String>) -> Vec<String> {
     out
 }
 
-fn infer_application_name(strings: &BTreeSet<String>, package_name: Option<&str>) -> Option<String> {
+fn infer_application_name(
+    strings: &BTreeSet<String>,
+    package_name: Option<&str>,
+) -> Option<String> {
     for s in strings {
         let extracted = extract_manifest_attr_value(s, "android:name")
             .or_else(|| extract_manifest_attr_value(s, "name"));
@@ -868,8 +895,8 @@ fn analyze_manifest_bytes(bytes: &[u8]) -> AndroidManifestSignals {
     let has_view_browsable = contains_manifest_token("android.intent.action.view")
         && (contains_manifest_token("android.intent.category.browsable") || has_custom_deeplink);
     let activities = infer_activity_names(&strings);
-    let package_name = infer_package_name(&strings, &activities)
-        .filter(|pkg| !looks_non_app_package(pkg));
+    let package_name =
+        infer_package_name(&strings, &activities).filter(|pkg| !looks_non_app_package(pkg));
     let qualified_activities = activities
         .iter()
         .map(|activity| fully_qualify_component_name(package_name.as_deref(), activity))
@@ -921,7 +948,9 @@ fn read_android_manifest_from_apk_session(apk: &ApkSession) -> Result<Option<Vec
     Ok(None)
 }
 
-pub(super) fn inspect_android_manifest_from_apk_session(apk: &ApkSession) -> AndroidManifestInspection {
+pub(super) fn inspect_android_manifest_from_apk_session(
+    apk: &ApkSession,
+) -> AndroidManifestInspection {
     match read_android_manifest_from_apk_session(apk) {
         Ok(Some(bytes)) => inspect_manifest_bytes(&bytes),
         Ok(None) => AndroidManifestInspection {
@@ -1103,12 +1132,10 @@ mod tests {
         let inspection = inspect_manifest_bytes(manifest_text);
         assert!(inspection.present);
         assert_eq!(inspection.parse_mode, "heuristic_strings");
-        assert!(
-            inspection
-                .parse_error
-                .as_deref()
-                .is_some_and(|v| v.starts_with("binary_axml_parse_failed:"))
-        );
+        assert!(inspection
+            .parse_error
+            .as_deref()
+            .is_some_and(|v| v.starts_with("binary_axml_parse_failed:")));
         assert_eq!(
             inspection.signals.package_name.as_deref(),
             Some("org.localsend.localsend_app")
@@ -1119,13 +1146,11 @@ mod tests {
         );
         assert!(inspection.signals.has_main_launcher);
         assert!(inspection.signals.has_view_browsable);
-        assert!(
-            inspection
-                .signals
-                .activities
-                .iter()
-                .any(|v| v.contains("MainActivity"))
-        );
+        assert!(inspection
+            .signals
+            .activities
+            .iter()
+            .any(|v| v.contains("MainActivity")));
         assert_eq!(
             inspection.signals.launcher_activities,
             vec!["org.localsend.localsend_app.MainActivity".to_string()]

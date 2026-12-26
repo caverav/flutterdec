@@ -56,8 +56,7 @@ fn loads_symbol_target_symbols_and_filters_match_kind() {
     fs::write(&tmp, serde_json::to_vec(&data).expect("json")).expect("write symbol map fixture");
 
     let targets = HashSet::from([0x1000, 0x2000, 0x3000, 0x4000]);
-    let exact_only =
-        load_symbol_target_symbols(&tmp, false, &targets).expect("load exact symbols");
+    let exact_only = load_symbol_target_symbols(&tmp, false, &targets).expect("load exact symbols");
     assert_eq!(exact_only.get(&0x1000).map(String::as_str), Some("ExactFn"));
     assert!(!exact_only.contains_key(&0x2000));
 

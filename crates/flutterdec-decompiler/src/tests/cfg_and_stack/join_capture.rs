@@ -64,7 +64,10 @@ fn emitter_without_merge_variables(ir: &FunctionIr) -> FuncEmitter<'_> {
 }
 
 fn emitted_without_merge_variables(ir: &FunctionIr) -> String {
-    emitter_without_merge_variables(ir).emit_with_provenance().0.source
+    emitter_without_merge_variables(ir)
+        .emit_with_provenance()
+        .0
+        .source
 }
 
 /// The capture state of a structured render, without the surrounding artifact.
@@ -200,14 +203,12 @@ fn renders_non_exhaustive_when_one_predecessor_contributed_nothing_usable() {
 
     let source = emitted_without_merge_variables(&ir);
     assert!(
-        source
-            .contains(&NON_EXHAUSTIVE_JOIN_ANNOTATION.render(&["7", "9"])),
+        source.contains(&NON_EXHAUSTIVE_JOIN_ANNOTATION.render(&["7", "9"])),
         "an uncovered predecessor must render the non-exhaustive literal:\n{}",
         source
     );
     assert!(
-        !source
-            .contains(EXHAUSTIVE_JOIN_ANNOTATION.open()),
+        !source.contains(EXHAUSTIVE_JOIN_ANNOTATION.open()),
         "no exhaustive claim may survive an uncovered predecessor:\n{}",
         source
     );
@@ -316,7 +317,10 @@ fn declines_a_loop_header_that_is_also_a_join() {
 
     let mut emitter = captured(&ir);
     let regions = emitter.regions.as_ref().expect("regions");
-    assert!(regions.is_loop_header(3), "block 3 must be a natural loop header");
+    assert!(
+        regions.is_loop_header(3),
+        "block 3 must be a natural loop header"
+    );
     assert!(regions.is_join(3), "and a join by predecessor count");
 
     emitter.append_join_annotations();
@@ -373,12 +377,24 @@ fn a_join_annotation_does_not_move_onto_an_untracked_return() {
             blk(2, 0x1020, vec![cbz(0x1020, "x2", 0x1040)], vec![3, 4]),
             blk(3, 0x1030, vec![stmt(0x1030, "mov x0, #7")], vec![5]),
             blk(4, 0x1040, vec![stmt(0x1040, "mov x0, #9")], vec![5]),
-            blk(5, 0x1050, vec![stmt(0x1050, "stur x0, [x29, #-0x10]"), ret(0x1054)], Vec::new()),
+            blk(
+                5,
+                0x1050,
+                vec![stmt(0x1050, "stur x0, [x29, #-0x10]"), ret(0x1054)],
+                Vec::new(),
+            ),
         ],
     };
     let out = emitted_without_merge_variables(&ir);
     let annotation = EXHAUSTIVE_JOIN_ANNOTATION.render(&["7", "9"]);
     let annotated: Vec<&str> = out.lines().filter(|l| l.contains(&annotation)).collect();
-    assert_eq!(annotated.len(), 1, "one annotation, on the join's own store:\n{out}");
-    assert!(!annotated[0].trim_start().starts_with("return "), "not on a return:\n{out}");
+    assert_eq!(
+        annotated.len(),
+        1,
+        "one annotation, on the join's own store:\n{out}"
+    );
+    assert!(
+        !annotated[0].trim_start().starts_with("return "),
+        "not on a return:\n{out}"
+    );
 }

@@ -82,20 +82,25 @@ pub fn run_symbol_map(
     let mut agg: std::collections::HashMap<u64, SymbolTargetSummary> =
         std::collections::HashMap::new();
     for c in &callsites {
-        let entry = agg.entry(c.target_va).or_insert_with(|| SymbolTargetSummary {
-            target_va: c.target_va,
-            call_count: 0,
-            match_kind: c.match_kind.as_str().to_string(),
-            symbol_name: c.symbol_name.clone(),
-            symbol_va: c.symbol_va,
-            symbol_offset: c.symbol_offset,
-        });
+        let entry = agg
+            .entry(c.target_va)
+            .or_insert_with(|| SymbolTargetSummary {
+                target_va: c.target_va,
+                call_count: 0,
+                match_kind: c.match_kind.as_str().to_string(),
+                symbol_name: c.symbol_name.clone(),
+                symbol_va: c.symbol_va,
+                symbol_offset: c.symbol_offset,
+            });
         entry.call_count += 1;
     }
 
     let mut target_summaries: Vec<SymbolTargetSummary> = agg.into_values().collect();
-    target_summaries
-        .sort_by(|a, b| b.call_count.cmp(&a.call_count).then(a.target_va.cmp(&b.target_va)));
+    target_summaries.sort_by(|a, b| {
+        b.call_count
+            .cmp(&a.call_count)
+            .then(a.target_va.cmp(&b.target_va))
+    });
 
     fs::create_dir_all(&opt.out_dir)
         .with_context(|| format!("create output directory {}", opt.out_dir.display()))?;
@@ -109,18 +114,18 @@ pub fn run_symbol_map(
         .with_context(|| format!("write {}", targets_path.display()))?;
 
     let local_cache_registration = if let Some(local_cache_root) = &opt.local_cache_root {
-            register_local_symbol_cache(
-                local_cache_root,
-                "arm64",
-                stripped_path,
-                unstripped_path,
-                &targets_path,
-                &report_path,
-                build_id,
-            )?
-        } else {
-            LocalSymbolCacheRegistration::default()
-        };
+        register_local_symbol_cache(
+            local_cache_root,
+            "arm64",
+            stripped_path,
+            unstripped_path,
+            &targets_path,
+            &report_path,
+            build_id,
+        )?
+    } else {
+        LocalSymbolCacheRegistration::default()
+    };
 
     let report = SymbolMapReport {
         stripped_path: stripped_path.display().to_string(),
@@ -163,7 +168,9 @@ fn shared_build_id(symbols: Option<String>, binary: Option<&str>) -> Result<Stri
         (Some(symbols), Some(binary)) => bail!(
             "symbols describe another build: their build id is {symbols}, the binary has {binary}"
         ),
-        (None, _) => bail!("cannot match symbols to the binary: the symbol file has no GNU build id"),
+        (None, _) => {
+            bail!("cannot match symbols to the binary: the symbol file has no GNU build id")
+        }
         (_, None) => bail!("cannot match symbols to the binary: the binary has no GNU build id"),
     }
 }

@@ -12,8 +12,7 @@ const FLUTTER_ENGINE_DESC: &str = "Lio/flutter/embedding/engine/FlutterEngine;";
 const FLUTTER_LOADER_DESC: &str = "Lio/flutter/embedding/engine/loader/FlutterLoader;";
 const FLUTTER_JNI_DESC: &str = "Lio/flutter/embedding/engine/FlutterJNI;";
 const DART_EXECUTOR_DESC: &str = "Lio/flutter/embedding/engine/dart/DartExecutor;";
-const DART_ENTRYPOINT_DESC: &str =
-    "Lio/flutter/embedding/engine/dart/DartExecutor$DartEntrypoint;";
+const DART_ENTRYPOINT_DESC: &str = "Lio/flutter/embedding/engine/dart/DartExecutor$DartEntrypoint;";
 const MAX_STARTUP_PARSE_ERRORS: usize = 20;
 const MAX_RETURN_SUMMARY_PASSES: usize = 16;
 thread_local! {
@@ -324,7 +323,10 @@ fn is_relevant_startup_class(descriptor: &str) -> bool {
     )
 }
 
-fn classify_startup_method(target_class: &str, target_method: &str) -> (&'static str, &'static str) {
+fn classify_startup_method(
+    target_class: &str,
+    target_method: &str,
+) -> (&'static str, &'static str) {
     match (target_class, target_method) {
         (FLUTTER_ACTIVITY_DELEGATE_DESC, "onAttach") => ("delegate_on_attach", "high"),
         (FLUTTER_ENGINE_DESC, "<init>") => ("flutter_engine_ctor", "high"),
@@ -337,7 +339,9 @@ fn classify_startup_method(target_class: &str, target_method: &str) -> (&'static
         (FLUTTER_JNI_DESC, "nativeInit") => ("jni_native_init", "high"),
         (FLUTTER_JNI_DESC, "attachToNative") => ("jni_attach_to_native", "high"),
         (FLUTTER_JNI_DESC, "nativeAttach") => ("jni_native_attach", "high"),
-        (FLUTTER_JNI_DESC, "runBundleAndSnapshotFromLibrary") => ("dart_entrypoint_execute", "high"),
+        (FLUTTER_JNI_DESC, "runBundleAndSnapshotFromLibrary") => {
+            ("dart_entrypoint_execute", "high")
+        }
         (DART_ENTRYPOINT_DESC, "<init>") => ("dart_entrypoint_ctor", "high"),
         (DART_EXECUTOR_DESC, "executeDartEntrypoint") => ("dart_entrypoint_execute", "high"),
         _ => ("embedding_call", "medium"),
@@ -369,7 +373,10 @@ const BOOTSTRAP_CHAIN_STAGE_ORDER: [&str; 7] = [
     "dart_entrypoint_execute",
 ];
 
-fn bootstrap_chain_stage_for_method(target_class: &str, target_method: &str) -> Option<&'static str> {
+fn bootstrap_chain_stage_for_method(
+    target_class: &str,
+    target_method: &str,
+) -> Option<&'static str> {
     match (target_class, target_method) {
         (FLUTTER_ACTIVITY_DELEGATE_DESC, "onAttach") => Some("delegate_on_attach"),
         (FLUTTER_ENGINE_DESC, "<init>") => Some("flutter_engine_ctor"),
@@ -394,7 +401,9 @@ fn startup_owner_kind(class_descriptor: &str) -> &'static str {
     }
 }
 
-fn bootstrap_chain_source_confidence(stages: &std::collections::HashSet<&'static str>) -> &'static str {
+fn bootstrap_chain_source_confidence(
+    stages: &std::collections::HashSet<&'static str>,
+) -> &'static str {
     if stages.contains("dart_entrypoint_execute")
         || stages.contains("jni_attach")
         || stages.len() >= 4
@@ -407,9 +416,7 @@ fn bootstrap_chain_source_confidence(stages: &std::collections::HashSet<&'static
     }
 }
 
-fn ordered_bootstrap_stages(
-    stages: &std::collections::HashSet<&'static str>,
-) -> Vec<String> {
+fn ordered_bootstrap_stages(stages: &std::collections::HashSet<&'static str>) -> Vec<String> {
     BOOTSTRAP_CHAIN_STAGE_ORDER
         .iter()
         .filter(|stage| stages.contains(**stage))
@@ -417,9 +424,7 @@ fn ordered_bootstrap_stages(
         .collect()
 }
 
-fn bootstrap_missing_steps(
-    stages: &std::collections::HashSet<&'static str>,
-) -> Vec<String> {
+fn bootstrap_missing_steps(stages: &std::collections::HashSet<&'static str>) -> Vec<String> {
     BOOTSTRAP_CHAIN_STAGE_ORDER
         .iter()
         .filter(|stage| !stages.contains(**stage))
@@ -533,10 +538,7 @@ fn manifest_component_matches_class(component: &str, class_name: &str) -> bool {
     component_tail.is_some() && component_tail == class_tail
 }
 
-fn first_matching_manifest_component(
-    components: &[String],
-    class_name: &str,
-) -> Option<String> {
+fn first_matching_manifest_component(components: &[String], class_name: &str) -> Option<String> {
     components
         .iter()
         .find(|component| manifest_component_matches_class(component, class_name))
@@ -549,15 +551,10 @@ fn startup_path_anchor_for_method(
     matcher: &StartupManifestMatcher,
     direct_stage: bool,
 ) -> Option<StartupPathAnchor> {
-    if let Some(component_name) =
-        matcher
-            .application_name
-            .as_deref()
-            .and_then(|component| {
-                manifest_component_matches_class(component, &method.class_name)
-                    .then(|| component.to_string())
-            })
-    {
+    if let Some(component_name) = matcher.application_name.as_deref().and_then(|component| {
+        manifest_component_matches_class(component, &method.class_name)
+            .then(|| component.to_string())
+    }) {
         return Some(StartupPathAnchor {
             kind: "manifest_application",
             component_name: Some(component_name),
@@ -595,7 +592,11 @@ fn startup_path_anchor_for_method(
             rank: 3,
         });
     }
-    if has_super_class(&method.class_descriptor, FLUTTER_ACTIVITY_DESC, class_supers) {
+    if has_super_class(
+        &method.class_descriptor,
+        FLUTTER_ACTIVITY_DESC,
+        class_supers,
+    ) {
         return Some(StartupPathAnchor {
             kind: "flutter_activity_subclass",
             component_name: None,
@@ -619,12 +620,19 @@ fn is_startup_entry_method(
     let selector = method.method_name.to_ascii_lowercase();
     if !is_startup_entry_selector(&selector) {
         return direct_stage
-            && has_super_class(&method.class_descriptor, FLUTTER_ACTIVITY_DESC, class_supers);
+            && has_super_class(
+                &method.class_descriptor,
+                FLUTTER_ACTIVITY_DESC,
+                class_supers,
+            );
     }
     match selector.as_str() {
         "oncreate" | "onstart" | "onresume" | "onattach" | "attachbasecontext" => {
-            has_super_class(&method.class_descriptor, FLUTTER_ACTIVITY_DESC, class_supers)
-                || is_application_like_class(&method.class_name)
+            has_super_class(
+                &method.class_descriptor,
+                FLUTTER_ACTIVITY_DESC,
+                class_supers,
+            ) || is_application_like_class(&method.class_name)
                 || direct_stage
         }
         _ => true,
@@ -647,14 +655,19 @@ fn collect_bootstrap_stage_calls(
     let mut seen = std::collections::HashSet::new();
 
     for method in scanned_methods {
-        let Some(stage) = bootstrap_chain_stage_for_method(&method.target_class, &method.target_method)
+        let Some(stage) =
+            bootstrap_chain_stage_for_method(&method.target_class, &method.target_method)
         else {
             continue;
         };
         let key = method_key_from_startup_ref(method);
         let seen_key = format!(
             "{}|{}|{}|{}|{}",
-            key.source_dex, key.class_descriptor, key.method_name, method.target_class, method.target_method
+            key.source_dex,
+            key.class_descriptor,
+            key.method_name,
+            method.target_class,
+            method.target_method
         );
         if !seen.insert(seen_key) {
             continue;
@@ -705,7 +718,8 @@ fn collect_bootstrap_chain_paths(
     let mut reverse_edges: HashMap<ScannedMethodKey, Vec<ScannedMethodKey>> = HashMap::new();
     let mut edge_seen = std::collections::HashSet::new();
     for invoke in app_method_invokes {
-        let Some((target_source_dex, target_class_name)) = class_lookup.get(&invoke.target_class) else {
+        let Some((target_source_dex, target_class_name)) = class_lookup.get(&invoke.target_class)
+        else {
             continue;
         };
         let target_key = ScannedMethodKey::new(
@@ -760,7 +774,8 @@ fn collect_bootstrap_chain_paths(
     const MAX_STARTUP_REVERSE_DEPTH: usize = 6;
 
     for terminal in terminals {
-        let mut queue = std::collections::VecDeque::from([(terminal.clone(), vec![terminal.clone()])]);
+        let mut queue =
+            std::collections::VecDeque::from([(terminal.clone(), vec![terminal.clone()])]);
         let mut visited = std::collections::HashSet::from([terminal.clone()]);
         let mut best_anchor: Option<(StartupPathAnchor, Vec<ScannedMethodKey>)> = None;
         while let Some((current, path)) = queue.pop_front() {
@@ -822,7 +837,11 @@ fn collect_bootstrap_chain_paths(
         let mut call_chain = Vec::new();
         for method in &path_keys {
             let is_activity_entry = method.method_name.eq_ignore_ascii_case("onCreate")
-                && has_super_class(&method.class_descriptor, FLUTTER_ACTIVITY_DESC, class_supers);
+                && has_super_class(
+                    &method.class_descriptor,
+                    FLUTTER_ACTIVITY_DESC,
+                    class_supers,
+                );
             if is_activity_entry {
                 seen_stages.insert("activity_on_create");
             }
@@ -854,8 +873,12 @@ fn collect_bootstrap_chain_paths(
         }
         let stages = ordered_bootstrap_stages(&seen_stages);
         let missing_steps = bootstrap_missing_steps(&seen_stages);
-        let entry = path_keys.first().expect("startup path has at least one method");
-        let terminal = path_keys.last().expect("startup path has at least one method");
+        let entry = path_keys
+            .first()
+            .expect("startup path has at least one method");
+        let terminal = path_keys
+            .last()
+            .expect("startup path has at least one method");
         let dedupe_key = format!(
             "{}|{}|{}|{}|{}|{}",
             entry.source_dex,
@@ -899,7 +922,8 @@ fn collect_bootstrap_chain_paths(
                 }
             })
             .then_with(|| {
-                startup_anchor_sort_rank(&b.anchor_kind).cmp(&startup_anchor_sort_rank(&a.anchor_kind))
+                startup_anchor_sort_rank(&b.anchor_kind)
+                    .cmp(&startup_anchor_sort_rank(&a.anchor_kind))
             })
             .then_with(|| b.stages.len().cmp(&a.stages.len()))
             .then_with(|| b.call_chain.len().cmp(&a.call_chain.len()))
@@ -936,7 +960,8 @@ fn build_bootstrap_chain_evidence(
     let stage_calls = collect_bootstrap_stage_calls(scanned_methods);
 
     for method in scanned_methods {
-        let Some(stage) = bootstrap_chain_stage_for_method(&method.target_class, &method.target_method)
+        let Some(stage) =
+            bootstrap_chain_stage_for_method(&method.target_class, &method.target_method)
         else {
             continue;
         };
@@ -944,17 +969,23 @@ fn build_bootstrap_chain_evidence(
             "{}|{}|{}",
             method.source_dex, method.class_descriptor, method.method_name
         );
-        let builder = sources.entry(key).or_insert_with(|| BootstrapChainSourceBuilder {
-            source_dex: method.source_dex.clone(),
-            class_descriptor: method.class_descriptor.clone(),
-            class_name: method.class_name.clone(),
-            method_name: method.method_name.clone(),
-            owner_kind: startup_owner_kind(&method.class_descriptor).to_string(),
-            stages: Vec::new(),
-            seen: std::collections::HashSet::new(),
-        });
+        let builder = sources
+            .entry(key)
+            .or_insert_with(|| BootstrapChainSourceBuilder {
+                source_dex: method.source_dex.clone(),
+                class_descriptor: method.class_descriptor.clone(),
+                class_name: method.class_name.clone(),
+                method_name: method.method_name.clone(),
+                owner_kind: startup_owner_kind(&method.class_descriptor).to_string(),
+                stages: Vec::new(),
+                seen: std::collections::HashSet::new(),
+            });
         if method.method_name.eq_ignore_ascii_case("onCreate")
-            && has_super_class(&method.class_descriptor, FLUTTER_ACTIVITY_DESC, class_supers)
+            && has_super_class(
+                &method.class_descriptor,
+                FLUTTER_ACTIVITY_DESC,
+                class_supers,
+            )
         {
             builder.push_stage("activity_on_create");
         }
@@ -1247,13 +1278,9 @@ fn scan_method_return_summary<B: AsRef<[u8]>>(
                         }
                     }
                     Instruction::NewInstance(dst, ty) => {
-                        if dex
-                            .get_type(TypeId::from(u32::from(*ty)))
-                            .ok()
-                            .is_some_and(|resolved_type| {
-                                resolved_type.type_descriptor() == DART_ENTRYPOINT_DESC
-                            })
-                        {
+                        if dex.get_type(TypeId::from(u32::from(*ty))).ok().is_some_and(
+                            |resolved_type| resolved_type.type_descriptor() == DART_ENTRYPOINT_DESC,
+                        ) {
                             tracked.insert(
                                 u16::from(*dst),
                                 TrackedRegisterValue::DartEntrypoint(
@@ -1286,10 +1313,13 @@ fn scan_method_return_summary<B: AsRef<[u8]>>(
                 let Some(method_id) = instruction_method_id(&instruction) else {
                     continue;
                 };
-                let Ok(method_item) = dex.get_method_item(MethodId::from(u64::from(method_id))) else {
+                let Ok(method_item) = dex.get_method_item(MethodId::from(u64::from(method_id)))
+                else {
                     continue;
                 };
-                let Ok(target_type) = dex.get_type(TypeId::from(u32::from(method_item.class_idx()))) else {
+                let Ok(target_type) =
+                    dex.get_type(TypeId::from(u32::from(method_item.class_idx())))
+                else {
                     continue;
                 };
                 let target_class = target_type.type_descriptor().to_string();
@@ -1312,8 +1342,11 @@ fn scan_method_return_summary<B: AsRef<[u8]>>(
                     if app_class_descriptors.contains(&target_class)
                         && !matches!(target_method.as_str(), "<init>" | "<clinit>")
                     {
-                        let key =
-                            method_summary_key_for_target(source_dex, &target_class, &target_method);
+                        let key = method_summary_key_for_target(
+                            source_dex,
+                            &target_class,
+                            &target_method,
+                        );
                         if key != *method {
                             last_app_invoke = Some(key);
                         }
@@ -1354,7 +1387,10 @@ fn collect_method_return_summaries<B: AsRef<[u8]>>(
             }
             method_keys.push((
                 ScannedMethodKey::new(source_dex, &class_descriptor, &class_name, method.name()),
-                method.code().map(|code| code.insns().to_vec()).unwrap_or_default(),
+                method
+                    .code()
+                    .map(|code| code.insns().to_vec())
+                    .unwrap_or_default(),
             ));
         }
     }
@@ -1479,27 +1515,29 @@ fn decode_method_refs<B: AsRef<[u8]>>(
                             ),
                         ),
                     },
-                    Instruction::NewInstance(dst, ty) => match dex.get_type(TypeId::from(u32::from(*ty))) {
-                        Ok(resolved_type) => {
-                            if resolved_type.type_descriptor() == DART_ENTRYPOINT_DESC {
-                                tracked.insert(
-                                    u16::from(*dst),
-                                    TrackedRegisterValue::DartEntrypoint(
-                                        TrackedDartEntrypointValue::default(),
-                                    ),
-                                );
-                            } else {
-                                tracked.remove(&u16::from(*dst));
+                    Instruction::NewInstance(dst, ty) => {
+                        match dex.get_type(TypeId::from(u32::from(*ty))) {
+                            Ok(resolved_type) => {
+                                if resolved_type.type_descriptor() == DART_ENTRYPOINT_DESC {
+                                    tracked.insert(
+                                        u16::from(*dst),
+                                        TrackedRegisterValue::DartEntrypoint(
+                                            TrackedDartEntrypointValue::default(),
+                                        ),
+                                    );
+                                } else {
+                                    tracked.remove(&u16::from(*dst));
+                                }
                             }
-                        }
-                        Err(err) => push_parse_error(
-                            parse_errors,
-                            format!(
-                                "{}:{} -> resolve new-instance type {}: {}",
-                                method.class_name, method.method_name, ty, err
+                            Err(err) => push_parse_error(
+                                parse_errors,
+                                format!(
+                                    "{}:{} -> resolve new-instance type {}: {}",
+                                    method.class_name, method.method_name, ty, err
+                                ),
                             ),
-                        ),
-                    },
+                        }
+                    }
                     Instruction::SGetObject(dst, _) => {
                         tracked.remove(&u16::from(*dst));
                     }
@@ -1522,19 +1560,20 @@ fn decode_method_refs<B: AsRef<[u8]>>(
                         continue;
                     }
                 };
-                let target_class = match dex.get_type(TypeId::from(u32::from(method_item.class_idx()))) {
-                    Ok(ty) => ty.type_descriptor().to_string(),
-                    Err(err) => {
-                        push_parse_error(
-                            parse_errors,
-                            format!(
-                                "{}:{} -> resolve target class for method id {}: {}",
-                                method.class_name, method.method_name, method_id, err
-                            ),
-                        );
-                        continue;
-                    }
-                };
+                let target_class =
+                    match dex.get_type(TypeId::from(u32::from(method_item.class_idx()))) {
+                        Ok(ty) => ty.type_descriptor().to_string(),
+                        Err(err) => {
+                            push_parse_error(
+                                parse_errors,
+                                format!(
+                                    "{}:{} -> resolve target class for method id {}: {}",
+                                    method.class_name, method.method_name, method_id, err
+                                ),
+                            );
+                            continue;
+                        }
+                    };
                 let target_method = match dex.get_string(method_item.name_idx()) {
                     Ok(name) => name.to_string(),
                     Err(err) => {
@@ -1555,8 +1594,11 @@ fn decode_method_refs<B: AsRef<[u8]>>(
                         target_method: target_method.clone(),
                     });
                     if target_method != "<init>" {
-                        let key =
-                            method_summary_key_for_target(source_dex, &target_class, &target_method);
+                        let key = method_summary_key_for_target(
+                            source_dex,
+                            &target_class,
+                            &target_method,
+                        );
                         if key != source_key {
                             last_invoke_result = method_return_summaries.get(&key).cloned();
                         }
@@ -1566,9 +1608,8 @@ fn decode_method_refs<B: AsRef<[u8]>>(
                     target_class == DART_ENTRYPOINT_DESC && target_method == "<init>";
                 let is_execute_dart_entrypoint =
                     target_class == DART_EXECUTOR_DESC && target_method == "executeDartEntrypoint";
-                let is_flutterjni_entrypoint =
-                    target_class == FLUTTER_JNI_DESC
-                        && target_method == "runBundleAndSnapshotFromLibrary";
+                let is_flutterjni_entrypoint = target_class == FLUTTER_JNI_DESC
+                    && target_method == "runBundleAndSnapshotFromLibrary";
                 if !is_relevant_startup_class(&target_class) {
                     continue;
                 }
@@ -1606,10 +1647,14 @@ fn decode_method_refs<B: AsRef<[u8]>>(
                             }
                         }
                     } else if is_execute_dart_entrypoint {
-                        if let Some(value) = args.iter().skip(1).find_map(|reg| match tracked.get(reg) {
-                            Some(TrackedRegisterValue::DartEntrypoint(value)) => Some(value.clone()),
-                            _ => None,
-                        }) {
+                        if let Some(value) =
+                            args.iter().skip(1).find_map(|reg| match tracked.get(reg) {
+                                Some(TrackedRegisterValue::DartEntrypoint(value)) => {
+                                    Some(value.clone())
+                                }
+                                _ => None,
+                            })
+                        {
                             push_scanned_dart_entrypoint(
                                 &mut dart_entrypoints,
                                 &method.source_dex,
@@ -1677,7 +1722,9 @@ fn decode_method_refs<B: AsRef<[u8]>>(
     (out, dart_entrypoints, app_method_invokes)
 }
 
-fn decode_one_silently(remaining: &mut &[u16]) -> std::thread::Result<Result<Instruction, decode::Error>> {
+fn decode_one_silently(
+    remaining: &mut &[u16],
+) -> std::thread::Result<Result<Instruction, decode::Error>> {
     static QUIET_HOOK: std::sync::Once = std::sync::Once::new();
     QUIET_HOOK.call_once(|| {
         let report = std::panic::take_hook();
@@ -1715,7 +1762,14 @@ fn scan_dex_bytes(source_dex: &str, bytes: Vec<u8>) -> Result<StartupScanResult>
             .super_class()
             .map(|id| dex.get_type(id))
             .transpose()
-            .map_err(|err| anyhow!("resolve super class for {} in {}: {}", class_name, source_dex, err))?
+            .map_err(|err| {
+                anyhow!(
+                    "resolve super class for {} in {}: {}",
+                    class_name,
+                    source_dex,
+                    err
+                )
+            })?
             .map(|ty| ty.type_descriptor().to_string());
         classes.push(ScannedStartupClass {
             source_dex: source_dex.to_string(),
@@ -1810,7 +1864,10 @@ fn finalize_android_startup_evidence(
         scanned_entrypoints.extend(result.dart_entrypoints);
     }
     for class in &scanned_classes {
-        class_supers.insert(class.class_descriptor.clone(), class.super_descriptor.clone());
+        class_supers.insert(
+            class.class_descriptor.clone(),
+            class.super_descriptor.clone(),
+        );
     }
     let bootstrap_chain = build_bootstrap_chain_evidence(
         &class_supers,
@@ -1823,7 +1880,11 @@ fn finalize_android_startup_evidence(
     let mut flutter_activity_classes = Vec::new();
     let mut class_seen = std::collections::HashSet::new();
     for class in &scanned_classes {
-        if !has_super_class(&class.class_descriptor, FLUTTER_ACTIVITY_DESC, &class_supers) {
+        if !has_super_class(
+            &class.class_descriptor,
+            FLUTTER_ACTIVITY_DESC,
+            &class_supers,
+        ) {
             continue;
         }
         let key = format!("{}|{}", class.source_dex, class.class_descriptor);
@@ -1895,7 +1956,8 @@ fn finalize_android_startup_evidence(
     }
 
     for method in &scanned_methods {
-        let (category, confidence) = classify_startup_method(&method.target_class, &method.target_method);
+        let (category, confidence) =
+            classify_startup_method(&method.target_class, &method.target_method);
         let key = format!(
             "{}|{}|{}|{}|{}|{}",
             method.source_dex,
@@ -1925,7 +1987,10 @@ fn finalize_android_startup_evidence(
         ) {
             let method_key = format!(
                 "{}|{}|{}|{}",
-                method.source_dex, method.class_descriptor, method.method_name, method.target_method
+                method.source_dex,
+                method.class_descriptor,
+                method.method_name,
+                method.target_method
             );
             if entrypoint_method_seen.insert(method_key) {
                 dart_entrypoints.push(DartEntrypointEvidence {
@@ -2047,10 +2112,7 @@ pub(crate) fn analyze_android_startup_with_manifest_from_apk_session(
             .and_then(|bytes| scan_dex_bytes(dex_file, bytes))
         {
             Ok(result) => results.push(result),
-            Err(err) => push_parse_error(
-                &mut parse_errors,
-                format!("{}: {}", dex_file, err),
-            ),
+            Err(err) => push_parse_error(&mut parse_errors, format!("{}: {}", dex_file, err)),
         }
     }
 
@@ -2275,17 +2337,17 @@ mod apk_startup_tests {
     use super::{
         analyze_android_startup, classify_startup_method, collect_apk_startup_bootflow_hints,
         finalize_android_startup_evidence, has_super_class, is_classes_dex_entry,
-        AndroidStartupEvidence, ScannedAppMethodInvoke, ScannedDartEntrypoint, ScannedMethodDef,
-        ScannedMethodKey, ScannedStartupClass, ScannedStartupMethodRef, StartupManifestContext,
-        StartupScanResult, DART_ENTRYPOINT_DESC, DART_EXECUTOR_DESC, FLUTTER_ACTIVITY_DESC,
-        FLUTTER_ENGINE_DESC, FLUTTER_JNI_DESC, FLUTTER_LOADER_DESC, MethodReturnScan,
-        MethodReturnSummaries, TrackedRegisterValue,
+        AndroidStartupEvidence, MethodReturnScan, MethodReturnSummaries, ScannedAppMethodInvoke,
+        ScannedDartEntrypoint, ScannedMethodDef, ScannedMethodKey, ScannedStartupClass,
+        ScannedStartupMethodRef, StartupManifestContext, StartupScanResult, TrackedRegisterValue,
+        DART_ENTRYPOINT_DESC, DART_EXECUTOR_DESC, FLUTTER_ACTIVITY_DESC, FLUTTER_ENGINE_DESC,
+        FLUTTER_JNI_DESC, FLUTTER_LOADER_DESC,
     };
     use flutterdec_adapter::model::{
-        Capabilities, CapabilityLevel, Class, ClassId, Code, CodeEntryPoint, CodeEntryPointKind, CodeId, CodeRange, CompatibilityBinding, Function,
-        FunctionId, InputRegion, InputRegionName, Library, LibraryId, Name, ObjectPool,
-        ObservedInput, PoolIndexSpace, Producer, ProducerTrust, ProgramModel, Provenance,
-        MODEL_VERSION,
+        Capabilities, CapabilityLevel, Class, ClassId, Code, CodeEntryPoint, CodeEntryPointKind,
+        CodeId, CodeRange, CompatibilityBinding, Function, FunctionId, InputRegion,
+        InputRegionName, Library, LibraryId, Name, ObjectPool, ObservedInput, PoolIndexSpace,
+        Producer, ProducerTrust, ProgramModel, Provenance, MODEL_VERSION,
     };
     use flutterdec_adapter::primitives::Sha256Digest;
     use flutterdec_disasm_arm64::{HintKind, HintOrigin, HintProvenance, ProgramHints};
@@ -2319,7 +2381,10 @@ mod apk_startup_tests {
             "Lcom/example/BaseActivity;".to_string(),
             Some(FLUTTER_ACTIVITY_DESC.to_string()),
         );
-        supers.insert(FLUTTER_ACTIVITY_DESC.to_string(), Some("Landroid/app/Activity;".to_string()));
+        supers.insert(
+            FLUTTER_ACTIVITY_DESC.to_string(),
+            Some("Landroid/app/Activity;".to_string()),
+        );
         assert!(has_super_class(
             "Lcom/example/MainActivity;",
             FLUTTER_ACTIVITY_DESC,
@@ -2392,8 +2457,7 @@ mod apk_startup_tests {
                     method_name: "onCreate".to_string(),
                     target_class: DART_ENTRYPOINT_DESC.to_string(),
                     target_class_name:
-                        "io.flutter.embedding.engine.dart.DartExecutor$DartEntrypoint"
-                            .to_string(),
+                        "io.flutter.embedding.engine.dart.DartExecutor$DartEntrypoint".to_string(),
                     target_method: "<init>".to_string(),
                 },
                 ScannedStartupMethodRef {
@@ -2402,8 +2466,7 @@ mod apk_startup_tests {
                     class_name: "com.example.MainActivity".to_string(),
                     method_name: "configureFlutterEngine".to_string(),
                     target_class: DART_EXECUTOR_DESC.to_string(),
-                    target_class_name: "io.flutter.embedding.engine.dart.DartExecutor"
-                        .to_string(),
+                    target_class_name: "io.flutter.embedding.engine.dart.DartExecutor".to_string(),
                     target_method: "executeDartEntrypoint".to_string(),
                 },
             ],
@@ -2599,9 +2662,19 @@ mod apk_startup_tests {
                     code_id: CodeId(4),
                 },
             ],
-            codes: vec![
-                (1, 0x1000), (2, 0x1004), (3, 0x1008), (4, 0x100c)
-            ].into_iter().map(|(id, va)| Code { id: CodeId(id), range: CodeRange { start_va: va, size: 4 }, code_section_va: 0x1000, provenance: Provenance::Exact, entry_points: vec![CodeEntryPoint::new(va, CodeEntryPointKind::Entry)] }).collect(),
+            codes: vec![(1, 0x1000), (2, 0x1004), (3, 0x1008), (4, 0x100c)]
+                .into_iter()
+                .map(|(id, va)| Code {
+                    id: CodeId(id),
+                    range: CodeRange {
+                        start_va: va,
+                        size: 4,
+                    },
+                    code_section_va: 0x1000,
+                    provenance: Provenance::Exact,
+                    entry_points: vec![CodeEntryPoint::new(va, CodeEntryPointKind::Entry)],
+                })
+                .collect(),
             object_pool: ObjectPool {
                 index_space: PoolIndexSpace::Ordinal,
                 geometry: None,
@@ -2737,7 +2810,10 @@ mod apk_startup_tests {
         let before = model.clone();
         let mut hints = ProgramHints::new();
         let inserted = collect_apk_startup_bootflow_hints(&model, &startup, &mut hints);
-        assert!(inserted >= 5, "expected at least five hints, got {inserted}");
+        assert!(
+            inserted >= 5,
+            "expected at least five hints, got {inserted}"
+        );
 
         // The whole point of the hint record: the model is untouched, so the
         // authoritative collections and the pool index space are exactly what
@@ -2767,7 +2843,10 @@ mod apk_startup_tests {
     fn a_return_scan_goes_stale_when_a_summary_it_read_moves() {
         let callee = ScannedMethodKey::new("classes.dex", "La/B;", "a.B", "route");
         let route = TrackedRegisterValue::StringLiteral("/home".to_string());
-        let read_nothing = MethodReturnScan { summary: None, lookups: Vec::new() };
+        let read_nothing = MethodReturnScan {
+            summary: None,
+            lookups: Vec::new(),
+        };
         let read_absent = MethodReturnScan {
             summary: None,
             lookups: vec![(callee.clone(), None)],

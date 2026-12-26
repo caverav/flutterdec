@@ -324,7 +324,10 @@ mod tests {
             out[1].owner_class.is_none(),
             "nor the declared owner class, which would be a wrong class for it"
         );
-        assert_ne!(out[0].function_id, out[1].function_id, "ids must stay unique");
+        assert_ne!(
+            out[0].function_id, out[1].function_id,
+            "ids must stay unique"
+        );
     }
 
     /// A frame push the record's own code branches to is intra-function control
@@ -439,7 +442,11 @@ mod tests {
             let mut record = two_functions();
             record.instructions[3] = ins(0x100c, mnemonic, op_str);
             let (out, stats) = split_inflated_records(vec![record]);
-            assert_eq!(out.len(), 1, "`{mnemonic} {op_str}` must not split: {out:?}");
+            assert_eq!(
+                out.len(),
+                1,
+                "`{mnemonic} {op_str}` must not split: {out:?}"
+            );
             assert_eq!(stats.functions_recovered, 0, "`{mnemonic} {op_str}`");
         }
     }

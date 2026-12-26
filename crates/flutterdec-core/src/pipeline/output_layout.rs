@@ -157,7 +157,10 @@ fn select_root_package(
     }
     for hint in hints.iter() {
         if matches!(hint.kind, HintKind::EntryPoint | HintKind::BootMain) {
-            if let Some(package) = hint.library_uri.as_deref().and_then(package_from_library_uri)
+            if let Some(package) = hint
+                .library_uri
+                .as_deref()
+                .and_then(package_from_library_uri)
             {
                 return (Some(package.to_string()), "entrypoint");
             }
@@ -173,11 +176,7 @@ fn select_root_package(
 }
 
 fn is_windows_reserved(name: &str) -> bool {
-    let base = name
-        .split('.')
-        .next()
-        .unwrap_or(name)
-        .to_ascii_uppercase();
+    let base = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
     if matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CLOCK$") {
         return true;
     }
@@ -514,8 +513,7 @@ fn plan_layout(
     let mut candidates = Vec::with_capacity(functions.len());
     for (index, function) in functions.iter().enumerate() {
         let stem = stem_for(function);
-        let (stem, truncated) =
-            sanitize_file_stem(&stem, &format!("__{}", function.function_id));
+        let (stem, truncated) = sanitize_file_stem(&stem, &format!("__{}", function.function_id));
         let mut path = format!("{}{stem}.dart", directories[index]);
         let mut collision = directory_collisions[index] || truncated;
         if path.len() > MAX_RELATIVE_PATH_BYTES {
@@ -661,9 +659,7 @@ fn build_layout_functions(
         model
             .functions
             .iter()
-            .filter(|function| {
-                function.owner.is_none() && function.name_text() == Some("main")
-            })
+            .filter(|function| function.owner.is_none() && function.name_text() == Some("main"))
             .filter_map(|function| model.code(function.code_id).map(|code| code.range.start_va))
             .min()
     });
@@ -840,10 +836,7 @@ fn write_relative(root: &Path, relative: &str, bytes: &[u8]) -> Result<()> {
 /// Items must not share an output path, which `plan_layout` guarantees by keeping
 /// entry paths unique ignoring case. Chunks are joined in order, so the error
 /// returned is the one for the earliest failing item.
-fn write_in_parallel<T: Sync>(
-    items: &[T],
-    write: impl Fn(&T) -> Result<()> + Sync,
-) -> Result<()> {
+fn write_in_parallel<T: Sync>(items: &[T], write: impl Fn(&T) -> Result<()> + Sync) -> Result<()> {
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
     let chunk_size = items.len().div_ceil(workers).max(1);
     let write_chunk = |chunk: &[T]| chunk.iter().try_for_each(&write);
@@ -1000,8 +993,10 @@ fn write_project_layout(
         .iter()
         .map(|function| (function.function_id, function))
         .collect();
-    let ir_by_id: HashMap<u64, &FunctionIr> =
-        ir.iter().map(|function| (function.function_id, function)).collect();
+    let ir_by_id: HashMap<u64, &FunctionIr> = ir
+        .iter()
+        .map(|function| (function.function_id, function))
+        .collect();
 
     let new_paths: HashSet<String> = plan
         .entries
@@ -1018,7 +1013,11 @@ fn write_project_layout(
                 entry.function_id
             )
         })?;
-        write_relative(out_dir, &entry.path, terminated(&artifact.source).as_bytes())?;
+        write_relative(
+            out_dir,
+            &entry.path,
+            terminated(&artifact.source).as_bytes(),
+        )?;
 
         if emit_asm {
             if let Some(function) = disasm_by_id.get(&entry.function_id) {
@@ -1261,8 +1260,10 @@ fn write_library_layout(
         .iter()
         .map(|function| (function.function_id, function))
         .collect();
-    let ir_by_id: HashMap<u64, &FunctionIr> =
-        ir.iter().map(|function| (function.function_id, function)).collect();
+    let ir_by_id: HashMap<u64, &FunctionIr> = ir
+        .iter()
+        .map(|function| (function.function_id, function))
+        .collect();
 
     let mut entries = plan.entries.clone();
     let mut groups_by_uri: BTreeMap<String, Vec<usize>> = BTreeMap::new();
@@ -1417,7 +1418,11 @@ fn write_library_layout(
                 entry.function_id
             )
         })?;
-        write_relative(out_dir, &entry.path, terminated(&artifact.source).as_bytes())
+        write_relative(
+            out_dir,
+            &entry.path,
+            terminated(&artifact.source).as_bytes(),
+        )
     })?;
 
     if emit_asm || emit_ir {
@@ -1486,7 +1491,6 @@ fn write_library_layout(
         path_collisions: collisions,
     })
 }
-
 
 #[cfg(test)]
 mod output_layout_tests {
@@ -1571,7 +1575,10 @@ mod output_layout_tests {
     #[test]
     fn maps_package_dart_and_missing_libraries_to_roots() {
         assert_eq!(
-            directory_for_uri(Some("package:localsend_app/main.dart"), Some("localsend_app")),
+            directory_for_uri(
+                Some("package:localsend_app/main.dart"),
+                Some("localsend_app")
+            ),
             ("lib/main/".to_string(), Placement::Model)
         );
         assert_eq!(
@@ -1728,7 +1735,13 @@ mod output_layout_tests {
                 Some("_LanguagePageState@1258286367"),
                 Some("package:app/pages/language_page.dart"),
             ),
-            layout_function(3, 0x10, "build", Some("HomePage"), Some("package:app/pages/home.dart")),
+            layout_function(
+                3,
+                0x10,
+                "build",
+                Some("HomePage"),
+                Some("package:app/pages/home.dart"),
+            ),
         ];
         let plan = plan_layout(&functions, Some("app"), "flag");
         assert_eq!(
@@ -1785,7 +1798,13 @@ mod output_layout_tests {
         let directory = tempfile::tempdir().expect("temp dir");
         let out = directory.path();
         let functions = vec![
-            layout_function(1, 0x10, "build", Some("HomePage"), Some("package:app/main.dart")),
+            layout_function(
+                1,
+                0x10,
+                "build",
+                Some("HomePage"),
+                Some("package:app/main.dart"),
+            ),
             layout_function(
                 2,
                 0x20,
@@ -1811,12 +1830,14 @@ mod output_layout_tests {
             pool_value_hints: &HashMap::new(),
             pool_semantic_hints: &HashMap::new(),
         };
-        let summary = write_project_layout(out, &plan, &pseudo, &[], &[], options)
-            .expect("write layout");
+        let summary =
+            write_project_layout(out, &plan, &pseudo, &[], &[], options).expect("write layout");
         assert_eq!(summary.source_files, 3);
         assert_eq!(summary.unattributed, 1);
         assert!(out.join("lib/main/HomePage.build.dart").is_file());
-        assert!(out.join("lib/provider/network/send_provider/SendNotifier.startSession.dart").is_file());
+        assert!(out
+            .join("lib/provider/network/send_provider/SendNotifier.startSession.dart")
+            .is_file());
         assert!(out.join("unattributed/fn_0x1234.dart").is_file());
         let index: serde_json::Value =
             serde_json::from_slice(&fs::read(out.join("index.json")).unwrap()).unwrap();
@@ -1840,8 +1861,7 @@ mod output_layout_tests {
             pool_value_hints: &HashMap::new(),
             pool_semantic_hints: &HashMap::new(),
         };
-        write_project_layout(out, &plan, &pseudo[..1], &[], &[], options)
-            .expect("rewrite layout");
+        write_project_layout(out, &plan, &pseudo[..1], &[], &[], options).expect("rewrite layout");
         assert!(!out
             .join("lib/provider/network/send_provider/SendNotifier.startSession.dart")
             .exists());
@@ -1895,18 +1915,13 @@ mod output_layout_tests {
             pool_value_hints: &HashMap::new(),
             pool_semantic_hints: &HashMap::new(),
         };
-        write_project_layout(
-            out,
-            &library_plan,
-            &pseudo,
-            &disasm,
-            &[],
-            library_options,
-        )
-        .expect("write library layout");
+        write_project_layout(out, &library_plan, &pseudo, &disasm, &[], library_options)
+            .expect("write library layout");
         assert!(!out.join("lib/main/HomePage.build.dart").exists());
         assert!(out.join("lib/main.dart").is_file());
-        assert!(out.join("artifacts/asm/lib/main/HomePage.build.s").is_file());
+        assert!(out
+            .join("artifacts/asm/lib/main/HomePage.build.s")
+            .is_file());
     }
 
     #[test]
@@ -1927,7 +1942,11 @@ mod output_layout_tests {
             owner_class: None,
             entry_va: 0x10,
             size: 12,
-            instructions: vec![load(0x10, "pool[3]"), load(0x14, "pool[4]"), load(0x18, "pool[5]")],
+            instructions: vec![
+                load(0x10, "pool[3]"),
+                load(0x14, "pool[4]"),
+                load(0x18, "pool[5]"),
+            ],
         }];
         let immediate = PoolSemanticHint {
             immediate: Some("7".to_string()),
@@ -1962,8 +1981,20 @@ mod output_layout_tests {
     #[test]
     fn one_function_reads_back_from_either_layout_and_not_from_an_edited_file() {
         let functions = vec![
-            layout_function(1, 0x10, "build", Some("HomePage"), Some("package:app/main.dart")),
-            layout_function(2, 0x20, "close", Some("HomePage"), Some("package:app/main.dart")),
+            layout_function(
+                1,
+                0x10,
+                "build",
+                Some("HomePage"),
+                Some("package:app/main.dart"),
+            ),
+            layout_function(
+                2,
+                0x20,
+                "close",
+                Some("HomePage"),
+                Some("package:app/main.dart"),
+            ),
             layout_function(3, 0x30, "fn_0x30", None, None),
         ];
         let plan = plan_layout(&functions, Some("app"), "flag");
@@ -2005,13 +2036,16 @@ mod output_layout_tests {
                 format!("dynamic {close}() {{\n  return 1;\n}}\n")
             );
             assert_eq!(source(3).expect("fn"), "dynamic fn_0x30() {}\n");
-            let build_entry = output.function(FunctionTarget::FunctionId(1)).expect("build");
+            let build_entry = output
+                .function(FunctionTarget::FunctionId(1))
+                .expect("build");
             assert_eq!(build_entry.name_provenance, Some(Provenance::Exact));
 
             if layout == OutputLayout::Library {
                 let library = directory.path().join("lib/main.dart");
                 let text = fs::read_to_string(&library).expect("library");
-                fs::write(&library, format!("// a note\n// another\n{text}")).expect("edit library");
+                fs::write(&library, format!("// a note\n// another\n{text}"))
+                    .expect("edit library");
                 let error = source(1).expect_err("the span points at other lines now");
                 assert_eq!(error_category(&error), "output_source_mismatch");
                 fs::write(&library, "").expect("empty library");
@@ -2026,7 +2060,13 @@ mod output_layout_tests {
         let directory = tempfile::tempdir().expect("temp dir");
         let out = directory.path();
         let functions = vec![
-            layout_function(1, 0x10, "build", Some("HomePage"), Some("package:app/main.dart")),
+            layout_function(
+                1,
+                0x10,
+                "build",
+                Some("HomePage"),
+                Some("package:app/main.dart"),
+            ),
             layout_function(
                 2,
                 0x20,

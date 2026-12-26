@@ -12,10 +12,10 @@ impl<'a> FuncEmitter<'a> {
 
         let mut counts: HashMap<String, usize> = HashMap::new();
         for line in &self.lines {
-                    for slot in Self::stack_slot_refs(crate::code_before_annotation(line)) {
-                        *counts.entry(slot).or_insert(0) += 1;
-                    }
-                }
+            for slot in Self::stack_slot_refs(crate::code_before_annotation(line)) {
+                *counts.entry(slot).or_insert(0) += 1;
+            }
+        }
 
         let mut candidates: Vec<String> = counts
             .into_iter()
@@ -78,10 +78,10 @@ impl<'a> FuncEmitter<'a> {
 
         let mut counts: HashMap<String, usize> = HashMap::new();
         for line in &self.lines {
-                    for lit in Self::pool_mapped_literals(crate::code_before_annotation(line)) {
-                        *counts.entry(lit).or_insert(0) += 1;
-                    }
-                }
+            for lit in Self::pool_mapped_literals(crate::code_before_annotation(line)) {
+                *counts.entry(lit).or_insert(0) += 1;
+            }
+        }
 
         let mut candidates: Vec<String> = counts
             .into_iter()
@@ -146,14 +146,14 @@ impl<'a> FuncEmitter<'a> {
         let mul = format!("sp[{slot}] *=");
         let div = format!("sp[{slot}] /=");
         lines.iter().any(|line| {
-                    let line = crate::code_before_annotation(line);
-                    line.contains(&spaced)
-                        || line.contains(&compact)
-                        || line.contains(&plus)
-                        || line.contains(&minus)
-                        || line.contains(&mul)
-                        || line.contains(&div)
-                })
+            let line = crate::code_before_annotation(line);
+            line.contains(&spaced)
+                || line.contains(&compact)
+                || line.contains(&plus)
+                || line.contains(&minus)
+                || line.contains(&mul)
+                || line.contains(&div)
+        })
     }
 
     fn is_simple_stack_slot_token(token: &str) -> bool {
@@ -314,16 +314,13 @@ impl<'a> FuncEmitter<'a> {
             if name != *arg {
                 renames.insert(arg.clone(), name);
             }
-            let ty = inferred_types
-                .get(arg)
-                .cloned()
-                .unwrap_or_else(|| {
-                    if stats.arith_ops >= 2 && stats.field_access == 0 {
-                        "int".to_string()
-                    } else {
-                        "dynamic".to_string()
-                    }
-                });
+            let ty = inferred_types.get(arg).cloned().unwrap_or_else(|| {
+                if stats.arith_ops >= 2 && stats.field_access == 0 {
+                    "int".to_string()
+                } else {
+                    "dynamic".to_string()
+                }
+            });
             arg_types.insert(arg.clone(), ty.to_string());
         }
 
@@ -362,19 +359,16 @@ impl<'a> FuncEmitter<'a> {
             if name != *local {
                 renames.insert(local.clone(), name);
             }
-            let ty = inferred_types
-                .get(local)
-                .cloned()
-                .unwrap_or_else(|| {
-                    if stats.arith_ops >= 2
-                        && stats.field_access == 0
-                        && !crate::control_flow::is_float_merge_variable(local)
-                    {
-                        "int".to_string()
-                    } else {
-                        "dynamic".to_string()
-                    }
-                });
+            let ty = inferred_types.get(local).cloned().unwrap_or_else(|| {
+                if stats.arith_ops >= 2
+                    && stats.field_access == 0
+                    && !crate::control_flow::is_float_merge_variable(local)
+                {
+                    "int".to_string()
+                } else {
+                    "dynamic".to_string()
+                }
+            });
             local_types.insert(local.clone(), ty.to_string());
         }
 

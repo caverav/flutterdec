@@ -22,9 +22,7 @@ fn crate_sources_outside_tests() -> Vec<(PathBuf, String)> {
                 }
                 continue;
             }
-            if path.extension().is_some_and(|ext| ext == "rs")
-                && path != root.join("tests.rs")
-            {
+            if path.extension().is_some_and(|ext| ext == "rs") && path != root.join("tests.rs") {
                 let text = fs::read_to_string(&path).expect("readable source file");
                 sources.push((path, text));
             }
@@ -40,7 +38,9 @@ fn crate_sources_outside_tests() -> Vec<(PathBuf, String)> {
 }
 
 fn source_of(relative: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src").join(relative);
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join(relative);
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("readable {}: {e}", path.display()))
 }
 
@@ -190,11 +190,13 @@ fn join_annotation_literals_round_trip_through_emitter_and_parsers() {
                     provenance: values
                         .iter()
                         .enumerate()
-                        .map(|(pred, value)| crate::control_flow::JoinCandidateProvenance {
-                            pred,
-                            value: value.clone(),
-                            snapshot_id: String::new(),
-                        })
+                        .map(
+                            |(pred, value)| crate::control_flow::JoinCandidateProvenance {
+                                pred,
+                                value: value.clone(),
+                                snapshot_id: String::new(),
+                            },
+                        )
                         .collect(),
                 },
             );
@@ -271,11 +273,13 @@ fn the_loop_entry_annotation_literal_round_trips_through_emitter_and_parsers() {
                 provenance: values
                     .iter()
                     .enumerate()
-                    .map(|(pred, value)| crate::control_flow::JoinCandidateProvenance {
-                        pred,
-                        value: value.clone(),
-                        snapshot_id: String::new(),
-                    })
+                    .map(
+                        |(pred, value)| crate::control_flow::JoinCandidateProvenance {
+                            pred,
+                            value: value.clone(),
+                            snapshot_id: String::new(),
+                        },
+                    )
                     .collect(),
             },
         );
@@ -428,7 +432,10 @@ fn no_candidate_value_may_carry_an_annotation_delimiter() {
 
     // And the reason, demonstrated rather than asserted: were such a value to
     // reach the emitter, the span would no longer strip back to the bare line.
-    let leaked = format!("  sink(reg0{});", EXHAUSTIVE_JOIN_ANNOTATION.render(&["/* cond */"]));
+    let leaked = format!(
+        "  sink(reg0{});",
+        EXHAUSTIVE_JOIN_ANNOTATION.render(&["/* cond */"])
+    );
     assert_ne!(
         crate::strip_join_annotation_span(&leaked),
         "  sink(reg0);",
@@ -458,7 +465,10 @@ fn the_capture_module_gets_every_spelling_from_the_shared_helper() {
     let authority = "unrecovered_value_spellings";
     let recognisers = [
         ("fn register_spelling_table", authority),
-        ("fn is_unrecovered_value_spelling", "register_spelling_table"),
+        (
+            "fn is_unrecovered_value_spelling",
+            "register_spelling_table",
+        ),
         ("fn canonical_register_spelling", "register_spelling_table"),
     ];
     for (recogniser, source) in recognisers {

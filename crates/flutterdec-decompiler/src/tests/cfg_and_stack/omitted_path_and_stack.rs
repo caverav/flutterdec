@@ -320,10 +320,7 @@ fn a_store_pair_emits_the_two_stores_a_pair_of_str_would() {
         blocks: vec![BasicBlock {
             id: 0,
             start_va: 0xf900,
-            instrs: vec![
-                stmt(0xf900, "stp x1, x2, [x15, #0x10]"),
-                ret(0xf904),
-            ],
+            instrs: vec![stmt(0xf900, "stp x1, x2, [x15, #0x10]"), ret(0xf904)],
             succs: Vec::new(),
             preds: Vec::new(),
         }],
@@ -411,10 +408,7 @@ fn a_quad_pair_stores_its_halves_one_register_width_apart() {
         blocks: vec![BasicBlock {
             id: 0,
             start_va: 0xfc00,
-            instrs: vec![
-                stmt(0xfc00, "stp q0, q1, [x15, #-0x20]!"),
-                ret(0xfc04),
-            ],
+            instrs: vec![stmt(0xfc00, "stp q0, q1, [x15, #-0x20]!"), ret(0xfc04)],
             succs: Vec::new(),
             preds: Vec::new(),
         }],
@@ -487,13 +481,11 @@ fn only_the_exact_frame_record_push_is_skipped() {
 
     let out = emit_pseudocode(&ir, &HashMap::new()).source;
     assert!(
-        out.contains("sp[-0x20] = framePointer;")
-            && out.contains("sp[-0x18] = returnAddress;"),
+        out.contains("sp[-0x20] = framePointer;") && out.contains("sp[-0x18] = returnAddress;"),
         "a pair at another offset is a store, not the frame record:\n{out}"
     );
     assert!(
-        out.contains("sp[-0x30] = framePointer;")
-            && out.contains("sp[-0x28] = returnAddress;"),
+        out.contains("sp[-0x30] = framePointer;") && out.contains("sp[-0x28] = returnAddress;"),
         "the same pair without writeback is a store too:\n{out}"
     );
 }
@@ -629,8 +621,18 @@ fn a_structured_join_with_disagreeing_stack_pointers_leaves_it_unnamed() {
         entry_va: 0x6000,
         blocks: vec![
             blk(0, 0x6000, vec![cbz(0x6000, "x1", 0x7000)], vec![1, 2]),
-            blk(1, 0x6004, vec![stmt(0x6004, "sub x15, x15, #0x10")], vec![3]),
-            blk(2, 0x7000, vec![stmt(0x7000, "sub x15, x15, #0x20")], vec![3]),
+            blk(
+                1,
+                0x6004,
+                vec![stmt(0x6004, "sub x15, x15, #0x10")],
+                vec![3],
+            ),
+            blk(
+                2,
+                0x7000,
+                vec![stmt(0x7000, "sub x15, x15, #0x20")],
+                vec![3],
+            ),
             blk(
                 3,
                 0x8000,
@@ -662,8 +664,18 @@ fn a_structured_join_with_agreeing_stack_pointers_keeps_its_name() {
         entry_va: 0x6000,
         blocks: vec![
             blk(0, 0x6000, vec![cbz(0x6000, "x1", 0x7000)], vec![1, 2]),
-            blk(1, 0x6004, vec![stmt(0x6004, "sub x15, x15, #0x10")], vec![3]),
-            blk(2, 0x7000, vec![stmt(0x7000, "sub x15, x15, #0x10")], vec![3]),
+            blk(
+                1,
+                0x6004,
+                vec![stmt(0x6004, "sub x15, x15, #0x10")],
+                vec![3],
+            ),
+            blk(
+                2,
+                0x7000,
+                vec![stmt(0x7000, "sub x15, x15, #0x10")],
+                vec![3],
+            ),
             blk(
                 3,
                 0x8000,
@@ -756,7 +768,12 @@ fn a_loop_header_with_agreeing_entry_stack_pointers_keeps_its_name() {
 #[test]
 fn a_loop_whose_body_moves_the_stack_pointer_leaves_the_header_unnamed() {
     let mut ir = loop_header_stack_pointer_ir("sub x15, x15, #0x10", "sub x15, x15, #0x10");
-    ir.blocks[4] = blk(4, 0xc008, vec![stmt(0xc008, "sub x15, x15, #0x10")], vec![3]);
+    ir.blocks[4] = blk(
+        4,
+        0xc008,
+        vec![stmt(0xc008, "sub x15, x15, #0x10")],
+        vec![3],
+    );
     let out = emit_pseudocode(&ir, &HashMap::new()).source;
     assert!(
         out.contains("while (true) {"),
@@ -777,14 +794,24 @@ fn a_single_entry_loop_whose_body_moves_the_stack_pointer_names_no_slot() {
         name: "loopMovesStackPointer".to_string(),
         entry_va: 0xe000,
         blocks: vec![
-            blk(0, 0xe000, vec![stmt(0xe000, "sub x15, x15, #0x10")], vec![1]),
+            blk(
+                0,
+                0xe000,
+                vec![stmt(0xe000, "sub x15, x15, #0x10")],
+                vec![1],
+            ),
             blk(
                 1,
                 0xe004,
                 vec![stmt(0xe004, "str x0, [x15, #8]"), cbz(0xe008, "x3", 0xf000)],
                 vec![2, 3],
             ),
-            blk(2, 0xe00c, vec![stmt(0xe00c, "sub x15, x15, #0x10")], vec![1]),
+            blk(
+                2,
+                0xe00c,
+                vec![stmt(0xe00c, "sub x15, x15, #0x10")],
+                vec![1],
+            ),
             blk(
                 3,
                 0xf000,
@@ -819,7 +846,12 @@ fn a_loop_whose_body_pushes_and_pops_around_a_call_keeps_the_header_named() {
         name: "loopBalancedFrame".to_string(),
         entry_va: 0x10000,
         blocks: vec![
-            blk(0, 0x10000, vec![stmt(0x10000, "sub x15, x15, #0x10")], vec![1]),
+            blk(
+                0,
+                0x10000,
+                vec![stmt(0x10000, "sub x15, x15, #0x10")],
+                vec![1],
+            ),
             blk(
                 1,
                 0x10004,
@@ -877,7 +909,12 @@ fn a_loop_that_leaves_the_stack_pointer_lowered_keeps_no_name() {
         name: "loopLoweredOnExit".to_string(),
         entry_va: 0x12000,
         blocks: vec![
-            blk(0, 0x12000, vec![stmt(0x12000, "sub x15, x15, #0x10")], vec![1]),
+            blk(
+                0,
+                0x12000,
+                vec![stmt(0x12000, "sub x15, x15, #0x10")],
+                vec![1],
+            ),
             blk(
                 1,
                 0x12004,
@@ -918,7 +955,12 @@ fn an_inner_loop_that_moves_the_stack_pointer_leaves_the_outer_header_unnamed() 
         name: "nestedLoopMovesStackPointer".to_string(),
         entry_va: 0x14000,
         blocks: vec![
-            blk(0, 0x14000, vec![stmt(0x14000, "sub x15, x15, #0x10")], vec![1]),
+            blk(
+                0,
+                0x14000,
+                vec![stmt(0x14000, "sub x15, x15, #0x10")],
+                vec![1],
+            ),
             blk(
                 1,
                 0x14004,
@@ -929,7 +971,12 @@ fn an_inner_loop_that_moves_the_stack_pointer_leaves_the_outer_header_unnamed() 
                 vec![2, 5],
             ),
             blk(2, 0x1400c, vec![cbz(0x1400c, "x4", 0x14100)], vec![3, 4]),
-            blk(3, 0x14010, vec![stmt(0x14010, "sub x15, x15, #0x10")], vec![2]),
+            blk(
+                3,
+                0x14010,
+                vec![stmt(0x14010, "sub x15, x15, #0x10")],
+                vec![2],
+            ),
             blk(4, 0x14100, vec![stmt(0x14100, "sub x3, x3, #1")], vec![1]),
             blk(
                 5,
@@ -940,7 +987,10 @@ fn an_inner_loop_that_moves_the_stack_pointer_leaves_the_outer_header_unnamed() 
         ],
     };
     let out = emit_pseudocode(&ir, &HashMap::new()).source;
-    assert!(out.contains("while (true) {"), "the loops structure:\n{out}");
+    assert!(
+        out.contains("while (true) {"),
+        "the loops structure:\n{out}"
+    );
     assert!(
         out.contains("reg15.f8 = reg0;"),
         "the inner back edge leaves x15 lower, so the outer header names no slot:\n{out}"
@@ -963,7 +1013,12 @@ fn a_loop_that_saves_the_stack_pointer_in_the_frame_pointer_keeps_its_name() {
         name: "loopSavesStackPointerInFramePointer".to_string(),
         entry_va: 0x16000,
         blocks: vec![
-            blk(0, 0x16000, vec![stmt(0x16000, "sub x15, x15, #0x10")], vec![1]),
+            blk(
+                0,
+                0x16000,
+                vec![stmt(0x16000, "sub x15, x15, #0x10")],
+                vec![1],
+            ),
             blk(
                 1,
                 0x16004,
@@ -1025,7 +1080,12 @@ fn a_loop_that_lowers_the_stack_pointer_from_the_frame_pointer_keeps_its_name() 
         name: "loopLowersStackPointerFromFramePointer".to_string(),
         entry_va: 0x18000,
         blocks: vec![
-            blk(0, 0x18000, vec![stmt(0x18000, "sub x15, x15, #0x10")], vec![1]),
+            blk(
+                0,
+                0x18000,
+                vec![stmt(0x18000, "sub x15, x15, #0x10")],
+                vec![1],
+            ),
             blk(
                 1,
                 0x18004,
@@ -1074,7 +1134,12 @@ fn a_loop_that_restores_the_stack_pointer_from_a_loaded_frame_pointer_stays_unna
         name: "loopRestoresLoadedFramePointer".to_string(),
         entry_va: 0x1a000,
         blocks: vec![
-            blk(0, 0x1a000, vec![stmt(0x1a000, "sub x15, x15, #0x10")], vec![1]),
+            blk(
+                0,
+                0x1a000,
+                vec![stmt(0x1a000, "sub x15, x15, #0x10")],
+                vec![1],
+            ),
             blk(
                 1,
                 0x1a004,
@@ -1135,8 +1200,18 @@ fn a_loop_header_measures_the_frame_from_its_entry_address() {
                 ],
                 vec![1, 2],
             ),
-            blk(1, 0x1c010, vec![stmt(0x1c010, "sub x15, x15, #0x10")], vec![3]),
-            blk(2, 0x1c014, vec![stmt(0x1c014, "sub x15, x15, #0x10")], vec![3]),
+            blk(
+                1,
+                0x1c010,
+                vec![stmt(0x1c010, "sub x15, x15, #0x10")],
+                vec![3],
+            ),
+            blk(
+                2,
+                0x1c014,
+                vec![stmt(0x1c014, "sub x15, x15, #0x10")],
+                vec![3],
+            ),
             blk(
                 3,
                 0x1c018,
@@ -1252,7 +1327,12 @@ fn a_loop_that_restores_the_frame_pointer_on_every_iteration_keeps_its_name() {
                 ],
                 vec![2, 3],
             ),
-            blk(2, 0x20014, vec![stmt(0x20014, "sub x15, x29, #0x20")], vec![1]),
+            blk(
+                2,
+                0x20014,
+                vec![stmt(0x20014, "sub x15, x29, #0x20")],
+                vec![1],
+            ),
             blk(3, 0x21000, vec![ret(0x21000)], Vec::new()),
         ],
     };
@@ -1307,10 +1387,7 @@ fn loop_header_stack_pointer_ir(taken: &str, not_taken: &str) -> FunctionIr {
             blk(
                 3,
                 0xc000,
-                vec![
-                    stmt(0xc000, "str x0, [x15, #8]"),
-                    cbz(0xc004, "x3", 0xd000),
-                ],
+                vec![stmt(0xc000, "str x0, [x15, #8]"), cbz(0xc004, "x3", 0xd000)],
                 vec![4, 5],
             ),
             blk(4, 0xc008, vec![stmt(0xc008, "sub x3, x3, #1")], vec![3]),

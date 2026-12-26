@@ -79,7 +79,10 @@ pub(super) fn unrecovered_value_spellings(canonical: &str) -> Vec<String> {
     let Some(reg) = canonical_reg(canonical) else {
         return Vec::new();
     };
-    let Some(id) = reg.strip_prefix('x').and_then(|id| id.parse::<usize>().ok()) else {
+    let Some(id) = reg
+        .strip_prefix('x')
+        .and_then(|id| id.parse::<usize>().ok())
+    else {
         return Vec::new();
     };
     if id > 30 {
