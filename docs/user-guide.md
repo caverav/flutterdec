@@ -461,6 +461,7 @@ Main output artifacts:
 - `pubspec.yaml` and `README.md`
 - `report.json`
 - `quality.json`
+- `dispatch_table.json` if the Serwalker backend parsed the snapshot
 - `artifacts/asm/**/*.s` if `--emit-asm`
 - `artifacts/ir/**/*.json` if `--emit-ir`
 - `ghidra_apply_symbols.py` if `--emit-ghidra-script`
@@ -477,6 +478,35 @@ Most users should start by reading:
 - `lib/**/*.dart`, or `flutterdec functions` and `flutterdec show` to go straight to one function
 - `report.json.android_startup`
 - `quality.json`
+
+## Finding The Target Of A Virtual Call
+
+A call such as `t1.sel25768()` goes through the dispatch table that the Dart compiler writes into the
+snapshot. The code it runs is in the slot `selector offset + class id of the receiver`, here `25768` plus the
+class id of `t1`. `dispatch_table.json` holds that table, read from `libapp.so`:
+
+- `runs`: `[first_slot, slot_count, code_id]` for each group of consecutive slots with the same target. A slot
+  in no run has no target.
+- `codes`: the address of each target and the functions that use it. The compiler merges identical bodies, so
+  there can be several.
+- `classes`: the name of each class id.
+
+To see what `sel25768` runs on a `Duration`:
+
+```bash
+jq -r --argjson sel 25768 --arg class Duration '
+  . as $table
+  | $table.classes | to_entries[] | select(.value == $class)
+  | ($sel + (.key | tonumber)) as $slot
+  | $table.runs[] | select(.[0] <= $slot and $slot < .[0] + .[1])
+  | $table.codes[.[2] | tostring]
+  | .va as $va | .functions[] | "\($va) id:\(.id) \(.class).\(.name)"
+' out/dispatch_table.json
+```
+
+Use only classes that the receiver can have. The compiler packs the rows of different selectors into the same
+table, so for a class without that method the slot can hold a method of another selector. A list of every
+class id for one offset therefore contains wrong targets.
 
 ## Reading Value Annotations In The Pseudocode
 

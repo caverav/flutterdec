@@ -580,6 +580,7 @@ include!("pipeline/output_layout.rs");
 include!("pipeline/output_query.rs");
 include!("pipeline/fallback.rs");
 include!("pipeline/model.rs");
+include!("pipeline/dispatch_table.rs");
 include!("pipeline/quality.rs");
 include!("pipeline/bootflow_hints.rs");
 include!("pipeline/apk_startup.rs");

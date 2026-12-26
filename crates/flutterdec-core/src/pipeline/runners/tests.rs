@@ -194,6 +194,43 @@
         }
     }
 
+    #[test]
+    fn the_dispatch_table_file_lists_only_its_targets_and_goes_when_the_table_does() {
+        let mut model = test_model(
+            Vec::new(),
+            vec![cls(212, "Circle", None)],
+            vec![
+                fun(7, named("area"), Some(212), 0x1000, 0x20),
+                fun(8, named("main"), None, 0x2000, 0x20),
+            ],
+            ordinal_pool(Vec::new()),
+        );
+        model.extensions.insert(
+            "serwalker.dispatch_table".into(),
+            json!({"length": 600, "runs": [[512, 1, 7]]}),
+        );
+        let out = tempfile::tempdir().unwrap();
+        let path = out.path().join("dispatch_table.json");
+
+        write_dispatch_table(out.path(), &model).unwrap();
+        let written: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(written["length"], 600);
+        assert_eq!(written["runs"], json!([[512, 1, 7]]));
+        assert_eq!(written["classes"], json!({"212": "Circle"}));
+        assert_eq!(
+            written["codes"],
+            json!({"7": {
+                "va": "0x1000",
+                "functions": [{"id": 7, "class": "Circle", "name": "area"}],
+            }})
+        );
+
+        model.extensions.clear();
+        write_dispatch_table(out.path(), &model).unwrap();
+        assert!(!path.exists());
+    }
+
     /// One function whose only body is a direct call to `callee_va`, followed by
     /// the return the emitted call has to sit in.
     fn caller_ir(entry_va: u64, callee_va: u64) -> FunctionIr {

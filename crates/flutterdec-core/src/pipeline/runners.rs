@@ -1690,6 +1690,8 @@ pub fn run_decompile(
         },
     )?;
 
+    write_dispatch_table(&opt.out_dir, &model)?;
+
     let ghidra_script_path = if opt.emit_ghidra_script {
         Some(opt.out_dir.join("ghidra_apply_symbols.py"))
     } else {
