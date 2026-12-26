@@ -15,7 +15,6 @@ Output:
 - `index.json` path-to-function mapping
 - optional assembly files (`.s`) under `artifacts/asm/`
 - optional IR files (`.json`) under `artifacts/ir/`
-- optional per-function provenance sources under `artifacts/functions/` when `FLUTTERDEC_PROV_AUDIT` is set
 - quality report (`quality.json`)
 - summary report (`report.json`)
 
@@ -968,7 +967,6 @@ Interpretation guidance:
 - `out_dir/ghidra_apply_symbols.py` (when `--emit-ghidra-script`)
 - `out_dir/ida_apply_symbols.py` (when `--emit-ida-script`)
 - `out_dir/artifacts/ir/**/*.json` (when `--emit-ir`)
-- `out_dir/artifacts/functions/**/*.dart` (when `FLUTTERDEC_PROV_AUDIT` is set)
 - `out_dir/quality.json`
 - `out_dir/report.json`
 - `out_dir/dispatch_table.json` (when the adapter reports the snapshot's dispatch table; removed otherwise)
@@ -982,7 +980,6 @@ File naming convention:
 - a case-insensitive path collision appends `__<function_id>` to the stem, and a numeric suffix if that is also taken
 - asm: `<per-function source path>.s` under `artifacts/asm/`, using the function's own projected path, not the composed library path
 - ir: `<per-function source path>.json` under `artifacts/ir/`, named the same way
-- provenance audit sources: `artifacts/functions/<function_id>.dart` when `FLUTTERDEC_PROV_AUDIT` is set; audit coordinates refer to these per-function files, not to composed libraries
 
 `report.json` includes:
 
@@ -1189,7 +1186,7 @@ Decompiler source layout:
 - `crates/flutterdec-decompiler/src/control_flow.rs`: CFG flow entrypoint
 - `crates/flutterdec-decompiler/src/control_flow/expression_lift.rs`: instruction lifting and operand reconstruction
 - `crates/flutterdec-decompiler/src/control_flow/graph.rs`: branch conditions, target resolution, and the flat block listing for functions the structurer declines
-- `crates/flutterdec-decompiler/src/control_flow/emit.rs`: call emission and pre-call value annotations
+- `crates/flutterdec-decompiler/src/control_flow/emit.rs`: call emission
 - `crates/flutterdec-decompiler/src/passes.rs`: readability pass entrypoint
 - `crates/flutterdec-decompiler/src/passes/compaction.rs`: loop/guard compaction and structural simplification
 - `crates/flutterdec-decompiler/src/passes/structural_helpers.rs`: structural helper entrypoint

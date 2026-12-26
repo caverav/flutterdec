@@ -3046,7 +3046,7 @@ two samples below, `quality.json` reports:
 | an obfuscated app (Dart 3.11.1) | 55,761 | 6,769 |
 
 The second sample also gained the runtime stub slots of Dart 3.11.1, which accounts for part of its drop.
-The annotations of R28 remain for the registers that still read as `regN`.
+The annotations of R28 are gone; the note there says why.
 
 ## R27. An open anomaly in `placeholder_cond_markers`
 
@@ -3133,7 +3133,14 @@ Left open deliberately, with the measurement recorded so nobody repeats it. The 
 nothing and no result here rests on it. The 70% line-shape overlap is the part worth acting on if
 `/* cond */` ever becomes a lever.
 
-## R28. Annotate instead of materialise (landed)
+## R28. Annotate instead of materialise (removed)
+
+> **Removed.** Once each path assigns the values that differ at a merge (see the end of R26), 40 of the
+> 1,257,745 lines of LocalSend 1.17.0 at full scope still carried a value annotation. 24 of those lines
+> annotated the name of a call's target, and the value contradicted the `// target:` comment on the same
+> line. Nine annotated an argument of a call to an unknown callee, a register printed to fill a gap rather
+> than a value the call takes. The annotations, `FLUTTERDEC_PROV_AUDIT` and the scripts that checked them
+> were removed. R28, R29, R33 and R35 record what was measured while they existed.
 
 R26 dropped the join phi as unmeasurable. This is the cheaper design that replaced it, and it
 landed because it is measurable directly: building it *is* the measurement, so no counterfactual

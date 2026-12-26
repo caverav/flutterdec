@@ -590,26 +590,6 @@ fn aliases_frame_and_return_registers_with_semantic_names() {
 
 
 #[test]
-fn strip_join_annotation_span_leaves_other_comments_intact() {
-    let line = "  sink(reg0 /* cond */); // unlifted instruction: x1 { }";
-    assert_eq!(
-        crate::strip_join_annotation_span(line),
-        line,
-        "pre-existing comments must remain visible to historical consumers"
-    );
-}
-
-#[test]
-fn strip_join_annotation_span_removes_only_join_annotation() {
-    let line = "  sink(reg0 /* = obj1.f8 */); // unlifted instruction: x1";
-    assert_eq!(
-        crate::strip_join_annotation_span(line),
-        "  sink(reg0); // unlifted instruction: x1",
-        "only the exact annotation opener is stripped"
-    );
-}
-
-#[test]
 fn ident_stats_read_every_pattern_off_the_text_after_the_identifier() {
     let code = [
         "arg1.f8 = arg1.f16 + arg10.f8;",
@@ -627,47 +607,6 @@ fn ident_stats_read_every_pattern_off_the_text_after_the_identifier() {
     assert_eq!(stats.arith_ops, 2);
     assert_eq!(stats.pool_assign, 2, "counted once per line");
     assert_eq!(stats.call_assign, 1);
-}
-
-#[test]
-fn code_before_annotation_hides_annotation_from_analysis_but_not_rewrites() {
-    let line = "  sink(reg0 /* = arg3 | sp[-16] | (reg1 - 1) */);";
-    assert_eq!(
-        crate::code_before_annotation(line),
-        "  sink(reg0",
-        "analysis must stop before the annotation"
-    );
-    assert!(
-        crate::control_flow::replay_identifier_renames(
-            line,
-            &HashMap::from([("arg3".to_string(), "receiver".to_string())]),
-        )
-        .contains("/* = receiver | sp[-16] | (reg1 - 1) */"),
-        "rewrites must preserve and rename candidate text"
-    );
-}
-
-#[test]
-fn annotation_comment_does_not_trigger_stack_or_pool_aliasing() {
-    let ir = FunctionIr {
-        function_id: 1020,
-        name: "annotationAliasInert".to_string(),
-        entry_va: 0x1000,
-        blocks: Vec::new(),
-    };
-    let symbols = HashMap::new();
-    let mut emitter = FuncEmitter::new(&ir, &symbols);
-    emitter.lines = vec![
-        "dynamic annotationAliasInert() {".to_string(),
-        "  sink(reg0 /* = sp[-16] | \"x\" /* pool[7] */ */);".to_string(),
-        "}".to_string(),
-    ];
-    emitter.apply_name_and_type_hints("annotationAliasInert");
-    let out = emitter.lines.join("\n");
-    assert!(
-        !out.contains("stackSlotNeg16") && !out.contains("poolStr7"),
-        "annotation must not create aliases:\n{out}"
-    );
 }
 
 /// Page-based pool loads that the disassembler's register tracker could not follow
