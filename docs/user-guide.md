@@ -438,6 +438,8 @@ flutterdec decompile ./sample.apk -o ./out \
   --extra-symbol-elf ./libapp.unstripped.so
 ```
 
+For an app built with `flutter build --split-debug-info`, that is the `app.android-arm64.symbols` file of the same build. Without it, most functions of such an app print as `fn_0x<address>`, because the compiler leaves their names out of `libapp.so`. With it, the calls to them have names; the functions themselves keep the address.
+
 Its GNU build id must be the one of the `libapp.so` in the input, otherwise the run fails. Symbols are applied by address, so those of `libflutter.so`, or of another build of the app, would name unrelated functions.
 
 Generate a direct-call target mapping from a stripped/unstripped pair:
