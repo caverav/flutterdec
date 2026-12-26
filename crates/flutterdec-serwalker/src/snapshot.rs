@@ -100,6 +100,10 @@ pub struct DataSnapshot {
 }
 
 impl DataSnapshot {
+    pub(crate) fn num_objects(&self) -> u64 {
+        self.num_objects
+    }
+
     pub(crate) fn cid_for_class_kind(&self, class_kind: ClassKind) -> anyhow::Result<u32> {
         self.data_profile
             .class_kind_to_cid
