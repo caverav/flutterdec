@@ -369,6 +369,9 @@ impl<'a> FuncEmitter<'a> {
         self.state
             .spilled
             .retain(|_, value| !mentions_place(value, &target));
+        self.state
+            .outgoing
+            .retain(|_, value| !mentions_place(value, &target));
 
         let still_read = (stale_cmp.is_some() && self.first_use_after(site, first_use_reads_flags))
             || stale
@@ -477,7 +480,11 @@ impl<'a> FuncEmitter<'a> {
 
     /// The runtime stub a call goes to. `before` is the block up to the call, where
     /// a register target is followed back to the pool slot it was loaded from.
-    fn called_stub(&self, before: &[LlirInstr], target: &str) -> Option<RuntimeStubEffect> {
+    pub(super) fn called_stub(
+        &self,
+        before: &[LlirInstr],
+        target: &str,
+    ) -> Option<RuntimeStubEffect> {
         let mut target = normalize_target(target);
         if let Some(hex) = target.strip_prefix("0x") {
             let va = u64::from_str_radix(hex, 16).ok()?;
@@ -552,9 +559,18 @@ impl<'a> FuncEmitter<'a> {
         let ins_src = &block.instrs[at].src;
         self.apply_other_lift_body(block, at, indent);
         let (mnemonic, ops) = split_instruction(ins_src);
+        if let Some(slot) = outgoing_slot(&mnemonic, &ops) {
+            for (at, stored) in ops[..ops.len() - 1].iter().enumerate() {
+                let value = self.operand_expr(stored);
+                self.state.outgoing.insert(slot + 8 * at as i64, value);
+            }
+        }
         let written = written_registers(&mnemonic, &ops);
         for reg in &written {
             self.state.call_clobbers.remove(reg);
+            if reg == "x15" {
+                self.state.outgoing.clear();
+            }
         }
         self.forget_values_naming(|reg| written.iter().any(|w| w == reg));
         let site = StoreSite { block, at, also_read: None };
@@ -593,6 +609,7 @@ impl<'a> FuncEmitter<'a> {
             .reg_values
             .retain(|reg, value| rewritten(reg) || !names_one(value));
         state.spilled.retain(|_, value| !names_one(value));
+        state.outgoing.retain(|_, value| !names_one(value));
         state
             .call_clobbers
             .retain(|_, clobber| !names_one(&clobber.value));

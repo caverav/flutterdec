@@ -245,33 +245,341 @@ fn labels_an_empty_argument_list_as_unknown() {
     );
 }
 
-/// Arguments the call site defines are reported, in convention order, and
-/// labelled as a lower bound rather than a signature.
-#[test]
-fn reports_defined_argument_registers_as_a_lower_bound() {
-    let ir = dispatch_call_ir(vec![
-        other(0xd008, "mov x2, x9"),
-        other(0xd00c, "mov x5, x10"),
-        other(0xd010, "sub x30, x0, #0xf5d"),
-    ]);
-    let artifact = emit_pseudocode(&ir, &HashMap::new());
-    let call = artifact
-        .source
+fn call_through_x30(va: u64) -> LlirInstr {
+    LlirInstr {
+        va,
+        op: IROp::Call,
+        src: "blr x30".to_string(),
+        target: "x30".to_string(),
+    }
+}
+
+/// One block per list, each falling through to the next, the last one returning.
+fn blocks_ir(blocks: &[&[&str]]) -> FunctionIr {
+    let mut va = 0xd000;
+    let count = blocks.len();
+    let block = |(id, sources): (usize, &&[&str])| {
+        let start_va = va;
+        let mut instrs: Vec<LlirInstr> = Vec::new();
+        for src in sources.iter() {
+            instrs.push(match *src {
+                "blr x30" => call_through_x30(va),
+                src => other(va, src),
+            });
+            va += 4;
+        }
+        if id + 1 == count {
+            instrs.push(LlirInstr {
+                va,
+                op: IROp::Return,
+                src: "ret".to_string(),
+                target: String::new(),
+            });
+        }
+        BasicBlock {
+            id,
+            start_va,
+            instrs,
+            succs: (id + 1 < count).then_some(id + 1).into_iter().collect(),
+            preds: id.checked_sub(1).into_iter().collect(),
+        }
+    };
+    FunctionIr {
+        function_id: 902,
+        name: "passes".to_string(),
+        entry_va: 0xd000,
+        blocks: blocks.iter().enumerate().map(block).collect(),
+    }
+}
+
+/// The last call through the table in the pseudocode, without what it is assigned to.
+fn dispatch_line(ir: &FunctionIr) -> String {
+    last_dispatch_call(&emit_pseudocode(ir, &HashMap::new()).source)
+}
+
+fn last_dispatch_call(source: &str) -> String {
+    let line = source
         .lines()
-        .find(|l| l.contains(".sel163("))
-        .expect("dispatch call line");
+        .rfind(|line| line.contains("// dispatch table"));
+    let line = line
+        .unwrap_or_else(|| panic!("no dispatch call:\n{source}"))
+        .trim();
+    let call = line.split_once(" = ").map_or(line, |(_, call)| call);
+    call.to_string()
+}
+
+const LOAD_CLASS_ID: [&str; 2] = ["ldur x0, [x1, #-1]", "ubfx x0, x0, #0xc, #0x14"];
+const CALL_SEL163: [&str; 3] = [
+    "sub x30, x0, #0xf5d",
+    "ldr x30, [x21, x30, lsl #3]",
+    "blr x30",
+];
+
+fn sel163(before: &[&str], arguments: &[&str]) -> FunctionIr {
+    blocks_ir(&[&[before, &LOAD_CLASS_ID, arguments, &CALL_SEL163].concat()])
+}
+
+/// Registers are filled in order, so the first one the call site did not set ends the
+/// list. `x5` past an unset `x3` is scratch, not a third argument.
+#[test]
+fn a_register_after_an_unset_one_is_no_argument() {
+    let ir = sel163(&[], &["mov x2, #6", "mov x5, #8"]);
+    let call = dispatch_line(&ir);
     assert!(
-        call.contains("args: lower bound"),
-        "a partial argument list must say so: {call}"
+        call.starts_with("slot0.sel163(6);") && call.ends_with("args: lower bound"),
+        "{call}"
     );
-    let args = call
-        .split_once(".sel163(")
-        .and_then(|(_, rest)| rest.split_once(')'))
-        .map(|(args, _)| args)
-        .unwrap_or_default();
+}
+
+/// A value another instruction already used was not put there for the call.
+#[test]
+fn a_register_read_before_the_call_is_no_argument() {
+    let ir = sel163(&[], &["mov x2, #6", "mov x3, #8", "add x8, x3, #1"]);
+    let call = dispatch_line(&ir);
+    assert!(call.starts_with("slot0.sel163(6);"), "{call}");
+}
+
+/// The register allocator restores values from the frame before the class id is loaded.
+/// The arguments are moved after it, from the frame included.
+#[test]
+fn a_register_restored_before_the_class_id_is_no_argument() {
+    let restored = sel163(&["ldur x3, [x29, #-8]"], &["mov x2, #6"]);
+    assert!(
+        dispatch_line(&restored).starts_with("slot0.sel163(6);"),
+        "{}",
+        dispatch_line(&restored)
+    );
+    let moved = sel163(&[], &["mov x2, #6", "ldur x3, [x29, #-8]"]);
+    assert!(
+        dispatch_line(&moved).starts_with("slot0.sel163(6, "),
+        "{}",
+        dispatch_line(&moved)
+    );
+}
+
+/// A call leaves nothing in the argument registers, so after one the next register can
+/// only hold an argument if something writes it.
+#[test]
+fn a_list_is_complete_when_the_next_register_was_lost_to_a_call() {
+    let first: &[&str] = &[&LOAD_CLASS_ID[..], &CALL_SEL163].concat();
+    let setup = [
+        "mov x1, x0",
+        "ldur x0, [x1, #-1]",
+        "ubfx x0, x0, #0xc, #0x14",
+        "mov x2, #6",
+    ];
+    let same_block = blocks_ir(&[&[first, &setup, &CALL_SEL163].concat()]);
+    let next_block = blocks_ir(&[first, &[&setup[..], &CALL_SEL163].concat()]);
+    for ir in [same_block, next_block] {
+        let call = dispatch_line(&ir);
+        assert!(
+            call.ends_with(".sel163(6); // dispatch table, selector_offset: 163"),
+            "{call}"
+        );
+    }
+
+    let empty = blocks_ir(&[first, &[&setup[..3], &CALL_SEL163].concat()]);
+    let call = dispatch_line(&empty);
+    assert!(
+        call.ends_with(".sel163(); // dispatch table, selector_offset: 163"),
+        "{call}"
+    );
+
+    let set_earlier = blocks_ir(&[
+        first,
+        &["mov x3, #8"],
+        &[&setup[..], &CALL_SEL163].concat(),
+    ]);
+    let call = dispatch_line(&set_earlier);
+    assert!(
+        call.contains(".sel163(6);") && call.ends_with("args: lower bound"),
+        "x3 may be an argument set in another block: {call}"
+    );
+}
+
+/// The stub that boxes an integer saves the registers, so an argument set before it is
+/// still there for the call.
+#[test]
+fn a_stub_that_saves_the_registers_does_not_complete_a_list() {
+    let boxes = LlirInstr {
+        va: 0xc000,
+        op: IROp::Call,
+        src: "bl #0x5000".to_string(),
+        target: "0x5000".to_string(),
+    };
+    let first: &[&str] = &[&LOAD_CLASS_ID[..], &CALL_SEL163].concat();
+    let second: &[&str] = &[
+        "stur x0, [x29, #-0x10]",
+        "ldr x1, [x29, #0x10]",
+        "ldur x0, [x1, #-1]",
+        "ubfx x0, x0, #0xc, #0x14",
+        "mov x2, #6",
+    ];
+    let mut ir = blocks_ir(&[
+        first,
+        &["stur x0, [x29, #-8]", "mov x3, #8"],
+        &[second, &CALL_SEL163].concat(),
+    ]);
+    ir.blocks[1].instrs.push(boxes);
+    let rendered = |preserves_registers: bool| {
+        let effect = RuntimeStubEffect {
+            writes_result: true,
+            preserves_registers,
+        };
+        let artifacts = emit_program_with_runtime_stubs(
+            std::slice::from_ref(&ir),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::from([(0x5000, effect)]),
+        );
+        last_dispatch_call(&artifacts[0].source)
+    };
+    let call = rendered(true);
+    assert!(
+        call.contains(".sel163(6);") && call.ends_with("args: lower bound"),
+        "{call}"
+    );
+    let call = rendered(false);
+    assert!(call.ends_with("selector_offset: 163"), "{call}");
+}
+
+/// A double comes back in `d0`, where it can be the next call's argument without a move.
+#[test]
+fn a_result_nothing_read_may_be_a_double_argument() {
+    let first: &[&str] = &[&LOAD_CLASS_ID[..], &CALL_SEL163].concat();
+    let second: &[&str] = &[
+        "ldr x1, [x29, #0x10]",
+        "ldur x0, [x1, #-1]",
+        "ubfx x0, x0, #0xc, #0x14",
+        "mov x2, #6",
+    ];
+    let unread = blocks_ir(&[&[first, second, &CALL_SEL163].concat()]);
+    let call = dispatch_line(&unread);
+    assert!(call.ends_with("args: lower bound"), "{call}");
+
+    let read = blocks_ir(&[&[first, &["stur x0, [x29, #-8]"], second, &CALL_SEL163].concat()]);
+    let call = dispatch_line(&read);
+    assert!(call.ends_with("selector_offset: 163"), "{call}");
+}
+
+/// Doubles have registers of their own, so they do not show where they go in the list.
+#[test]
+fn a_double_register_is_an_argument() {
+    let ir = sel163(&[], &["mov x2, #6", "fmov d0, #0.5"]);
+    let call = dispatch_line(&ir);
+    assert!(call.starts_with("slot0.sel163(6, 0.5);"), "{call}");
+}
+
+/// The stack convention passes everything in slots, the receiver in the highest one and the
+/// last argument at `[x15]`.
+#[test]
+fn stack_slots_give_the_receiver_and_the_arguments_in_order() {
+    let ir = sel163(
+        &[],
+        &[
+            "mov x16, #6",
+            "str x16, [x15]",
+            "mov x17, #8",
+            "stp x17, x1, [x15, #8]",
+            "mov x2, #4",
+        ],
+    );
     assert_eq!(
-        args.split(", ").count(),
-        2,
-        "x2 and x5 were defined, x4 is the arguments descriptor and is never an argument: {call}"
+        dispatch_line(&ir),
+        "slot0.sel163(8, 6); // dispatch table, selector_offset: 163"
     );
+}
+
+/// The slot above the receiver holds the type arguments of a generic method.
+#[test]
+fn a_slot_above_the_receiver_is_no_argument() {
+    let ir = sel163(
+        &[],
+        &["mov x16, #6", "stp x16, x1, [x15]", "str x22, [x15, #0x10]"],
+    );
+    assert_eq!(
+        dispatch_line(&ir),
+        "slot0.sel163(6); // dispatch table, selector_offset: 163"
+    );
+}
+
+/// With more parameters than registers the rest is in slots, below a receiver in `x1`.
+#[test]
+fn slots_follow_the_registers_when_the_receiver_is_in_one() {
+    let ir = sel163(
+        &[],
+        &["mov x2, #6", "mov x16, #8", "str x16, [x15]", "ldr x4, [x27, #0x58]"],
+    );
+    let call = dispatch_line(&ir);
+    assert!(call.starts_with("slot0.sel163(6, 8);"), "{call}");
+}
+
+/// The value a slot was given, even after its register was used for something else.
+#[test]
+fn a_slot_keeps_the_value_it_was_stored_with() {
+    let ir = sel163(
+        &[],
+        &["mov x16, #6", "stp x16, x1, [x15]", "mov x16, #8", "mov x1, #4"],
+    );
+    let call = dispatch_line(&ir);
+    assert!(call.starts_with("slot0.sel163(6);"), "{call}");
+}
+
+/// The class id of an object that may be a Smi comes from another block, so nothing in this
+/// one says whose it is.
+#[test]
+fn a_receiver_whose_class_id_came_from_another_block() {
+    let table = &CALL_SEL163;
+    let sel = |setup: &[&str]| {
+        dispatch_line(&blocks_ir(&[&LOAD_CLASS_ID, &[setup, table].concat()]))
+    };
+    assert_eq!(
+        sel(&["str x6, [x15]"]),
+        "slot4.sel163(); // dispatch table, selector_offset: 163",
+        "a slot and no arguments descriptor: the callee takes everything on the stack"
+    );
+    assert!(
+        sel(&["mov x2, #6"]).starts_with("slot0.sel163(6);"),
+        "no slot, so the receiver can only be in x1"
+    );
+    let copied = [
+        "ldur x1, [x6, #-1]",
+        "ubfx x1, x1, #0xc, #0x14",
+    ];
+    let call = dispatch_line(&blocks_ir(&[
+        &copied,
+        &[
+            &["str x6, [x15]", "mov x0, x1", "ldr x4, [x27, #0x58]"][..],
+            table,
+        ]
+        .concat(),
+    ]));
+    assert_eq!(
+        call, "slot4.sel163(); // dispatch table, selector_offset: 163",
+        "x1 holds the class id, so the receiver is in the slot"
+    );
+    let call = sel(&["str x6, [x15]", "ldr x4, [x27, #0x58]"]);
+    assert!(
+        call.starts_with("sel163(slot4);")
+            && call.ends_with("args: lower bound, receiver: unrecovered"),
+        "x1 or the slot, and nothing says which: {call}"
+    );
+}
+
+/// An offset of zero needs no `add`, so the class id is the index in whatever register it is.
+#[test]
+fn a_class_id_indexes_the_table_directly() {
+    let load = "ldr x30, [x21, x0, lsl #3]";
+    let ir = blocks_ir(&[&[&LOAD_CLASS_ID[..], &[load, "blr x30"]].concat()]);
+    let call = dispatch_line(&ir);
+    assert!(call.starts_with("slot0.sel4096("), "{call}");
+}
+
+#[test]
+fn a_copied_class_id_keeps_its_receiver() {
+    let load = ["ldur x3, [x1, #-1]", "ubfx x3, x3, #0xc, #0x14"];
+    let ir = blocks_ir(&[&[&load[..], &["mov x0, x3"], &CALL_SEL163].concat()]);
+    let call = dispatch_line(&ir);
+    assert!(call.starts_with("slot0.sel163("), "{call}");
 }

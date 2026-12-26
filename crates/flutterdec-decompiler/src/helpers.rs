@@ -1,6 +1,6 @@
 use super::{Comparison, ComparisonKind, LiftState};
 use flutterdec_ir::{BasicBlock, FunctionIr, IROp, LlirInstr};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 include!("helpers/annotation.rs");
 include!("helpers/provenance.rs");

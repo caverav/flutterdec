@@ -73,6 +73,9 @@ struct LiftState {
     saved_fields: HashSet<String>,
     /// What each register of an open spill held at the push.
     spilled: HashMap<String, String>,
+    /// What each slot of the outgoing argument area holds, by offset from `x15`. A value
+    /// whose text would now name something else is dropped, and the slot stays readable.
+    outgoing: BTreeMap<i64, String>,
 }
 
 #[derive(Debug, Clone)]
@@ -363,7 +366,7 @@ impl<'a> FuncEmitter<'a> {
             locals,
             block_by_id,
             va_to_id,
-            dispatch_calls: dispatch_table_calls(ir),
+            dispatch_calls: HashMap::new(),
             result_register: result_register(ir),
             regions: None,
             merges: MergeVariables::default(),
@@ -431,6 +434,10 @@ impl<'a> FuncEmitter<'a> {
     /// searching from a cursor already past their own annotations.
     fn emit_with_provenance(mut self) -> (PseudocodeArtifact, Vec<FunctionProvenance>) {
         let fn_name = sanitize_name(&self.ir.name);
+        self.dispatch_calls = dispatch_table_calls(self.ir, |before, target| {
+            let stub = self.called_stub(before, target);
+            stub.is_some_and(|stub| stub.preserves_registers)
+        });
 
         // One parameter per register the Dart convention passes an argument in.
         // A lower bound, not a signature: arguments past the sixth are

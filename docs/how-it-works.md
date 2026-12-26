@@ -788,6 +788,11 @@ The decompiler has two layers:
 - a value that names a register is dropped when that register is written, so `reg9 + 1` is never read after `x9` changed
 - a computed value too long to substitute (over 512 characters) is written once as `final tN = ...;`
 - call emission for direct and indirect targets
+- calls through the dispatch table, as `receiver.sel<offset>(arguments)`, with the arguments the call site shows:
+  - a callee takes all its arguments on the Dart stack, or its receiver in `x1` and the next ones in registers; a receiver in an outgoing slot (`[x15, #N]`) tells the first kind, and there the slots give the list exactly
+  - in the second kind an argument is a register, in order from `x2`, that the block wrote and nothing has read since; a register reloaded from the frame before the class id is loaded does not count, and unboxed doubles (`d0` to `d5`) are listed after the others
+  - a list with no `args:` label is complete: since the last call that changes registers, no path wrote the next argument register
+  - otherwise it is labelled `args: lower bound`, or `args: unknown` when empty; the usual reason is a parameter of the function passed on in the register it came in
 
 2. post processing passes:
 - unwrapping synthetic single-iteration `while (true)` wrappers with no `continue` and no `break;` leaving the loop except a trailing top-level one, which is dropped with the loop
