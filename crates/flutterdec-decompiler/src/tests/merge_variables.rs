@@ -350,3 +350,27 @@ fn a_variable_named_inside_a_string_is_not_read() {
     assert!(out.contains("\"local_j3_x7\""), "{out}");
     assert!(!out.contains("= 7;") && !out.contains("= 9;"), "{out}");
 }
+
+#[test]
+fn a_branch_to_the_next_block_assigns_whichever_way_it_goes() {
+    let out = stored_over(vec![
+        blk(
+            0,
+            0x1000,
+            lines_at(0x1000, &["mov x3, #0", "cbz x2, 0x1008"]),
+            vec![1],
+        ),
+        blk(1, 0x1008, lines_at(0x1008, &["cbz x7, 0x1300"]), vec![2, 3]),
+        blk(
+            2,
+            0x1200,
+            lines_at(0x1200, &["add x3, x3, #1", "sub x7, x7, #1"]),
+            vec![1],
+        ),
+        blk(3, 0x1300, lines_at(0x1300, &["mov x0, x3", "ret"]), vec![]),
+    ]);
+    let (entry, looped) = out.split_once("while (true) {").expect(&out);
+    assert!(entry.contains("tmp1 = 0;"), "{out}");
+    assert!(!entry.contains("if ("), "{out}");
+    assert!(looped.contains("tmp1 = (tmp1 + 1);"), "{out}");
+}

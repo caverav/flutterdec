@@ -1016,6 +1016,10 @@ impl<'a> FuncEmitter<'a> {
                     };
                 }
                 IROp::Branch => {
+                    let taken = self.branch_target_block(&ins.target);
+                    if let Some(next) = taken.filter(|t| self.va_to_id.get(&(ins.va + 4)) == Some(t)) {
+                        return Flow::Goto(next);
+                    }
                     let (mnemonic, ops) = split_instruction(&ins.src);
                     let condition = match self.branch_condition(&mnemonic, &ops) {
                         Some(c) => Self::clean_expr(c),
@@ -1024,7 +1028,6 @@ impl<'a> FuncEmitter<'a> {
                             "/* cond */".to_string()
                         }
                     };
-                    let taken = self.branch_target_block(&ins.target);
                     let not_taken = self
                         .regions
                         .as_ref()
