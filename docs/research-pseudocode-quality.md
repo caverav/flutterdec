@@ -674,6 +674,56 @@ naive "registers written before the call" proxy achieved only 41% unanimity
 across 671 multi-site selectors, which is evidence the naive version is not good
 enough rather than evidence the check is wrong.
 
+Done for the arguments of dispatch-table calls, from the call site alone:
+
+- A receiver stored to an outgoing slot means the stack convention. The slots below
+  it are the arguments, highest first.
+- Otherwise the arguments are the unbroken run of registers from `x2` that the block
+  wrote and nothing has read since. "Written before the call" also counted registers
+  used for something else: against the most that other sites of the same offset can
+  pass, it was over at 2,491 of 5,356 LocalSend sites, and this rule at 210.
+- A register reloaded from the frame before the class id is loaded was restored by
+  the register allocator. Not counting those took the complete lists that are longer
+  than what the callee reads from 225 to 60.
+- The list is complete when no path wrote the next register since the last call.
+
+| dispatch-table calls | LocalSend 1.17.0 | before | an obfuscated app (Dart 3.11.1) | before |
+|---|---:|---:|---:|---:|
+| recognised | 11,895 | 10,773 | 4,654 | 4,020 |
+| complete, with arguments | 3,687 | 0 | 1,446 | 0 |
+| complete, empty | 2,712 | 0 | 761 | 0 |
+| `args: lower bound` | 1,938 | 7,855 | 922 | 2,753 |
+| `args: unknown` | 3,558 | 2,918 | 1,525 | 1,267 |
+| `receiver: unrecovered` | 16 | 4,476 | 8 | 1,361 |
+
+The calls that were not recognised have offset zero and use the class id as the index
+without a move. `args: unknown` went up because the old rule printed registers that
+were no arguments.
+
+LocalSend is not obfuscated, so its dispatch table says which methods an offset can
+reach, and the code of those methods which argument registers they read:
+
+| printed list against those methods | complete | `args: lower bound` |
+|---|---:|---:|
+| as many arguments as one of them reads | 6,203 | 1,644 |
+| more, and one of them has optional parameters | 103 | 102 |
+| between two of them | 7 | 49 |
+| more than any of them reads | 44 | 105 |
+| fewer than any of them reads | 4 | 19 |
+| no such method | 38 | 19 |
+
+The reference undercounts: a parameter that a method ignores, or passes on in the
+register it came in, is not read. Of the 44 longer complete lists, 17 were checked.
+In 16 the list is right (`where`, `doFinal`, `getOffsetToReveal`). One is wrong: at
+`0x619b3c` the compiler put a constant in `x3` before it loaded the class id, and the
+call to `[]` shows it as a second argument. Not counting such constants would lose
+real arguments elsewhere. The 105 longer lower bounds were not checked, so a lower
+bound can also hold a register that is no argument.
+
+By consensus, 606 of the 617 offsets with a complete list have the same count at every
+site. Of the other 11, nine are methods with optional parameters, one is the wrong list
+above, and at 6275 two selectors share the offset.
+
 **R5, Switchable-call recovery.** Second zero-metadata call family: the pool
 index loaded into `IC_DATA_REG` is as stable a selector identity as the
 dispatch-table offset, and the `ldur x30, [x30, #7]` + `blr x30` shape is
@@ -719,10 +769,10 @@ Landed, `cargo test --workspace` green, `fmt` and `clippy` clean:
 - `flutterdec-decompiler`: `helpers/dispatch_table.rs` recovers canonical
   selector offsets from all four immediate encodings, with kill-on-definition on
   both keys and receiver names so a stale register cannot fabricate a selector or
-  a receiver. `emit_call` prefers it over every heuristic. Arguments are the
+  a receiver. `emit_call` prefers it over every heuristic. Arguments were the
   registers of `DartCallingConvention::kCpuRegistersForArgs` with a definition
-  reaching the call, labelled `args: lower bound`, or `args: unknown` when none,
-  so an empty list is never read as a recovered zero-arity method.
+  reaching the call, never claimed to be the whole list. R4 has the rule that
+  replaced this one.
   Pool-string selector guesses are demoted from identifiers to
   `selector candidate, unverified` comments and still propagate through spills
   and field round-trips, so the evidence survives without the false claim.

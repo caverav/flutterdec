@@ -1,21 +1,28 @@
 /// Recovered Dart AOT dispatch-table call.
 ///
 /// `flutterdec` cannot name the target method without snapshot metadata, but the
-/// selector it dispatches on is encoded in the instruction stream, so calls to
-/// the same method are identifiable across the whole binary.
+/// selector it dispatches on is encoded in the instruction stream. Calls of one
+/// selector share an offset across the whole binary. The converse does not hold: two
+/// selectors implemented by different classes can have the same one.
 pub(super) struct DispatchCall {
     /// `DispatchTable` selector offset, canonical: the same integer the Dart
     /// compiler assigned the selector, so a recovered selector table can be
     /// joined onto it by equality.
     pub(super) selector_offset: i64,
-    /// Register holding the receiver whose class id indexed the table, when the
-    /// header load is in the same block.
-    pub(super) receiver: Option<String>,
-    /// Argument registers with a definition reaching this call, in convention
-    /// order. A lower bound on the real argument list, not a signature: a
-    /// pass-through parameter defined in an earlier block is not counted, and
-    /// stack-passed arguments are not modelled at all.
-    pub(super) argument_registers: Vec<String>,
+    /// The object whose class id indexed the table.
+    pub(super) receiver: Option<Argument>,
+    /// In parameter order, except that doubles in registers come last.
+    pub(super) arguments: Vec<Argument>,
+    /// Whether the call can pass nothing beyond `arguments`.
+    pub(super) complete: bool,
+}
+
+/// Where a caller leaves one argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Argument {
+    Register(&'static str),
+    /// Byte offset from the Dart stack pointer, `x15`, at the call.
+    Slot(i64),
 }
 
 /// `DispatchTable::kOriginElement` for ARM64 (`runtime/vm/dispatch_table.h`):
@@ -29,23 +36,71 @@ const DISPATCH_TABLE_ORIGIN_ELEMENT: i64 = 4096;
 /// `ARGS_DESC_REG`, so neither appears; further arguments go on the stack.
 pub(super) const DART_ARGUMENT_REGISTERS: [&str; 6] = ["x1", "x2", "x3", "x5", "x6", "x7"];
 
-/// What an instruction contributes to dispatch-call recognition. Computed from
-/// the pre-instruction state, then applied after the destination registers are
-/// invalidated, so a register can be its own source.
+/// `DartCallingConvention::kFpuRegistersForArgs`, for unboxed doubles.
+const DART_DOUBLE_ARGUMENT_REGISTERS: [&str; 6] = ["d0", "d1", "d2", "d3", "d4", "d5"];
+
+/// The entry of the dispatch table a call goes through. An object is the number
+/// `CallSetup::values` gives it, which copies of it share.
+#[derive(Clone, Copy)]
+struct TableTarget {
+    /// The selector offset, relative to the origin element.
+    offset: i64,
+    receiver: Option<usize>,
+    class_id: usize,
+}
+
+/// What an instruction contributes to dispatch-call recognition.
 enum DispatchBinding {
     /// Materialised integer, possibly assembled from `movz`/`movk` halves.
     Constant(String, i64),
-    /// Register holds a class id. The receiver it came from is `None` once that
-    /// register is redefined, which loses the receiver name without losing the
-    /// fact that this register indexes the dispatch table.
-    ClassId(String, Option<String>),
-    /// Dispatch table index: selector offset relative to the origin element,
-    /// with the receiver it will be applied to.
-    TableIndex(String, i64, Option<String>),
-    /// Loaded target entry: register now holds the callee reached through that
-    /// selector offset. Resolved eagerly, because the load usually overwrites
-    /// the index register it reads.
-    TableEntry(String, i64, Option<String>),
+    /// Register holds the class id of the receiver.
+    ClassId(String, usize),
+    /// Register holds the index of an entry in the dispatch table.
+    TableIndex(String, TableTarget),
+    /// Register holds the callee loaded from that entry. Resolved eagerly, because
+    /// the load usually overwrites the index register it reads.
+    TableEntry(String, TableTarget),
+}
+
+/// Where arguments of the next call may already be, over every path to a point.
+#[derive(Default, Clone)]
+struct PassedSoFar {
+    /// Argument registers holding something other than what the last call left there, and
+    /// `x0` until something reads or replaces its result. Until it is read the result may
+    /// be a double, which is in `d0` and can be an argument without being moved.
+    held: BTreeSet<&'static str>,
+    /// Slots of the outgoing area stored to since the last call.
+    slots: BTreeSet<i64>,
+}
+
+impl PassedSoFar {
+    fn merge(&mut self, other: &Self) -> bool {
+        let known = self.held.len() + self.slots.len();
+        self.held.extend(&other.held);
+        self.slots.extend(&other.slots);
+        self.held.len() + self.slots.len() != known
+    }
+
+    fn may_hold(&self, reg: &str) -> bool {
+        self.held.contains(reg) || (reg == "d0" && self.held.contains("x0"))
+    }
+}
+
+/// What a block has set up for its next call.
+#[derive(Default)]
+struct CallSetup {
+    passed: PassedSoFar,
+    constants: HashMap<String, i64>,
+    class_id_of: HashMap<String, usize>,
+    indices: HashMap<String, TableTarget>,
+    entries: HashMap<String, TableTarget>,
+    /// A number for the value in each register and slot, the same for a copy of it.
+    values: HashMap<String, usize>,
+    slot_values: BTreeMap<i64, usize>,
+    next_value: usize,
+    /// Registers written in this block and not read since. A call leaves nothing in
+    /// them, so such a value is there for the call to take.
+    unread: HashSet<String>,
 }
 
 /// Recognise dispatch-table calls, keyed by the `blr` address.
@@ -64,203 +119,310 @@ enum DispatchBinding {
 /// `movz`/`movk` into a scratch register followed by `add`, so all three
 /// encodings are folded here. Anchoring on the scaled `[x21, ...]` load keeps
 /// unrelated constant materialisation out.
-pub(super) fn dispatch_table_calls(ir: &FunctionIr) -> HashMap<u64, DispatchCall> {
-    let mut out = HashMap::new();
-
-    for block in &ir.blocks {
-        // Reset per block: the idiom is contiguous, and carrying state across a
-        // control-flow join would invent selectors.
-        let mut constants: HashMap<String, i64> = HashMap::new();
-        let mut class_id_of: HashMap<String, Option<String>> = HashMap::new();
-        let mut indices: HashMap<String, (i64, Option<String>)> = HashMap::new();
-        let mut entries: HashMap<String, (i64, Option<String>)> = HashMap::new();
-        // Argument registers written since the last call boundary. Dart moves
-        // arguments into place immediately before the call, so this is the set
-        // the call actually passes, minus any pass-through parameter it never
-        // had to touch.
-        let mut defined_args: HashSet<String> = HashSet::new();
-
-        for ins in &block.instrs {
-            let (mnemonic, ops) = split_instruction(&ins.src);
-
-            if mnemonic == "blr" || mnemonic == "bl" {
-                if mnemonic == "blr" {
-                    if let Some(dispatch) = canonical_reg(ops.first().map_or("", String::as_str))
-                        .and_then(|target| entries.get(&target))
-                    {
-                        let selector_offset = dispatch.0 + DISPATCH_TABLE_ORIGIN_ELEMENT;
-                        // A real selector offset indexes the dispatch table, so it
-                        // cannot be negative. A wide shifted `sub` can drive the
-                        // sum below zero, which means the arithmetic was not a
-                        // selector calculation: a failed recovery, not a selector
-                        // named `sel-16773119`.
-                        if selector_offset < 0 {
-                            continue;
-                        }
-                        let receiver = dispatch.1.clone();
-                        out.insert(
-                            ins.va,
-                            DispatchCall {
-                                selector_offset,
-                                argument_registers: DART_ARGUMENT_REGISTERS
-                                    .iter()
-                                    .filter(|reg| defined_args.contains(**reg))
-                                    .filter(|reg| Some(reg.to_string()) != receiver)
-                                    .map(|reg| reg.to_string())
-                                    .collect(),
-                                receiver,
-                            },
-                        );
-                    }
-                }
-                // A call clobbers the argument and scratch registers; nothing
-                // tracked here survives it.
-                constants.clear();
-                class_id_of.clear();
-                indices.clear();
-                entries.clear();
-                defined_args.clear();
-                continue;
+///
+/// The arguments follow from `ComputeCallingConvention`
+/// (`runtime/vm/compiler/backend/dart_calling_conventions.cc`). The callee takes
+/// either every argument on the stack or its receiver in `x1`, with the rest of its
+/// fixed parameters in the registers after it. Only a register takes evidence: a slot
+/// is stored to for nothing else.
+///
+/// `keeps_registers` tells, from the instructions before a call and its target, whether
+/// the call leaves the registers as they were. An argument set before one still counts.
+pub(super) fn dispatch_table_calls(
+    ir: &FunctionIr,
+    keeps_registers: impl Fn(&[LlirInstr], &str) -> bool,
+) -> HashMap<u64, DispatchCall> {
+    let mut found = HashMap::new();
+    let uses_table = |ins: &LlirInstr| ins.src.contains("[x21, ");
+    if !ir.blocks.iter().any(|block| block.instrs.iter().any(uses_table)) {
+        return found;
+    }
+    let blocks: HashMap<usize, &BasicBlock> = ir.blocks.iter().map(|b| (b.id, b)).collect();
+    let mut entered: HashMap<usize, PassedSoFar> = HashMap::new();
+    if let Some(first) = ir.blocks.first() {
+        let registers = DART_ARGUMENT_REGISTERS.iter();
+        let held = registers.chain(&DART_DOUBLE_ARGUMENT_REGISTERS).copied().collect();
+        entered.insert(first.id, PassedSoFar { held, ..PassedSoFar::default() });
+    }
+    // Every block once, those no edge reaches included, and again when more reaches it.
+    let mut pending: Vec<usize> = ir.blocks.iter().rev().map(|block| block.id).collect();
+    while let Some(id) = pending.pop() {
+        let Some(block) = blocks.get(&id) else {
+            continue;
+        };
+        let mut setup = CallSetup {
+            passed: entered.get(&id).cloned().unwrap_or_default(),
+            ..CallSetup::default()
+        };
+        for (at, ins) in block.instrs.iter().enumerate() {
+            if let Some(call) = setup.step(ins) {
+                found.insert(ins.va, call);
             }
-
-            let binding = dispatch_binding(&mnemonic, &ops, &constants, &class_id_of, &indices);
-
-            let mut overwritten: Vec<String> = Vec::new();
-            for reg in written_registers(&mnemonic, &ops) {
-                constants.remove(&reg);
-                class_id_of.remove(&reg);
-                indices.remove(&reg);
-                entries.remove(&reg);
-                // The receiver is remembered by register name, so redefining
-                // that register invalidates it as a receiver too. Without this
-                // the call renders whatever value landed there instead, which
-                // is a confidently wrong receiver rather than an honest unknown.
-                for receiver in class_id_of.values_mut() {
-                    if receiver.as_deref() == Some(reg.as_str()) {
-                        *receiver = None;
-                    }
-                }
-                for (_, receiver) in indices.values_mut().chain(entries.values_mut()) {
-                    if receiver.as_deref() == Some(reg.as_str()) {
-                        *receiver = None;
-                    }
-                }
-                if DART_ARGUMENT_REGISTERS.contains(&reg.as_str()) {
-                    defined_args.insert(reg.clone());
-                }
-                overwritten.push(reg);
+            if ins.op == IROp::Call {
+                let kept = keeps_registers(&block.instrs[..at], &ins.target);
+                setup.after_call(kept);
             }
-
-            // The binding was computed from the pre-instruction state, so its
-            // receiver can name a register this same instruction just
-            // overwrote. Keeping it would render a receiver that no longer
-            // holds the receiver value.
-            let live = |receiver: Option<String>| {
-                receiver.filter(|name| !overwritten.iter().any(|reg| reg == name))
-            };
-            match binding {
-                Some(DispatchBinding::Constant(reg, value)) => {
-                    constants.insert(reg, value);
-                }
-                Some(DispatchBinding::ClassId(reg, receiver)) => {
-                    class_id_of.insert(reg, live(receiver));
-                }
-                Some(DispatchBinding::TableIndex(reg, offset, receiver)) => {
-                    indices.insert(reg, (offset, live(receiver)));
-                }
-                Some(DispatchBinding::TableEntry(reg, offset, receiver)) => {
-                    entries.insert(reg, (offset, live(receiver)));
-                }
-                None => {}
+        }
+        for succ in &block.succs {
+            if entered.entry(*succ).or_default().merge(&setup.passed) {
+                pending.push(*succ);
             }
         }
     }
-
-    out
+    found
 }
 
-fn dispatch_binding(
-    mnemonic: &str,
-    ops: &[String],
-    constants: &HashMap<String, i64>,
-    class_id_of: &HashMap<String, Option<String>>,
-    indices: &HashMap<String, (i64, Option<String>)>,
-) -> Option<DispatchBinding> {
-    let dst = canonical_reg(ops.first()?)?;
+impl CallSetup {
+    /// Follow one instruction, and describe the call it makes through the table.
+    fn step(&mut self, ins: &LlirInstr) -> Option<DispatchCall> {
+        let (mnemonic, ops) = instruction_parts(ins);
+        if ins.op == IROp::Call {
+            let entry = canonical_reg(&ins.target).and_then(|target| self.entries.get(&target));
+            return entry.and_then(|target| self.call(*target));
+        }
 
-    match mnemonic {
-        // `AddImmediate` with a zero offset degenerates to a register move, in
-        // which case the class id indexes the table directly and the selector
-        // offset is the origin element itself.
-        "mov" | "movz" if ops.len() == 2 => match parse_int(&ops[1]) {
-            Some(value) => Some(DispatchBinding::Constant(dst, value)),
-            None => Some(DispatchBinding::TableIndex(
-                dst,
-                0,
-                class_id_of.get(&canonical_reg(&ops[1])?)?.clone(),
-            )),
-        },
-        "movk" if ops.len() >= 2 => {
-            let half = parse_int(&ops[1])?;
-            let shift = ops
-                .get(2)
-                .and_then(|s| s.split('#').nth(1))
-                .and_then(|s| s.trim().parse::<u32>().ok())
-                .unwrap_or(0);
-            // `movk` shifts are 0, 16, 32 or 48. The value is parsed from
-            // disassembly text, so anything wider is a misparse and would panic
-            // the shift in a debug build.
-            let mask = 0xffffi64.checked_shl(shift)?;
-            let kept = constants.get(&dst).copied().unwrap_or(0) & !mask;
-            Some(DispatchBinding::Constant(dst, kept | half.checked_shl(shift)?))
-        }
-        // The dispatch table load is a scaled register-offset form, which no
-        // other Dart idiom uses off x21.
-        "ldr" if ops.len() == 2 => {
-            let index = dispatch_table_index(&ops[1])?;
-            let (offset, receiver) = indices.get(&index)?;
-            Some(DispatchBinding::TableEntry(dst, *offset, receiver.clone()))
-        }
-        // The object header sits one byte below the tagged receiver
-        // (`kHeapObjectTag`), which is what proves the loaded word is a header.
-        "ldur" if ops.len() == 2 => match parse_mem_operand(&ops[1])? {
-            (base, -1) => Some(DispatchBinding::ClassId(dst, Some(base))),
+        let binding = self.binding(&mnemonic, &ops);
+        let copied = match (mnemonic.as_str(), ops.as_slice()) {
+            ("mov", [_, from]) => canonical_reg(from).map(|from| self.value_in(from)),
             _ => None,
-        },
-        // Class id is a bitfield of the header word. The position is derived
-        // from the size tag's width (`ClassIdTag` in `runtime/vm/raw_object.h`)
-        // and has moved between SDK versions, so it is deliberately not
-        // asserted: provenance from the header load plus use as the dispatch
-        // table index is what identifies the value. Hardcoding the position
-        // would turn a layout change into silent zero recovery.
-        "ubfx" | "ubfiz" | "lsr" if ops.len() >= 3 => {
-            let src = canonical_reg(&ops[1])?;
-            Some(DispatchBinding::ClassId(dst, class_id_of.get(&src)?.clone()))
+        };
+        for reg in registers_read(&mnemonic, &ops) {
+            self.unread.remove(&reg);
+            if reg == "x0" {
+                self.passed.held.remove("x0");
+            }
         }
-        // Offsets that are a multiple of 4096 encode as a shifted immediate,
-        // e.g. `sub x30, x0, #1, lsl #12`.
-        "add" | "sub" if ops.len() == 3 || ops.len() == 4 => {
-            let src = canonical_reg(&ops[1])?;
-            let magnitude = parse_int(&ops[2])
-                .or_else(|| constants.get(&canonical_reg(&ops[2])?).copied())?;
-            let shift = match ops.get(3) {
-                Some(op) => shift_amount(op)?,
-                None => 0,
-            };
-            let magnitude = magnitude.checked_shl(shift)?;
-            let offset = if mnemonic == "sub" {
-                -magnitude
+        if let Some(slot) = outgoing_slot(&mnemonic, &ops) {
+            for (at, stored) in ops[..ops.len() - 1].iter().enumerate() {
+                let value = match canonical_reg(stored) {
+                    Some(reg) => self.value_in(reg),
+                    None => self.new_value(),
+                };
+                let slot = slot + 8 * at as i64;
+                self.slot_values.insert(slot, value);
+                self.passed.slots.insert(slot);
+            }
+        }
+        for reg in written_registers(&mnemonic, &ops) {
+            self.constants.remove(&reg);
+            self.class_id_of.remove(&reg);
+            self.indices.remove(&reg);
+            self.entries.remove(&reg);
+            if reg == "x15" {
+                self.slot_values.clear();
+                self.passed.slots.clear();
+            }
+            let mut registers = DART_ARGUMENT_REGISTERS
+                .iter()
+                .chain(&DART_DOUBLE_ARGUMENT_REGISTERS);
+            self.passed.held.extend(registers.find(|name| **name == reg));
+            let value = copied.unwrap_or_else(|| self.new_value());
+            self.values.insert(reg.clone(), value);
+            if reg == "x0" && self.passed.held.remove("x0") {
+                self.passed.held.insert("d0");
+            }
+            // Arguments are moved after the class id is loaded. A register reloaded from
+            // the frame before that is one the register allocator restored.
+            if self.class_id_of.is_empty() && reloads_from_frame(&mnemonic, &ops) {
+                self.unread.remove(&reg);
             } else {
-                magnitude
-            };
-            Some(DispatchBinding::TableIndex(
-                dst,
-                offset,
-                class_id_of.get(&src).cloned().flatten(),
-            ))
+                self.unread.insert(reg);
+            }
         }
-        _ => None,
+        match binding {
+            Some(DispatchBinding::Constant(reg, value)) => {
+                self.constants.insert(reg, value);
+            }
+            Some(DispatchBinding::ClassId(reg, receiver)) => {
+                self.class_id_of.insert(reg, receiver);
+            }
+            Some(DispatchBinding::TableIndex(reg, target)) => {
+                self.indices.insert(reg, target);
+            }
+            Some(DispatchBinding::TableEntry(reg, target)) => {
+                self.entries.insert(reg, target);
+            }
+            None => {}
+        }
+        None
     }
+
+    fn after_call(&mut self, keeps_registers: bool) {
+        let passed = std::mem::take(&mut self.passed);
+        *self = Self::default();
+        if keeps_registers {
+            self.passed = passed;
+        } else {
+            self.passed.held.insert("x0");
+        }
+    }
+
+    fn new_value(&mut self) -> usize {
+        self.next_value += 1;
+        self.next_value
+    }
+
+    fn value_in(&mut self, reg: String) -> usize {
+        let unnamed = self.next_value + 1;
+        let value = *self.values.entry(reg).or_insert(unnamed);
+        self.next_value = self.next_value.max(value);
+        value
+    }
+
+    /// Describe a call through the table. `None` when the offset is negative, which
+    /// no selector has: a wide shifted `sub` can get there, and then the arithmetic was
+    /// not a selector calculation.
+    fn call(&self, target: TableTarget) -> Option<DispatchCall> {
+        let receiver = target.receiver;
+        let selector_offset = target.offset + DISPATCH_TABLE_ORIGIN_ELEMENT;
+        if selector_offset < 0 {
+            return None;
+        }
+        let slots = &self.passed.slots;
+        let is_receiver = |value: Option<&usize>| receiver.is_some() && value == receiver.as_ref();
+        // Without a slot there is nowhere else for it.
+        let in_x1 = is_receiver(self.values.get("x1")) || (receiver.is_none() && slots.is_empty());
+        let stored = |slot: &&i64| is_receiver(self.slot_values.get(slot));
+        // The first argument is in the highest slot, above it only a type argument
+        // vector. When the class id came from another block, slots and no arguments
+        // descriptor say the receiver is there too: it was at all but one of the 4,391
+        // calls with both in two apps whose receiver is known. So does `x1` when it
+        // still holds the class id, or the object in that slot.
+        let receiver_slot = slots.iter().rev().find(stored).or_else(|| {
+            let highest = slots.last()?;
+            let elsewhere = self.values.get("x1").is_some_and(|value| {
+                *value == target.class_id || self.slot_values.get(highest) == Some(value)
+            });
+            let on_stack = !in_x1 && (elsewhere || !self.unread.contains("x4"));
+            on_stack.then_some(highest)
+        });
+
+        let mut arguments = Vec::new();
+        let mut complete = in_x1 || receiver_slot.is_some();
+        if receiver_slot.is_none() {
+            for registers in [&DART_ARGUMENT_REGISTERS[1..], &DART_DOUBLE_ARGUMENT_REGISTERS] {
+                let set = registers.iter().take_while(|reg| self.unread.contains(**reg));
+                let set: Vec<_> = set.map(|reg| Argument::Register(reg)).collect();
+                let next = registers.get(set.len());
+                complete &= next.is_none_or(|reg| !self.passed.may_hold(reg));
+                arguments.extend(set);
+            }
+        }
+        let below = slots.range(..receiver_slot.copied().unwrap_or(i64::MAX));
+        complete &= below.clone().enumerate().all(|(at, slot)| *slot == 8 * at as i64);
+        arguments.extend(below.rev().map(|slot| Argument::Slot(*slot)));
+        Some(DispatchCall {
+            selector_offset,
+            receiver: receiver_slot
+                .map(|slot| Argument::Slot(*slot))
+                .or(in_x1.then_some(Argument::Register("x1"))),
+            arguments,
+            complete,
+        })
+    }
+
+    fn binding(&mut self, mnemonic: &str, ops: &[String]) -> Option<DispatchBinding> {
+        let dst = canonical_reg(ops.first()?)?;
+
+        match mnemonic {
+            "mov" | "movz" if ops.len() == 2 => match parse_int(&ops[1]) {
+                Some(value) => Some(DispatchBinding::Constant(dst, value)),
+                None => {
+                    let receiver = *self.class_id_of.get(&canonical_reg(&ops[1])?)?;
+                    Some(DispatchBinding::ClassId(dst, receiver))
+                }
+            },
+            "movk" if ops.len() >= 2 => {
+                let half = parse_int(&ops[1])?;
+                let shift = ops
+                    .get(2)
+                    .and_then(|s| s.split('#').nth(1))
+                    .and_then(|s| s.trim().parse::<u32>().ok())
+                    .unwrap_or(0);
+                // `movk` shifts are 0, 16, 32 or 48. The value is parsed from
+                // disassembly text, so anything wider is a misparse and would panic
+                // the shift in a debug build.
+                let mask = 0xffffi64.checked_shl(shift)?;
+                let kept = self.constants.get(&dst).copied().unwrap_or(0) & !mask;
+                Some(DispatchBinding::Constant(dst, kept | half.checked_shl(shift)?))
+            }
+            // The dispatch table load is a scaled register-offset form, which no
+            // other Dart idiom uses off x21.
+            "ldr" if ops.len() == 2 => {
+                let index = dispatch_table_index(&ops[1])?;
+                // `AddImmediate` with a zero offset degenerates to a register move, in
+                // which case the class id indexes the table directly and the selector
+                // offset is the origin element itself.
+                let target = match (self.indices.get(&index), self.class_id_of.get(&index)) {
+                    (Some(target), _) => *target,
+                    (None, Some(receiver)) => TableTarget {
+                        offset: 0,
+                        receiver: Some(*receiver),
+                        class_id: self.value_in(index),
+                    },
+                    (None, None) => return None,
+                };
+                Some(DispatchBinding::TableEntry(dst, target))
+            }
+            // The object header sits one byte below the tagged receiver
+            // (`kHeapObjectTag`), which is what proves the loaded word is a header.
+            "ldur" if ops.len() == 2 => match parse_mem_operand(&ops[1])? {
+                (base, -1) => Some(DispatchBinding::ClassId(dst, self.value_in(base))),
+                _ => None,
+            },
+            // Class id is a bitfield of the header word. The position is derived
+            // from the size tag's width (`ClassIdTag` in `runtime/vm/raw_object.h`)
+            // and has moved between SDK versions, so it is deliberately not
+            // asserted: provenance from the header load plus use as the dispatch
+            // table index is what identifies the value. Hardcoding the position
+            // would turn a layout change into silent zero recovery.
+            "ubfx" | "ubfiz" | "lsr" if ops.len() >= 3 => {
+                let receiver = *self.class_id_of.get(&canonical_reg(&ops[1])?)?;
+                Some(DispatchBinding::ClassId(dst, receiver))
+            }
+            // Offsets that are a multiple of 4096 encode as a shifted immediate,
+            // e.g. `sub x30, x0, #1, lsl #12`.
+            "add" | "sub" if ops.len() == 3 || ops.len() == 4 => {
+                let src = canonical_reg(&ops[1])?;
+                let magnitude = parse_int(&ops[2])
+                    .or_else(|| self.constants.get(&canonical_reg(&ops[2])?).copied())?;
+                let shift = match ops.get(3) {
+                    Some(op) => shift_amount(op)?,
+                    None => 0,
+                };
+                let magnitude = magnitude.checked_shl(shift)?;
+                let offset = if mnemonic == "sub" {
+                    -magnitude
+                } else {
+                    magnitude
+                };
+                let target = TableTarget {
+                    offset,
+                    receiver: self.class_id_of.get(&src).copied(),
+                    class_id: self.value_in(src),
+                };
+                Some(DispatchBinding::TableIndex(dst, target))
+            }
+            _ => None,
+        }
+    }
+}
+
+fn reloads_from_frame(mnemonic: &str, ops: &[String]) -> bool {
+    let place = ops.last().and_then(|op| parse_mem_operand(op));
+    mnemonic.starts_with("ld") && place.is_some_and(|(base, _)| base == "x29")
+}
+
+/// The slot of the outgoing argument area an instruction stores to, the first of a pair.
+///
+/// A store that moves `x15` pushes a value to pop later, which is no argument.
+pub(super) fn outgoing_slot(mnemonic: &str, ops: &[String]) -> Option<i64> {
+    let place = ops.last()?;
+    let stores = matches!(mnemonic, "str" | "stur" | "stp")
+        && index_writeback(ops).is_none()
+        && parse_indexed_operand(place).is_none();
+    let (base, offset) = parse_mem_operand(place).filter(|_| stores)?;
+    (base == "x15" && offset >= 0).then_some(offset)
 }
 
 /// Left-shift amount of a shifted-immediate operand, e.g. `lsl #12`.

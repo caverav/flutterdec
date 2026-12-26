@@ -510,6 +510,24 @@ Use only classes that the receiver can have. The compiler packs the rows of diff
 table, so for a class without that method the slot can hold a method of another selector. A list of every
 class id for one offset therefore contains wrong targets.
 
+## Reading The Arguments Of A Virtual Call
+
+The comment after such a call says how much of its argument list was recovered:
+
+| comment ends with | meaning |
+|---|---|
+| `selector_offset: N` | The list is complete, also when it is empty. |
+| `args: lower bound` | These arguments were found, and there may be more after them. |
+| `args: unknown` | No argument was found, which does not mean that there is none. |
+| `receiver: unrecovered` | The object the method is called on was not found, and it may be among the arguments. |
+
+Unboxed doubles are passed in registers of their own, so they come after the other arguments whatever their
+place in the Dart call. Named arguments are listed by position, without their names.
+
+Arguments in registers are recognised by what the code before the call writes, so a list can now and then hold
+one too many: a value the compiler loaded early for something else. Compare calls with the same `selector_offset`
+when it matters.
+
 ## Reading Value Annotations In The Pseudocode
 
 When the paths into a merge leave different values in a register, the code after it reads a local that each

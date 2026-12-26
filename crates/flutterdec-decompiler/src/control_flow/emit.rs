@@ -432,9 +432,8 @@ impl<'a> FuncEmitter<'a> {
         // this replaces. Interior seeds are kept, because a later defined
         // argument proves the positions before it are part of the list.
         //
-        // A lower bound, like `DispatchCall::argument_registers`: a
-        // pass-through argument forwarded unchanged is missed, and stack-passed
-        // arguments are not modelled at all.
+        // A lower bound: a pass-through argument forwarded unchanged is missed, and
+        // stack-passed arguments are not modelled at all.
         let mut prefix: Vec<(bool, String)> = DART_ARGUMENT_REGISTERS
             .iter()
             .enumerate()
@@ -486,30 +485,23 @@ impl<'a> FuncEmitter<'a> {
             // over every heuristic below.
             if let Some(dispatch) = self.dispatch_calls.get(&va) {
                 let selector = dispatch_selector_name(dispatch.selector_offset);
-                // A receiver the recogniser could not attribute to a register is
-                // reported as unrecovered rather than given a name. Rendering the
-                // word `dispatch` in the receiver position read as an object the
-                // call was made on, which is a claim: 2,117 and 3,368 sites, 34%
-                // and 33% of all dispatch-table calls. Without a receiver the
-                // selector stands alone, which says only what is known.
-                let receiver = dispatch.receiver.as_ref().map(|reg| self.lookup_reg(reg));
-                // Only argument registers the call site actually defined, in
-                // `DartCallingConvention` order. A lower bound on the real
-                // argument list: stack-passed arguments are not modelled, and a
-                // pass-through parameter defined in an earlier block is missed.
-                let dispatch_args = dispatch
-                    .argument_registers
+                // A receiver the recogniser could not find is reported as unrecovered
+                // rather than given a name: any word in the receiver position reads as
+                // an object the call was made on.
+                let receiver = dispatch.receiver.map(|at| self.argument_expr(at));
+                let arguments = &dispatch.arguments;
+                let dispatch_args = arguments
                     .iter()
-                    .map(|reg| self.annotate_pool_refs(&self.lookup_reg(reg)))
+                    .map(|at| self.annotate_pool_refs(&self.argument_expr(*at)))
                     .collect::<Vec<_>>()
                     .join(", ");
                 self.dispatch_table_calls += 1;
-                // The argument list is never claimed to be complete, so an
-                // empty one is not read as a recovered zero-arity method.
-                let arity = if dispatch.argument_registers.is_empty() {
-                    "args: unknown"
-                } else {
-                    "args: lower bound"
+                // An empty list that may be missing arguments must not read as a
+                // recovered zero-arity method.
+                let arity = match (dispatch.complete, arguments.is_empty()) {
+                    (true, _) => "",
+                    (false, true) => ", args: unknown",
+                    (false, false) => ", args: lower bound",
                 };
                 let callee = match &receiver {
                     Some(receiver) => format!("{receiver}.{selector}"),
@@ -523,7 +515,7 @@ impl<'a> FuncEmitter<'a> {
                 self.push_line(
                     indent,
                     &format!(
-                        "{binding}{}({}); // dispatch table, selector_offset: {}, {}{}",
+                        "{binding}{}({}); // dispatch table, selector_offset: {}{}{}",
                         callee,
                         dispatch_args,
                         dispatch.selector_offset,
@@ -801,6 +793,16 @@ impl<'a> FuncEmitter<'a> {
         }
     }
 
+    fn argument_expr(&self, at: Argument) -> String {
+        match at {
+            Argument::Register(reg) => self.lookup_reg(reg),
+            Argument::Slot(slot) => self.state.outgoing.get(&slot).cloned().unwrap_or_else(|| {
+                let sp = self.capped_reg_value("x15").unwrap_or_else(|| "x15".to_string());
+                Self::clean_expr(Self::field_expr(&sp, slot))
+            }),
+        }
+    }
+
     /// Name the result in both return registers. An unboxed double comes back in `d0` and
     /// anything else in `x0`, and the caller reads only the one the callee set.
     fn bind_call_result(&mut self, name: String) {
@@ -831,6 +833,7 @@ impl<'a> FuncEmitter<'a> {
         // unmodelled flag writer and feeds the structurer.
         self.state.last_cmp = None;
         self.state.selector_hints.clear();
+        self.state.outgoing.clear();
     }
 
     /// Capture what this call is about to take, immediately before it takes it.

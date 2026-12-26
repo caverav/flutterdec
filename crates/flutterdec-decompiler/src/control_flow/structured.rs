@@ -2440,5 +2440,6 @@ impl<'a> FuncEmitter<'a> {
             .retain(|reg, clobber| !(written.contains(reg) || outdated(&clobber.value)));
         self.state.last_cmp = None;
         self.state.selector_hints.clear();
+        self.state.outgoing.clear();
     }
 }
