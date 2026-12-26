@@ -64,6 +64,21 @@ Comments are fine for:
 
 When a comment and the code disagree, the code wins: fix or delete the comment in the same PR.
 
+## CLI Design
+
+The CLI must follow [AXI](https://axi.md), the Agent eXperience Interface. Its
+[full text](https://github.com/kunchenguid/axi/blob/main/.agents/skills/axi/SKILL.md) is the reference. Read it before
+adding or changing a command, flag, output, error, or exit status.
+
+A PR that adds or changes any of these must follow AXI in the part it touches. Some existing behavior predates this rule
+and does not follow AXI yet, so do not use it as precedent.
+
+There is one exception. AXI defines only exit statuses 0, 1, and 2, and flutterdec keeps two more because scripts may
+depend on them:
+
+- `3`: `decompile` wrote every artifact, but missed a quality gate set on the command line
+- `4`: `adapter list` found an installed adapter that is missing or corrupt
+
 ## Commit Style
 
 Use atomic commits with format:
