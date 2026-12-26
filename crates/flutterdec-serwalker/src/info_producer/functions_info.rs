@@ -2,7 +2,7 @@ use crate::cluster::{CodeCluster, FunctionCluster};
 use crate::constants::ClassKind;
 use crate::info_producer::stub_functions_info::produce_code_stub_functions;
 use crate::info_producer::utils::{find_object_by_id, find_owner_class, find_string_by_id};
-use crate::raw_object::Code as RawCode;
+use crate::raw_object::{Code as RawCode, Mint};
 use crate::snapshot::{DataSnapshot, InstructionsSnapshot};
 use flutterdec_adapter::model::{
     ClassId, Code, CodeEntryPoint, CodeEntryPointKind, CodeId, CodeRange, Function, FunctionId,
@@ -50,6 +50,80 @@ pub(super) fn code_body_at<'a>(
         code,
         payload_start: snapshot.instruction_table.pc_offset_at(table_index)?,
     }))
+}
+
+/// Payload offset and length of a body whose Code object the compiler discarded.
+fn discarded_body_at(snapshot: &DataSnapshot, table_index: usize) -> anyhow::Result<(u64, u64)> {
+    let entry_offset = snapshot.instruction_table.pc_offset_at(table_index)?;
+    let next_table_index = table_index
+        .checked_add(1)
+        .ok_or_else(|| anyhow::anyhow!("instruction-table index overflow"))?;
+    let length = snapshot
+        .instruction_table
+        .pc_offset_at(next_table_index)?
+        .checked_sub(entry_offset)
+        .ok_or_else(|| anyhow::anyhow!("instruction-table entries are not ordered"))?;
+    Ok((entry_offset, length))
+}
+
+/// When the compiler drops a Function and keeps its Code, as `--split-debug-info` does
+/// for bodies with a catch, it replaces the owner with the class id of what it dropped
+/// (`drop_function` in the SDK's `precompiler.cc`).
+fn owner_is_a_dropped_function(snapshot: &DataSnapshot, owner: u32) -> anyhow::Result<bool> {
+    let function_cid = i64::from(snapshot.cid_for_class_kind(ClassKind::Function)?);
+    Ok(find_object_by_id::<Mint>(snapshot, owner).is_ok_and(|cid| cid.value == function_cid))
+}
+
+/// The bodies of the functions whose Function object is not in the snapshot. They have
+/// no name and no owner. One without a Code object has no reference ID either, so it
+/// takes one after the snapshot's last.
+fn dropped_functions(
+    snapshot: &DataSnapshot,
+    instructions: &InstructionsSnapshot,
+    codes: &mut BTreeMap<CodeId, Code>,
+) -> anyhow::Result<Vec<Function>> {
+    let code_cluster = snapshot.get_cluster::<CodeCluster>(ClassKind::Code)?;
+    let first_entry_with_code = snapshot.instruction_table.first_entry_with_code();
+    let last_ref_id = u32::try_from(snapshot.num_objects())?;
+
+    let mut functions = Vec::new();
+    for table_index in 0..snapshot.instruction_table.len() {
+        let code_id = CodeId(u32::try_from(table_index + 1)?);
+        if codes.contains_key(&code_id) {
+            continue;
+        }
+        let (id, payload_start, length, entry_points) = if table_index < first_entry_with_code {
+            let (payload_start, length) = discarded_body_at(snapshot, table_index)?;
+            let id = last_ref_id
+                .checked_add(code_id.0)
+                .ok_or_else(|| anyhow::anyhow!("dropped function ID overflow"))?;
+            (id, payload_start, length, Vec::new())
+        } else {
+            let Some(body) = code_body_at(snapshot, code_cluster, table_index)? else {
+                continue;
+            };
+            if !owner_is_a_dropped_function(snapshot, body.code.owner)? {
+                continue;
+            }
+            (
+                body.ref_id,
+                body.payload_start,
+                body.code.instructions_length_,
+                code_entry_points(instructions, body.code)?,
+            )
+        };
+        codes.insert(
+            code_id,
+            code_record(instructions, code_id, payload_start, length, entry_points)?,
+        );
+        functions.push(Function {
+            id: FunctionId(id),
+            name: None,
+            owner: None,
+            code_id,
+        });
+    }
+    Ok(functions)
 }
 
 pub(super) fn code_entry_points(
@@ -143,37 +217,28 @@ pub fn produce_functions_info(
             .map_err(|_| anyhow::anyhow!("Function code index does not fit in usize"))?;
 
         // discarded code case
-        let (payload_start, instructions_length, entry_points) = if table_index
-            < first_entry_with_code
-        {
-            let entry_offset = snapshot.instruction_table.pc_offset_at(table_index)?;
-            anyhow::ensure!(
-                function.entry_point == entry_offset,
-                "discarded Function code index {} has entry offset {}, expected {}",
-                function.code_index,
-                function.entry_point,
-                entry_offset
-            );
+        let (payload_start, instructions_length, entry_points) =
+            if table_index < first_entry_with_code {
+                let (entry_offset, instructions_length) = discarded_body_at(snapshot, table_index)?;
+                anyhow::ensure!(
+                    function.entry_point == entry_offset,
+                    "discarded Function code index {} has entry offset {}, expected {}",
+                    function.code_index,
+                    function.entry_point,
+                    entry_offset
+                );
 
-            let next_table_index = table_index
-                .checked_add(1)
-                .ok_or_else(|| anyhow::anyhow!("instruction-table index overflow"))?;
-            let next_entry_offset = snapshot.instruction_table.pc_offset_at(next_table_index)?;
-            let instructions_length = next_entry_offset
-                .checked_sub(entry_offset)
-                .ok_or_else(|| anyhow::anyhow!("instruction-table entries are not ordered"))?;
-
-            (entry_offset, instructions_length, Vec::new())
-        } else {
-            let Some(body) = code_body_at(snapshot, code_cluster, table_index)? else {
-                continue;
+                (entry_offset, instructions_length, Vec::new())
+            } else {
+                let Some(body) = code_body_at(snapshot, code_cluster, table_index)? else {
+                    continue;
+                };
+                (
+                    body.payload_start,
+                    body.code.instructions_length_,
+                    code_entry_points(instructions, body.code)?,
+                )
             };
-            (
-                body.payload_start,
-                body.code.instructions_length_,
-                code_entry_points(instructions, body.code)?,
-            )
-        };
 
         let id = function_cluster
             .first_ref_id
@@ -230,6 +295,7 @@ pub fn produce_functions_info(
         );
     }
     functions_info.extend(stubs);
+    functions_info.extend(dropped_functions(snapshot, instructions, &mut codes)?);
     functions_info.sort_by_key(|function| function.id);
 
     model.functions = functions_info;

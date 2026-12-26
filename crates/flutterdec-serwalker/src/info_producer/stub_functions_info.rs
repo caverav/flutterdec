@@ -20,8 +20,9 @@
 //!    the class.
 //!
 //! Every other Code object without a Function has no name in the snapshot and is
-//! not reported: code owned by a `Type` object, code owned by an object of any
-//! other class, and code with a null owner that no ObjectStore slot references.
+//! not reported here: code owned by a `Type` object, code owned by an object of any
+//! other class, and code with a null owner that no ObjectStore slot references. The
+//! code of a Function that the compiler dropped is in `functions_info`.
 
 use crate::cluster::CodeCluster;
 use crate::constants::ClassKind;

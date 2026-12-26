@@ -1,8 +1,8 @@
 use super::*;
 use crate::cluster::_StringCluster;
 use crate::cluster::{
-    FieldCluster, FunctionCluster, LibraryCluster, ObjectPoolCluster, PatchClassCluster,
-    TypeCluster,
+    FieldCluster, FunctionCluster, LibraryCluster, MintCluster, ObjectPoolCluster,
+    PatchClassCluster, TypeCluster,
 };
 use crate::info_producer::{
     finish_model, observed_regions, produce_model_object_info, produce_model_object_pool,
@@ -13,8 +13,8 @@ use crate::profile_reader::profile_json_dictionary::{
 use crate::program_roots::structs::{DispatchTable, FieldTable, ObjectStore};
 use crate::raw_object::_String;
 use crate::raw_object::{
-    Class, Field, Function, Library, ObjectPool, ObjectPoolEntry, ObjectPoolEntryValue, PatchClass,
-    Type,
+    Class, Field, Function, Library, Mint, ObjectPool, ObjectPoolEntry, ObjectPoolEntryValue,
+    PatchClass, Type,
 };
 use flutterdec_adapter::model::{
     Capabilities, CapabilityLevel, ClassId, CodeEntryPointKind, CodeId, FunctionAddressIndex,
@@ -92,7 +92,7 @@ fn validate_model(model: &ProgramModel) {
 }
 
 fn fixture() -> (DataSnapshot, InstructionsSnapshot) {
-    fixture_with(&[0], &[0], &[], false)
+    fixture_with(&[0], &[0], &[], false, 0)
 }
 
 /// The fixture with its own Code objects: `owners` are the owner reference IDs of
@@ -108,7 +108,9 @@ fn fixture_with(
     deferred_owners: &[u8],
     slots: &[(&str, u8)],
     monomorphic: bool,
+    discarded: usize,
 ) -> (DataSnapshot, InstructionsSnapshot) {
+    let table_len = discarded + owners.len();
     let mut profile = DataProfile::default();
     for kind in [
         ClassKind::_String,
@@ -306,9 +308,9 @@ fn fixture_with(
     );
     let mut table = Vec::new();
     table.extend_from_slice(&0u64.to_le_bytes()); // OneByteString tags
-    table.extend_from_slice(&(16 + 8 * owners.len() as u64).to_le_bytes()); // header + entries
-    let mut words = vec![0u32, owners.len() as u32, 0, 0];
-    for index in 0..owners.len() as u32 {
+    table.extend_from_slice(&(16 + 8 * table_len as u64).to_le_bytes()); // header + entries
+    let mut words = vec![0u32, table_len as u32, discarded as u32, 0];
+    for index in 0..table_len as u32 {
         words.extend([16 + 16 * index, 0]);
     }
     for word in words {
@@ -316,7 +318,7 @@ fn fixture_with(
     }
     snapshot.instruction_table = parse_instr_table_from_rodata(&mut Stream::new(&table)).unwrap();
     snapshot.resolve_entrypoints().unwrap();
-    let image_size = 16 + 16 * owners.len() as u64 + if monomorphic { 16 } else { 0 };
+    let image_size = 16 + 16 * table_len as u64 + if monomorphic { 16 } else { 0 };
     let mut instructions =
         parse_instr_snapshot(&mut Stream::new(&image_size.to_le_bytes()), &mut snapshot).unwrap();
     instructions.image_va = 0x1000;
@@ -375,7 +377,7 @@ fn v4_relationships_use_object_ids_instead_of_display_name_matches() {
 
 #[test]
 fn monomorphic_code_keeps_non_callable_body_start_out_of_entry_points() {
-    let (snapshot, instructions) = fixture_with(&[0], &[0], &[], true);
+    let (snapshot, instructions) = fixture_with(&[0], &[0], &[], true, 0);
     let mut model = empty_model_with_image(instructions.image_size);
     produce_model_object_info(&mut model, &snapshot, &instructions).unwrap();
     finish_model(&mut model);
@@ -987,6 +989,7 @@ fn stub_fixture_with_slots(slots: &[(&str, u8)]) -> (DataSnapshot, InstructionsS
         &[40], // 79: deferred, owned by Child
         slots,
         false,
+        0,
     )
 }
 
@@ -1149,6 +1152,60 @@ fn a_code_that_a_function_claims_is_not_reported_a_second_time() {
         .functions
         .iter()
         .all(|function| function.name_text() != Some("claimed_stub")));
+}
+
+#[test]
+fn a_function_the_compiler_dropped_is_reported_without_a_name() {
+    // Code indices 1..=3 are discarded and Functions 80..=82 use 1 and 2
+    let (mut snapshot, instructions) = fixture_with(
+        &[
+            100, // 70: the class id of a dropped Function
+            101, // 71: another class id
+            60,  // 72: owned by a Type
+        ],
+        &[],
+        &[],
+        false,
+        3,
+    );
+    let mint_cid = ClassKind::Mint as u32;
+    snapshot
+        .data_profile
+        .class_kind_to_cid
+        .insert(ClassKind::Mint, mint_cid);
+    let mut mints = MintCluster::default();
+    mints.first_ref_id = 100;
+    mints.objs = [ClassKind::Function, ClassKind::Type]
+        .into_iter()
+        .map(|kind| {
+            Box::new(Mint {
+                value: kind as i64,
+                ..Default::default()
+            })
+        })
+        .collect();
+    mints.set_metadata(0, mint_cid, false, false);
+    snapshot.clusters.insert(mint_cid << 2, Box::new(mints));
+    snapshot.num_objects = 101;
+
+    let mut model = empty_model_with_image(instructions.image_size);
+    produce_model_object_info(&mut model, &snapshot, &instructions).unwrap();
+    finish_model(&mut model);
+    validate_model(&model);
+
+    let ids: Vec<u32> = model
+        .functions
+        .iter()
+        .map(|function| function.id.0)
+        .collect();
+    assert_eq!(ids, [70, 80, 81, 82, 104]);
+    for (id, start_va) in [(70, 0x1000 + 64), (104, 0x1000 + 48)] {
+        let function = model.function(FunctionId(id)).unwrap();
+        assert!(function.name.is_none());
+        assert!(function.owner.is_none());
+        let range = &model.code(function.code_id).unwrap().range;
+        assert_eq!((range.start_va, range.size), (start_va, 16));
+    }
 }
 
 #[test]
