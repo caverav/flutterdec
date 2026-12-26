@@ -282,20 +282,27 @@ impl<'a> FuncEmitter<'a> {
     /// A direct tail call: `b` to `target`, an address outside the function.
     ///
     /// Named from the table a `bl` uses, so an address that table does not name stays
-    /// an address. The comment says that control does not come back and stands in for
-    /// the arguments, which are not recovered.
+    /// an address. The comment says that control does not come back.
     fn tail_call_line(&self, target: &str) -> String {
-        let name = target
-            .strip_prefix("0x")
-            .and_then(|hex| u64::from_str_radix(hex, 16).ok())
+        let va = target_va(target);
+        let args = va.map(|va| self.passed_list(va)).unwrap_or_default();
+        let name = va
             .and_then(|va| self.symbol_names.get(&va))
             .filter(|name| !is_generic_symbol_placeholder(name))
             .map(|name| sanitize_name(name))
             .filter(|name| name.chars().any(|c| c != '_'));
         match name {
-            Some(name) => format!("return {name}(); // tail call"),
-            None => format!("return tailCall_{target}();"),
+            Some(name) => format!("return {name}({args}); // tail call"),
+            None => format!("return tailCall_{target}({args});"),
         }
+    }
+
+    /// The argument list of a direct call to `va`, empty when nothing says what it passes.
+    fn passed_list(&self, va: u64) -> String {
+        let passed = self.register_arguments.get(&va).copied();
+        let values = self.passed_values(passed.unwrap_or_default());
+        let printed = values.iter().map(|value| self.annotate_pool_refs(value));
+        printed.collect::<Vec<_>>().join(", ")
     }
 
     fn is_numeric_literal_expr(expr: &str) -> bool {
@@ -422,15 +429,15 @@ impl<'a> FuncEmitter<'a> {
         } else {
             format!("final {tname} = ")
         };
-        // Arguments in `DartCallingConvention` order, truncated to the last
-        // position this call site gives evidence for. A register still holding
-        // its entry seed was never written between function entry and this
-        // call, so nothing here says it is an argument: 44.7% of direct calls
-        // define no argument register at all, and 96% define at most three,
-        // measured over 325,376 calls. Emitting a fixed six would claim an
-        // arity the code does not show, the same overreach as the fixed four
-        // this replaces. Interior seeds are kept, because a later defined
-        // argument proves the positions before it are part of the list.
+        // When nothing says which registers the callee takes, the arguments are
+        // in `DartCallingConvention` order, truncated to the last position this
+        // call site gives evidence for. A register still holding its entry seed
+        // was never written between function entry and this call, so nothing
+        // here says it is an argument: 44.7% of direct calls define no argument
+        // register at all, and 96% define at most three, measured over 325,376
+        // calls. Emitting a fixed six would claim an arity the code does not
+        // show. Interior seeds are kept, because a later defined argument proves
+        // the positions before it are part of the list.
         //
         // A lower bound: a pass-through argument forwarded unchanged is missed, and
         // stack-passed arguments are not modelled at all.
@@ -455,7 +462,10 @@ impl<'a> FuncEmitter<'a> {
         while prefix.last().is_some_and(|(informative, _)| !informative) {
             prefix.pop();
         }
-        let raw_arg_values: Vec<String> = prefix.into_iter().map(|(_, v)| v).collect();
+        let raw_arg_values = self
+            .passed_registers(&block.instrs[..at], &block.instrs[at].target)
+            .map(|passed| self.passed_values(passed))
+            .unwrap_or_else(|| prefix.into_iter().map(|(_, v)| v).collect());
         let selector_context_values = raw_arg_values
             .iter()
             .map(|a| self.selector_context_expr(a))
@@ -757,9 +767,7 @@ impl<'a> FuncEmitter<'a> {
     /// Emits a call into a known runtime stub, modelled from the SDK rather than
     /// as a Dart call.
     ///
-    /// Three facts differ. A stub's inputs are not in `DartCallingConvention`, so
-    /// the inferred argument list would describe the wrong thing entirely and is
-    /// dropped. A `GenerateSharedStub` saves and restores every non-reserved
+    /// Two facts differ. A `GenerateSharedStub` saves and restores every non-reserved
     /// register around its runtime call (`stub_code_compiler_arm64.cc:300,309`),
     /// so it clobbers no register, which matters because these are the commonest
     /// calls in the binary. And it defines a value only when the SDK stores the
@@ -775,10 +783,11 @@ impl<'a> FuncEmitter<'a> {
             .get(&va)
             .map(|n| sanitize_name(n))
             .unwrap_or_else(|| format!("fn_0x{va:x}"));
+        let args = self.passed_list(va);
         if effect.writes_result {
-            self.push_line(indent, &format!("final {tname} = {name}();"));
+            self.push_line(indent, &format!("final {tname} = {name}({args});"));
         } else {
-            self.push_line(indent, &format!("{name}();"));
+            self.push_line(indent, &format!("{name}({args});"));
         }
         if effect.preserves_registers {
             // The stub saves registers, not NZCV.

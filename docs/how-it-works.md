@@ -115,7 +115,7 @@ sequenceDiagram
 - an `Immediate` pool entry is rendered as `pool[N /* imm: V */]` (and ` (imm: V)` in the assembly listing and in Ghidra and IDA comments): decimal, and for a negative value or one from `0x10000` up also the 64-bit pattern, `3238371032 (0xc1059ed8)`. It gets no type and feeds no inference, because the model does not say whether the bits are an integer or a double. Loaded into a `d` register it is a double and prints as one: `1.0`, or `pool[N] (double: 1.0)` in the listing and the comments
 - a `String` pool entry is `pool[N] = "<literal>"` in the assembly listing and in Ghidra and IDA comments: the literal the pseudocode prints, cut at 160 characters with `...` after the closing quote. A string over 256 bytes has no hint and stays `pool[N]` everywhere
 - a pool string prints as a one-line literal: `\n`, `\r` and `\t` keep their short escape, other control characters, line separators and bidirectional controls are escaped as `\u{..}`, and inside a comment `*/` and `/*` print as `*\/` and `/\*`
-- a direct tail call (a `b` that leaves the function) prints `return <name>(); // tail call` when the table that names direct calls has a name for the target that is not a placeholder such as `sub_<va>`, and `return tailCall_0x<va>();` otherwise. Its arguments are not recovered, and it is not counted as a call
+- a direct tail call (a `b` that leaves the function) prints `return <name>(...); // tail call` when the table that names direct calls has a name for the target that is not a placeholder such as `sub_<va>`, and `return tailCall_0x<va>(...);` otherwise. It is not counted as a call
 - non-exact pool expressions preserve structure and gain inline pool mapping comments (`pool[<idx> /* "value" */]`)
 - selector evidence names an indirect call when it is pool metadata on the indirect target expression that carries an owner class; a selector in a call argument, or a pool string the target slot merely holds, is only reported, never used to rename the callee
 - selector resolution also uses pool metadata to build deterministic owner-qualified semantic paths when the metadata is evidence about the callee (the indirect target expression); in ProgramModel v5 a pool entry carries only `kind`, `value`, and `target_va`, so owner and library come from the function that `target_va` points at, resolved through typed `ClassId`/`LibraryId` edges; the same metadata on a call argument names nothing
@@ -793,6 +793,12 @@ The decompiler has two layers:
   - in the second kind an argument is a register, in order from `x2`, that the block wrote and nothing has read since; a register reloaded from the frame before the class id is loaded does not count, and unboxed doubles (`d0` to `d5`) are listed after those, then the slots, which hold what did not fit in registers
   - a list with no `args:` label is complete: since the last call that changes registers, no path wrote the next argument register, and no slot below the last one found is missing
   - otherwise it is labelled `args: lower bound`, or `args: unknown` when empty; the usual reason is a parameter of the function passed on in the register it came in
+- the arguments of any other call, in register order, the `d` registers after the `x` ones:
+  - when the callee is known (a direct call, a tail call, or an indirect call through a pool object that names an address), they are the registers that callee takes, read from its own code: the ones it reads before writing them, and the ones it hands on untouched to another function that reads them
+  - a Dart call fills `x1`, `x2`, `x3`, `x5`, `x6` and `x7` in that order, so the ones below the last that a Dart function reads are arguments too. A parameter its body ignores leaves no read; it is printed when every call sets that register just before
+  - a runtime stub picks its own registers, and only those are printed: `throw_stub(t7)` passes `x0`
+  - for any other call they are the argument registers up to the last one the caller has written, which can be too few or too many
+  - arguments passed on the stack are not in the list yet; the stores that pass them are printed before the call, as `sp[-0x38] = ...;`
 
 2. post processing passes:
 - unwrapping synthetic single-iteration `while (true)` wrappers with no `continue` and no `break;` leaving the loop except a trailing top-level one, which is dropped with the loop
@@ -988,7 +994,7 @@ File naming convention:
 - embedded `quality` object
 - `name_resolution` aggregate (final name-quality mix and merge replacement diagnostics)
 - `pool_value_hints`, `pool_semantic_hints`, and `pool_target_symbols` counts; `pool_semantic_hints` includes the `Field` and `Immediate` entries that carry only an annotation, and is zero with `--no-pool-semantic-hints` even when value hints still print those annotations
-- `shared_stub_naming`: stub and write-barrier-wrapper names derived from bytes; a name the model already gave is never replaced (`model_named` counts them); `write_barrier_wrappers_named` counts the wrappers; `analysis_only_scanned` counts out-of-selection callees disassembled for the recognisers only (never lifted, emitted or counted in `function_count`)
+- `shared_stub_naming`: stub and write-barrier-wrapper names derived from bytes; a name the model already gave is never replaced (`model_named` counts them); `write_barrier_wrappers_named` counts the wrappers; `analysis_only_scanned` counts the callees outside the selection, and the ones those call, disassembled only for their names and the registers they take (never emitted or counted in `function_count`)
 - `semantic_rewrite` aggregate
 - `semantic_intent` aggregate
 - `selector_fallback` aggregate

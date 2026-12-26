@@ -59,11 +59,11 @@ dynamic convertBmpToPng(dynamic slot0, dynamic slot1, dynamic slot2, dynamic slo
 
   tmp3 = null;
   resultTmp2 = slot0;
-  final t1 = fn_0x6c0488(slot0, slot0);
+  final t1 = fn_0x6c0488(pool[642]);
   final t2 = allocate_Command();
   resultTmp1 = t2;
   t2.f20 = true;
-  final t3 = decodeBmp(t2, resultTmp2, t2);
+  final t3 = decodeBmp(t2, resultTmp2);
   final t4 = encodePng(resultTmp1);
   final t5 = getBytesThread(resultTmp1);
   resultTmp2 = t5;
@@ -75,7 +75,7 @@ dynamic convertBmpToPng(dynamic slot0, dynamic slot1, dynamic slot2, dynamic slo
     // no successor: control does not continue below
   }
   else {
-    return tailCall_0x674d00();
+    return tailCall_0x674d00(t6);
   }
 }
 ```

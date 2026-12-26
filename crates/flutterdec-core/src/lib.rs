@@ -15,7 +15,7 @@ use flutterdec_adapter::{
     run_adapter, AdapterInput, AdapterRegionInput, ContainmentReport, HostAuthorization, HostError,
     LibappSource, Limits,
 };
-use flutterdec_decompiler::{emit_program_with_runtime_stubs, PseudocodeArtifact};
+use flutterdec_decompiler::{emit_program_with_callees, PseudocodeArtifact};
 use flutterdec_disasm_arm64::parallel::{default_workers, parallel_map};
 use flutterdec_disasm_arm64::{
     disassemble_program_with_priorities_and_package_hints, FunctionDisassembly,

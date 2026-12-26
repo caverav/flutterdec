@@ -443,59 +443,49 @@ impl<'a> FuncEmitter<'a> {
     }
 
     /// Whether `reg` is read by `instrs[from..]` before it is written, or `None` when
-    /// they do neither. A call reads every argument register, because `emit_call` renders any
-    /// of them that is bound. A runtime stub gets no argument list, so it reads none.
+    /// they do neither.
     fn first_use_reads(&self, instrs: &[LlirInstr], from: usize, reg: &str) -> Option<bool> {
-        for (at, ins) in instrs.iter().enumerate().skip(from) {
-            let (mnemonic, ops) = instruction_parts(ins);
-            let written = written_registers(&mnemonic, &ops);
-            let read = match ins.op {
-                IROp::RuntimeCheck | IROp::Trap => continue,
-                IROp::Return => return Some(reg == self.result_register),
-                IROp::Call if canonical_reg(&ins.target).as_deref() == Some(reg) => true,
-                IROp::Call => {
-                    if let Some(stub) = self.called_stub(&instrs[..at], &ins.target) {
-                        if (stub.writes_result && reg == "x0")
-                            || (!stub.preserves_registers && is_clobbered_by_call(reg))
-                        {
-                            return Some(false);
-                        }
-                        continue;
-                    }
-                    DART_ARGUMENT_REGISTERS.contains(&reg)
-                }
-                _ => reads_register(&mnemonic, &ops, reg),
-            };
-            if read {
-                return Some(true);
-            }
-            if written.iter().any(|w| w == reg)
-                || (ins.op == IROp::Call && is_clobbered_by_call(reg))
-            {
-                return Some(false);
-            }
-        }
-        None
+        (from..instrs.len()).find_map(|at| {
+            let (read, written) = self.reads_and_writes(instrs, at);
+            (read.contains(reg) || written.contains(reg)).then(|| read.contains(reg))
+        })
     }
 
-    /// The runtime stub a call goes to. `before` is the block up to the call, where
-    /// a register target is followed back to the pool slot it was loaded from.
+    /// The registers a call passes, or `None` when nothing says. `before` is the block
+    /// up to the call.
+    fn passed_registers(&self, before: &[LlirInstr], target: &str) -> Option<RegisterSet> {
+        let callee = self.callee(before, target)?;
+        self.register_arguments.get(&callee).copied()
+    }
+
+    /// What `passed_registers` hold here, in their order.
+    fn passed_values(&self, passed: RegisterSet) -> Vec<String> {
+        let value = |reg: String| self.capped_reg_value(&reg).unwrap_or(reg);
+        passed.names().map(value).collect()
+    }
+
+    /// The runtime stub a call goes to.
     pub(super) fn called_stub(
         &self,
         before: &[LlirInstr],
         target: &str,
     ) -> Option<RuntimeStubEffect> {
-        let mut target = normalize_target(target);
-        if let Some(hex) = target.strip_prefix("0x") {
-            let va = u64::from_str_radix(hex, 16).ok()?;
-            return self.runtime_stubs.get(&va).copied();
+        let callee = self.callee(before, target)?;
+        self.runtime_stubs.get(&callee).copied()
+    }
+
+    /// The address a call goes to, when it is direct or its register was loaded from a
+    /// pool object that names one.
+    fn callee(&self, before: &[LlirInstr], target: &str) -> Option<u64> {
+        if let Some(va) = target_va(target) {
+            return Some(va);
         }
+        let mut target = normalize_target(target);
         for ins in before.iter().rev() {
             if ins.op == IROp::LoadPool {
                 let ops = split_operands(&ins.src);
                 if ops.first().and_then(|o| canonical_reg(o)).as_ref() == Some(&target) {
-                    let (_, va) = self.resolve_indirect_target_symbol_call_name(&ins.target)?;
-                    return self.runtime_stubs.get(&va).copied();
+                    return Some(self.resolve_indirect_target_symbol_call_name(&ins.target)?.1);
                 }
                 continue;
             }

@@ -1,4 +1,4 @@
-use super::{Comparison, ComparisonKind, LiftState};
+use super::{Comparison, ComparisonKind, LiftState, RuntimeStubEffect};
 use flutterdec_ir::{BasicBlock, FunctionIr, IROp, LlirInstr};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -13,3 +13,6 @@ include!("helpers/dispatch_table.rs");
 // Last, because `call_intent/extract.rs` ends with a `#[cfg(test)]` module and
 // clippy::items_after_test_module rejects items after one.
 include!("helpers/call_intent.rs");
+
+mod register_arguments;
+pub(super) use register_arguments::register_arguments;

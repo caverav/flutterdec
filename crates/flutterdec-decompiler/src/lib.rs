@@ -171,6 +171,9 @@ struct FuncEmitter<'a> {
     /// Per-target facts for calls into known runtime stubs; empty when the SDK
     /// table did not apply, in which case every call is modelled as a Dart call.
     runtime_stubs: Cow<'a, HashMap<u64, RuntimeStubEffect>>,
+    /// The argument registers each direct callee takes; empty when the function is
+    /// emitted on its own, with no callee or other caller to tell from.
+    register_arguments: Cow<'a, HashMap<u64, RegisterSet>>,
     locals: BTreeMap<i64, String>,
     block_by_id: HashMap<usize, &'a BasicBlock>,
     va_to_id: HashMap<u64, usize>,
@@ -363,6 +366,7 @@ impl<'a> FuncEmitter<'a> {
             pool_value_hints: Cow::Owned(HashMap::new()),
             pool_semantic_hints: Cow::Owned(HashMap::new()),
             runtime_stubs: Cow::Owned(HashMap::new()),
+            register_arguments: Cow::Owned(HashMap::new()),
             locals,
             block_by_id,
             va_to_id,
@@ -544,9 +548,6 @@ impl<'a> FuncEmitter<'a> {
 }
 
 /// What a call to a known runtime stub does, read from the SDK per stub slot.
-///
-/// The Dart calling convention does not describe a stub's inputs, so a call to
-/// one gets no inferred argument list either way.
 #[derive(Debug, Clone, Copy)]
 pub struct RuntimeStubEffect {
     /// The stub defines a value in `SharedSlowPathStubABI::kResultReg` (`R0`).
@@ -626,8 +627,29 @@ pub fn emit_program_with_runtime_stubs(
     pool_semantic_hints: &HashMap<u64, PoolSemanticHint>,
     runtime_stubs: &HashMap<u64, RuntimeStubEffect>,
 ) -> Vec<PseudocodeArtifact> {
+    emit_program_with_callees(
+        ir,
+        &[],
+        symbol_names,
+        pool_value_hints,
+        pool_semantic_hints,
+        runtime_stubs,
+    )
+}
+
+/// As `emit_program_with_runtime_stubs`, plus functions that are not emitted and only
+/// show which argument registers they take.
+pub fn emit_program_with_callees(
+    ir: &[FunctionIr],
+    callees: &[FunctionIr],
+    symbol_names: &HashMap<u64, String>,
+    pool_value_hints: &HashMap<u64, String>,
+    pool_semantic_hints: &HashMap<u64, PoolSemanticHint>,
+    runtime_stubs: &HashMap<u64, RuntimeStubEffect>,
+) -> Vec<PseudocodeArtifact> {
     emit_program_with_workers(
         ir,
+        callees,
         symbol_names,
         pool_value_hints,
         pool_semantic_hints,
@@ -636,26 +658,30 @@ pub fn emit_program_with_runtime_stubs(
     )
 }
 
-/// As `emit_program_with_runtime_stubs`, with the worker count passed in so the
+/// As `emit_program_with_callees`, with the worker count passed in so the
 /// parallel path can be exercised at more than one width. Emitting a function
 /// touches nothing another function reads, and `parallel_map` keeps IR order, so
 /// the returned list and the audit stream written from it do not depend on
 /// scheduling.
 fn emit_program_with_workers(
     ir: &[FunctionIr],
+    callees: &[FunctionIr],
     symbol_names: &HashMap<u64, String>,
     pool_value_hints: &HashMap<u64, String>,
     pool_semantic_hints: &HashMap<u64, PoolSemanticHint>,
     runtime_stubs: &HashMap<u64, RuntimeStubEffect>,
     workers: usize,
 ) -> Vec<PseudocodeArtifact> {
-    // Every function reads the same three tables, so they are borrowed rather
-    // than deep-copied into each emitter.
+    let functions: Vec<&FunctionIr> = ir.iter().chain(callees).collect();
+    let register_arguments = register_arguments(&functions, runtime_stubs, workers);
+    // Every function reads the same tables, so they are borrowed rather than
+    // deep-copied into each emitter.
     let emit = |f: &FunctionIr| {
         let mut emitter = FuncEmitter::new(f, symbol_names);
         emitter.pool_value_hints = Cow::Borrowed(pool_value_hints);
         emitter.pool_semantic_hints = Cow::Borrowed(pool_semantic_hints);
         emitter.runtime_stubs = Cow::Borrowed(runtime_stubs);
+        emitter.register_arguments = Cow::Borrowed(&register_arguments);
         emitter.emit_with_provenance()
     };
     let (artifacts, provenance): (Vec<_>, Vec<_>) =
