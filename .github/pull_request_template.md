@@ -15,4 +15,5 @@ Describe what changed and why.
 - [ ] Docs updated (`README.md`, `docs/*`, `context.md`) when behavior changed
 - [ ] No unrelated refactors mixed in
 - [ ] New comments follow the Comments section of `CONTRIBUTING.md`
+- [ ] CLI changes follow AXI, as the CLI Design section of `CONTRIBUTING.md` requires
 
