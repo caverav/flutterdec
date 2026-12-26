@@ -28,7 +28,7 @@ Common commands:
 
 ```bash
 nix flake check
-cargo fmt --all --check
+./scripts/fmt.sh --check
 ./scripts/lint-shell.sh
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
@@ -125,7 +125,7 @@ CI runs on:
 Workflow checks:
 
 - `nix flake check`
-- `cargo fmt --check`
+- `scripts/fmt.sh --check`, which also covers the files that `cargo fmt` skips because they are pulled in with `include!`
 - `scripts/lint-shell.sh`
 - `cargo clippy` with warnings denied
 - `cargo test --workspace`

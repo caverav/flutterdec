@@ -8,7 +8,7 @@ Usage:
 
 Runs the same checks as CI from the local workspace:
   1) nix flake check
-  2) cargo fmt --all --check
+  2) scripts/fmt.sh --check
   3) scripts/lint-shell.sh
   4) scripts/lint-python.sh
   5) cargo clippy --workspace --all-targets -- -D warnings
@@ -45,8 +45,8 @@ cd "$repo_root"
 echo "[ci-check] nix flake check"
 nix flake check
 
-echo "[ci-check] cargo fmt --all --check"
-nix develop -c cargo fmt --all --check
+echo "[ci-check] scripts/fmt.sh --check"
+nix develop -c ./scripts/fmt.sh --check
 
 echo "[ci-check] scripts/lint-shell.sh"
 nix develop -c ./scripts/lint-shell.sh
