@@ -1,9 +1,13 @@
 dynamic goldenSimpleLoop(dynamic slot0, dynamic slot1, dynamic slot2, dynamic slot3, dynamic slot4, dynamic slot5) {
+  int tmp1;
+
+  tmp1 = reg0;
   while (true) {
-    if ((reg0 + 1) != 0) {
+    if ((tmp1 + 1) != 0) {
       break;
     }
+    tmp1 = (tmp1 + 1);
     continue;
   }
-  return reg0;
+  return (tmp1 + 1);
 }

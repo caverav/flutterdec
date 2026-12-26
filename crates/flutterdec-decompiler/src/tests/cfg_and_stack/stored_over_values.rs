@@ -245,7 +245,14 @@ fn a_store_in_one_arm_is_not_read_back_through_an_older_load_after_the_join() {
         ("ldr x4, [x1, x3, lsl #3]", "str x2, [x1, x3, lsl #3]"),
     ] {
         let out = loaded_then_stored_in_one_arm(load, store);
-        assert!(out.contains("return reg4;"), "`{load}` then `{store}`:\n{out}");
+        let (_, storing_arm) = out.split_once("else {").expect(&out);
+        let (_, saved) = storing_arm.split_once("final t1 = ").expect(&out);
+        let (place, after_load) = saved.split_once(';').expect(&out);
+        let (between, after_store) = after_load
+            .split_once(&format!("{place} = "))
+            .expect(&out);
+        assert!(between.trim().is_empty(), "`{load}` then `{store}`:\n{out}");
+        assert!(after_store.contains(" = t1;"), "`{load}` then `{store}`:\n{out}");
     }
 }
 
@@ -284,8 +291,10 @@ fn a_store_in_a_loop_body_is_not_read_back_through_a_load_from_before_the_loop()
         ),
     ]);
     assert!(out.contains("while (true) {"), "{out}");
-    assert!(out.contains("return reg4;"), "{out}");
-    assert!(!out.contains("(slot0.f8 "), "{out}");
+    let (before_loop, loop_and_after) = out.split_once("while (true) {").expect(&out);
+    assert!(before_loop.contains("tmp1 = slot0.f8;"), "{out}");
+    assert_eq!(loop_and_after.matches("slot0.f8").count(), 1, "only the store:\n{out}");
+    assert!(loop_and_after.contains("return tmp1;"), "{out}");
 }
 
 #[test]

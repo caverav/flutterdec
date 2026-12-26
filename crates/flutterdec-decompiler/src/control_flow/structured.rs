@@ -9,6 +9,7 @@
 use std::sync::OnceLock;
 
 /// Quality counters, saved and restored around a structuring attempt.
+#[derive(Clone, Copy)]
 pub(super) struct Counters {
     placeholder_ifs: usize,
     unresolved_cf: usize,
@@ -22,6 +23,21 @@ pub(super) struct Counters {
     repeated_blocks: usize,
     unlifted_instructions: usize,
     target_va_symbol_calls: usize,
+}
+
+/// The emitter as it was before a rendering that may be given up.
+pub(super) struct Attempt {
+    lines: Vec<String>,
+    state: LiftState,
+    counters: Counters,
+    call_index: usize,
+    snapshot_index: usize,
+    /// A call anchor holds the index of the line it was rendered on, so an
+    /// abandoned attempt leaves indices pointing into a body that no longer
+    /// exists. Left in place they resolve against the lines of the next one
+    /// and annotate whatever happens to be there.
+    call_anchors: usize,
+    call_snapshots: usize,
 }
 
 /// What a block's terminator does, once its body has been emitted.
@@ -547,51 +563,64 @@ impl<'a> FuncEmitter<'a> {
             return false;
         };
 
-        let saved_lines = self.lines.len();
-        let saved_state = self.state.clone();
-        let saved_counters = self.counter_snapshot();
-        // A call anchor holds the index of the line it was rendered on, so an
-        // abandoned attempt leaves indices pointing into a body that no longer
-        // exists. Left in place they resolve against the flat listing's lines
-        // and annotate whatever happens to be there.
-        let saved_call_anchors = self.call_annotation_anchors.len();
-        let saved_call_snapshots = self.call_provenance.snapshots.len();
-
+        let start = self.start_attempt();
+        let reachable = regions.reachable_count();
+        self.merges = self.merge_variable_candidates(self.structured_merge_graph(&regions));
         self.regions = Some(regions);
-        let ok = self.render_sequence(0, None, 1, 0);
-        let covered = self.structured_emitted.len()
-            == self
-                .regions
-                .as_ref()
-                .map(Regions::reachable_count)
-                .unwrap_or(0);
+        loop {
+            self.start_merge_round();
+            let body_start = self.lines.len();
+            self.assign_merge_variables(FUNCTION_ENTRY, 0, 1);
+            let complete = self.render_sequence(0, None, 1, 0)
+                && self.structured_emitted.len() == reachable;
+            if complete && self.settle_merge_variables(body_start) {
+                return true;
+            }
 
-        if ok && covered {
-            return true;
+            self.undo_attempt(&start);
+            self.structured_emitted.clear();
+            self.loop_stack.clear();
+            self.join_candidates.clear();
+            self.join_candidate_regs.clear();
+            self.join_annotation_anchors.clear();
+            self.loop_annotation_sites.clear();
+            // The flat listing annotates no join, loop entry or pre-call read a
+            // merge dropped, so a rollback must also drop the snapshots and the
+            // audit rows the abandoned structuring captured: a snapshot no
+            // surviving annotation cites is a record of a site not in the output.
+            self.block_snapshots.clear();
+            self.join_provenance.snapshots.clear();
+            self.join_provenance.records.clear();
+            self.loop_provenance.snapshots.clear();
+            self.loop_provenance.records.clear();
+            if !complete {
+                self.regions = None;
+                self.merges = MergeVariables::default();
+                return false;
+            }
         }
+    }
 
-        self.lines.truncate(saved_lines);
-        self.state = saved_state;
-        self.restore_counters(saved_counters);
-        self.structured_emitted.clear();
-        self.loop_stack.clear();
-        self.join_candidates.clear();
-        self.join_candidate_regs.clear();
-        self.join_annotation_anchors.clear();
-        self.loop_annotation_sites.clear();
-        // The flat listing annotates no join, loop entry or pre-call read a
-        // merge dropped, so a rollback must also drop the snapshots and the
-        // audit rows the abandoned structuring captured: a snapshot no
-        // surviving annotation cites is a record of a site not in the output.
-        self.block_snapshots.clear();
-        self.join_provenance.snapshots.clear();
-        self.call_annotation_anchors.truncate(saved_call_anchors);
-        self.call_provenance.snapshots.truncate(saved_call_snapshots);
-        self.join_provenance.records.clear();
-        self.loop_provenance.snapshots.clear();
-        self.loop_provenance.records.clear();
-        self.regions = None;
-        false
+    pub(super) fn start_attempt(&self) -> Attempt {
+        Attempt {
+            lines: self.lines.clone(),
+            state: self.state.clone(),
+            counters: self.counter_snapshot(),
+            call_index: self.call_index,
+            snapshot_index: self.snapshot_index,
+            call_anchors: self.call_annotation_anchors.len(),
+            call_snapshots: self.call_provenance.snapshots.len(),
+        }
+    }
+
+    pub(super) fn undo_attempt(&mut self, start: &Attempt) {
+        self.lines.clone_from(&start.lines);
+        self.state.clone_from(&start.state);
+        self.restore_counters(start.counters);
+        self.call_index = start.call_index;
+        self.snapshot_index = start.snapshot_index;
+        self.call_annotation_anchors.truncate(start.call_anchors);
+        self.call_provenance.snapshots.truncate(start.call_snapshots);
     }
 
     /// Counters saved before a structuring attempt, so a rollback to the flat
@@ -697,17 +726,7 @@ impl<'a> FuncEmitter<'a> {
                 }
             }
 
-            // A `return` is repeated in each arm that reaches it, so the state
-            // here is that arm's own and still knows what the result register holds. A value that
-            // names a register is left to the merge: the register may have been
-            // written again since the value was computed.
-            let keeps_result = self.only_returns(id)
-                && self
-                    .state
-                    .reg_values
-                    .get(self.result_register)
-                    .is_some_and(|value| !names_a_register(value));
-            let is_join = regions.is_join(id) && !keeps_result;
+            let is_join = regions.is_join(id) && !self.returns_its_own_value(id);
             // A natural loop header can also be a join - reached from two arms
             // plus its back edge. It is a loop site, whatever its predecessor
             // count: the back-edge value is never rendered, so join semantics
@@ -741,6 +760,7 @@ impl<'a> FuncEmitter<'a> {
                     self.resolve_join_stack_pointer(&preds);
                 }
             }
+            self.bind_merge_variables(id);
             let annotation_start = self.lines.len();
             let flow = self.render_block_body(id, indent);
             self.snapshot_block_end(id);
@@ -760,7 +780,10 @@ impl<'a> FuncEmitter<'a> {
             match flow {
 
                 Flow::Ends => return true,
-                Flow::Goto(next) => cursor = Some(next),
+                Flow::Goto(next) => {
+                    self.assign_merge_variables(id, next, indent);
+                    cursor = Some(next);
+                }
                 Flow::Branch {
                     condition,
                     taken,
@@ -803,6 +826,9 @@ impl<'a> FuncEmitter<'a> {
                     // Arms are rendered into buffers so emptiness is decided on
                     // what they actually emit, which includes merge assignments.
                     let buffer_start = self.lines.len();
+                    if let Some(taken) = taken {
+                        self.assign_merge_variables(id, taken, indent + 1);
+                    }
                     match taken {
                         Some(t) if Some(t) != region_follow => {
                             if !self.render_sequence(t, region_follow, indent + 1, depth + 1) {
@@ -827,6 +853,7 @@ impl<'a> FuncEmitter<'a> {
 
                     self.state = state_at_branch.clone();
                     if let Some(f) = not_taken {
+                        self.assign_merge_variables(id, f, indent + 1);
                         if Some(f) != region_follow
                             && !self.render_sequence(f, region_follow, indent + 1, depth + 1)
                         {
@@ -1033,6 +1060,14 @@ impl<'a> FuncEmitter<'a> {
             }
             _ => Flow::Ends,
         }
+    }
+
+    /// Whether the path at hand returns through `id` with a result only it describes.
+    ///
+    /// A `return` is repeated in each arm that reaches it, so the state here is that arm's own and
+    /// still knows what the result register holds.
+    fn returns_its_own_value(&self, id: usize) -> bool {
+        self.only_returns(id) && self.state.reg_values.contains_key(self.result_register)
     }
 
     /// Whether a block takes the frame down and returns, and does nothing else.
@@ -2381,13 +2416,12 @@ impl<'a> FuncEmitter<'a> {
     ///
     /// A binding also goes when a path stored to the place its text names: the
     /// register was not written, but the text no longer reads what it holds. The same
-    /// goes for a text that names a written floating-point register.
+    /// goes for a text that names a written register.
     fn merge_state_at_join(&mut self, written: &HashSet<String>, stored: &HashSet<String>) {
         let outdated = |value: &str| {
             stored.iter().any(|place| mentions_place(value, place))
                 || FuncEmitter::code_identifiers(value).any(|(start, end)| {
-                    canonical_reg(&value[start..end])
-                        .is_some_and(|reg| is_float_reg(&reg) && written.contains(&reg))
+                    canonical_reg(&value[start..end]).is_some_and(|reg| written.contains(&reg))
                 })
         };
         self.state.reg_values.retain(|reg, value| {

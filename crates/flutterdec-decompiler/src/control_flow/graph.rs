@@ -1,3 +1,49 @@
+/// The blocks to list and what their edges say about each.
+struct Listing<'b> {
+    entry: Option<usize>,
+    handlers: &'b [usize],
+    order: Vec<usize>,
+    /// Blocks a `goto` names.
+    labels: HashSet<usize>,
+    /// Blocks outside the listing that jump into it included.
+    predecessors: HashMap<usize, Vec<usize>>,
+    written_by_block: HashMap<usize, Vec<String>>,
+}
+
+impl Listing<'_> {
+    fn merge_graph(&self, ir: &FunctionIr) -> MergeGraph {
+        let position: HashMap<usize, usize> =
+            self.order.iter().enumerate().map(|(at, id)| (*id, at)).collect();
+        let mut merges = BTreeSet::new();
+        let mut entered_with: HashMap<usize, &'static [&'static str]> = HashMap::new();
+        for id in &self.order {
+            if self.handlers.contains(id) {
+                entered_with.insert(*id, &["x0", "x1"]);
+            } else if Some(*id) != self.entry {
+                let predecessors = self.predecessors.get(id).map_or(&[][..], Vec::as_slice);
+                if !matches!(predecessors, [only] if position.get(only) < position.get(id)) {
+                    merges.insert(*id);
+                }
+                if predecessors.iter().any(|p| !position.contains_key(p)) {
+                    entered_with.insert(*id, &[]);
+                }
+            }
+        }
+        MergeGraph {
+            successors: ir
+                .blocks
+                .iter()
+                .filter(|block| position.contains_key(&block.id))
+                .map(|block| (block.id, block.succs.clone()))
+                .collect(),
+            predecessors: self.predecessors.clone(),
+            merges,
+            entered_with,
+            kind: Rendering::Listing,
+        }
+    }
+}
+
 impl<'a> FuncEmitter<'a> {
     pub(super) fn branch_condition(&self, mnemonic: &str, ops: &[String]) -> Option<String> {
         if mnemonic.starts_with("b.") {
@@ -159,7 +205,6 @@ impl<'a> FuncEmitter<'a> {
             return;
         };
         let handlers = self.handler_blocks(&self.reachable_from(&[entry]));
-        self.push_line(1, "// unstructured control flow: blocks in address order");
         self.list_blocks(Some(entry), &handlers, &HashSet::new());
     }
 
@@ -264,13 +309,46 @@ impl<'a> FuncEmitter<'a> {
             }
         }
 
+        let listing = Listing {
+            entry,
+            handlers,
+            order,
+            labels,
+            predecessors,
+            written_by_block,
+        };
+        let start = self.start_attempt();
+        self.merges = self.merge_variable_candidates(listing.merge_graph(self.ir));
+        loop {
+            self.start_merge_round();
+            if entry.is_some() {
+                self.push_line(1, "// unstructured control flow: blocks in address order");
+            }
+            let body_start = self.lines.len();
+            self.render_listing(&listing);
+            if self.settle_merge_variables(body_start) {
+                return;
+            }
+            self.undo_attempt(&start);
+        }
+    }
+
+    fn render_listing(&mut self, listing: &Listing<'_>) {
+        let Listing {
+            entry,
+            handlers,
+            order,
+            labels,
+            predecessors,
+            written_by_block,
+        } = listing;
         let mut end_states: HashMap<usize, LiftState> = HashMap::new();
         for (pos, id) in order.iter().enumerate() {
             let fallthrough = order.get(pos + 1).copied();
             let block_predecessors = predecessors.get(id).cloned().unwrap_or_default();
             if handlers.contains(id) {
                 self.state = self.handler_state();
-            } else if Some(*id) != entry {
+            } else if Some(*id) != *entry {
                 match block_predecessors.as_slice() {
                     [only] if end_states.contains_key(only) => {
                         self.state = end_states[only].clone();
@@ -291,8 +369,8 @@ impl<'a> FuncEmitter<'a> {
                         // target in Dart AOT, so it keeps init state.
                         let entry_state = init_state();
                         let written = Self::registers_written_before(
-                            &written_by_block,
-                            &predecessors,
+                            written_by_block,
+                            predecessors,
                             &block_predecessors,
                         );
                         // The stack pointer is kept only where every known
@@ -307,7 +385,7 @@ impl<'a> FuncEmitter<'a> {
                         // Withholding the name degrades to `reg15`, which is
                         // honest.
                         let all_listed =
-                            block_predecessors.iter().all(|p| reachable.contains(p));
+                            block_predecessors.iter().all(|p| order.contains(p));
                         let mut known = block_predecessors
                             .iter()
                             .filter_map(|p| end_states.get(p))
@@ -329,6 +407,8 @@ impl<'a> FuncEmitter<'a> {
                     }
                 }
             }
+
+            self.bind_merge_variables(*id);
 
             if labels.contains(id) {
                 self.push_line(1, &format!("L{id}:"));
@@ -364,6 +444,7 @@ impl<'a> FuncEmitter<'a> {
                     IROp::Jump => {
                         match self.branch_target_block(&ins.target) {
                             Some(t) => {
+                                self.assign_merge_variables(*id, t, 1);
                                 if Some(t) != fallthrough {
                                     self.push_line(1, &format!("goto L{t};"));
                                 }
@@ -385,7 +466,16 @@ impl<'a> FuncEmitter<'a> {
                         let taken = self.branch_target_block(&ins.target);
                         match taken {
                             Some(t) => {
-                                self.push_line(1, &format!("if ({condition}) goto L{t};"))
+                                let guard = self.lines.len();
+                                self.push_line(1, &format!("if ({condition}) {{"));
+                                self.assign_merge_variables(*id, t, 2);
+                                if self.lines.len() > guard + 1 {
+                                    self.push_line(2, &format!("goto L{t};"));
+                                    self.push_line(1, "}");
+                                } else {
+                                    self.lines.pop();
+                                    self.push_line(1, &format!("if ({condition}) goto L{t};"));
+                                }
                             }
                             None => {
                                 let target = normalize_target(&ins.target);
@@ -406,7 +496,10 @@ impl<'a> FuncEmitter<'a> {
                             }
                         }
                         let not_taken = block.succs.iter().copied().find(|s| Some(*s) != taken);
-                        if let Some(f) = not_taken {
+                        // A branch to the next block has one successor for both ways.
+                        let falls_into = not_taken.or(taken.filter(|t| Some(*t) == fallthrough));
+                        if let Some(f) = falls_into {
+                            self.assign_merge_variables(*id, f, 1);
                             if Some(f) != fallthrough {
                                 self.push_line(1, &format!("goto L{f};"));
                             }
@@ -420,6 +513,9 @@ impl<'a> FuncEmitter<'a> {
             // to its single successor, which is the next block unless control
             // reaches it another way as well.
             if !terminated {
+                if let [only] = block.succs[..] {
+                    self.assign_merge_variables(*id, only, 1);
+                }
                 match block.succs.as_slice() {
                     [only] if Some(*only) != fallthrough => {
                         self.push_line(1, &format!("goto L{only};"));

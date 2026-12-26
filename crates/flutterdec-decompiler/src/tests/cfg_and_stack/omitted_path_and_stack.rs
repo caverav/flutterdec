@@ -858,7 +858,7 @@ fn a_loop_whose_body_pushes_and_pops_around_a_call_keeps_the_header_named() {
         "the header structures as a loop:\n{out}"
     );
     assert!(
-        out.contains("sp[-8] = reg0;"),
+        out.contains("sp[-8] = resultTmp1;"),
         "the push is popped before the back edge, so the header names its slot:\n{out}"
     );
     assert!(
@@ -1006,7 +1006,7 @@ fn a_loop_that_saves_the_stack_pointer_in_the_frame_pointer_keeps_its_name() {
         "the header structures as a loop:\n{out}"
     );
     assert!(
-        out.contains("sp[-8] = reg0;"),
+        out.contains("sp[-8] = resultTmp1;"),
         "the save in x29 is undone before the back edge, so the header names its slot:\n{out}"
     );
     assert!(

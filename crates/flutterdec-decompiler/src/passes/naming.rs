@@ -280,7 +280,8 @@ impl<'a> FuncEmitter<'a> {
         let arg_ids: Vec<String> = (0..DART_ARGUMENT_REGISTERS.len())
             .map(|i| format!("arg{i}"))
             .collect();
-        let local_ids: Vec<String> = self.locals.values().cloned().collect();
+        let mut local_ids: Vec<String> = self.locals.values().cloned().collect();
+        local_ids.extend(self.merge_variable_names.iter().cloned());
         // Seeded from the one definition of these, so a local can never be given a
         // name the emitter already renders as a global.
         let mut used: HashSet<String> = RESERVED_EMITTER_IDENTIFIERS
@@ -375,7 +376,10 @@ impl<'a> FuncEmitter<'a> {
                 .get(local)
                 .cloned()
                 .unwrap_or_else(|| {
-                    if stats.arith_ops >= 2 && stats.field_access == 0 {
+                    if stats.arith_ops >= 2
+                        && stats.field_access == 0
+                        && !crate::control_flow::is_float_merge_variable(local)
+                    {
                         "int".to_string()
                     } else {
                         "dynamic".to_string()

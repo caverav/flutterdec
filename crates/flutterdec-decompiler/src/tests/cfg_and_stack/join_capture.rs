@@ -54,10 +54,22 @@ fn three_predecessor_ir(function_id: u64, name: &str, third: &str) -> FunctionIr
     }
 }
 
-/// The capture state of a structured render, without the surrounding artifact.
-fn captured(ir: &FunctionIr) -> FuncEmitter<'_> {
+/// An emitter past the round limit of its merge variables, so that a register paths
+/// disagree on reads as `regN` and its candidates are what the output says about it.
+fn emitter_without_merge_variables(ir: &FunctionIr) -> FuncEmitter<'_> {
     let symbols = Box::leak(Box::new(HashMap::new()));
     let mut emitter = FuncEmitter::new(ir, symbols);
+    emitter.merge_round_limit = 0;
+    emitter
+}
+
+fn emitted_without_merge_variables(ir: &FunctionIr) -> String {
+    emitter_without_merge_variables(ir).emit_with_provenance().0.source
+}
+
+/// The capture state of a structured render, without the surrounding artifact.
+fn captured(ir: &FunctionIr) -> FuncEmitter<'_> {
+    let mut emitter = emitter_without_merge_variables(ir);
     assert!(
         emitter.try_emit_structured(),
         "the fixture must structure, or capture never runs"
@@ -111,11 +123,11 @@ fn captures_a_candidate_from_every_predecessor_of_a_three_predecessor_join() {
         "every predecessor contributed, so the claim is exhaustive"
     );
 
-    let artifact = emit_pseudocode(&ir, &HashMap::new());
+    let source = emitted_without_merge_variables(&ir);
     assert!(
-        artifact.source.contains(&EXHAUSTIVE_JOIN_ANNOTATION.render(&["7", "8", "9"])),
+        source.contains(&EXHAUSTIVE_JOIN_ANNOTATION.render(&["7", "8", "9"])),
         "a fully covered three-predecessor join renders three values through the exhaustive literal:\n{}",
-        artifact.source
+        source
     );
 }
 
@@ -151,11 +163,11 @@ fn dedupes_a_repeated_value_in_output_and_keeps_both_attributions() {
         "coverage decides the form, not rendered arity: three covered predecessors stay exhaustive"
     );
 
-    let artifact = emit_pseudocode(&ir, &HashMap::new());
+    let source = emitted_without_merge_variables(&ir);
     assert!(
-        artifact.source.contains(&EXHAUSTIVE_JOIN_ANNOTATION.render(&["7", "9"])),
+        source.contains(&EXHAUSTIVE_JOIN_ANNOTATION.render(&["7", "9"])),
         "the collapsed list still renders through the exhaustive literal:\n{}",
-        artifact.source
+        source
     );
 }
 
@@ -186,20 +198,18 @@ fn renders_non_exhaustive_when_one_predecessor_contributed_nothing_usable() {
         "one uncovered predecessor makes the list evidence, not an exhaustive claim"
     );
 
-    let artifact = emit_pseudocode(&ir, &HashMap::new());
+    let source = emitted_without_merge_variables(&ir);
     assert!(
-        artifact
-            .source
+        source
             .contains(&NON_EXHAUSTIVE_JOIN_ANNOTATION.render(&["7", "9"])),
         "an uncovered predecessor must render the non-exhaustive literal:\n{}",
-        artifact.source
+        source
     );
     assert!(
-        !artifact
-            .source
+        !source
             .contains(EXHAUSTIVE_JOIN_ANNOTATION.open()),
         "no exhaustive claim may survive an uncovered predecessor:\n{}",
-        artifact.source
+        source
     );
 }
 
@@ -366,7 +376,7 @@ fn a_join_annotation_does_not_move_onto_an_untracked_return() {
             blk(5, 0x1050, vec![stmt(0x1050, "stur x0, [x29, #-0x10]"), ret(0x1054)], Vec::new()),
         ],
     };
-    let out = emit_pseudocode(&ir, &HashMap::new()).source;
+    let out = emitted_without_merge_variables(&ir);
     let annotation = EXHAUSTIVE_JOIN_ANNOTATION.render(&["7", "9"]);
     let annotated: Vec<&str> = out.lines().filter(|l| l.contains(&annotation)).collect();
     assert_eq!(annotated.len(), 1, "one annotation, on the join's own store:\n{out}");

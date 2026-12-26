@@ -2973,6 +2973,19 @@ annotation adds no lines, so the criterion that could not be evaluated here does
 at all, and its coverage is directly observable on real output rather than by proxy. That is the
 path taken next.
 
+**Superseded.** Values that differ at a merge are now assigned to a local on each path. The two obstacles
+above went away with the design: which locals are needed is decided by register liveness plus what the
+rendered body reads, and a local the body does not read is removed and the function rendered again. On the
+two samples below, `quality.json` reports:
+
+| `raw_register_name_refs` | before | after |
+|---|---:|---:|
+| LocalSend 1.17.0 (Dart 3.5.0) | 123,664 | 26,379 |
+| an obfuscated app (Dart 3.11.1) | 55,761 | 6,799 |
+
+The second sample also gained the runtime stub slots of Dart 3.11.1, which accounts for part of its drop.
+The annotations of R28 remain for the registers that still read as `regN`.
+
 ## R27. An open anomaly in `placeholder_cond_markers`
 
 Recorded rather than resolved, because it concerns the ruler and a counter nobody should trust

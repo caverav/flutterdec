@@ -4,6 +4,10 @@ include!("control_flow/emit.rs");
 include!("control_flow/regions.rs");
 include!("control_flow/structured.rs");
 
+mod merge_variables;
+pub(crate) use merge_variables::{is_float_merge_variable, MergeVariables, MAX_MERGE_ROUNDS};
+use merge_variables::{is_own_merge_variable, MergeGraph, Rendering, FUNCTION_ENTRY};
+
 #[cfg(test)]
 mod annotate_pool_refs_utf8_tests {
     use super::*;

@@ -140,27 +140,30 @@ fn a_value_naming_a_float_register_an_arm_writes_does_not_cross_the_merge() {
         ])
     };
     let out = past_an_arm("fmov d1, #2.00000000");
-    assert!(out.contains("slot0.f8 = d0;"), "{out}");
+    let (without_write, with_write) = out.split_once("else {").expect(&out);
+    assert!(without_write.contains("tmp1 = (d1 + d2);"), "{out}");
+    assert!(with_write.contains("tmp1 = d0;"), "{out}");
+    assert!(out.contains("slot0.f8 = tmp1;"), "{out}");
     let out = past_an_arm("fmov d3, #2.00000000");
     assert!(out.contains("slot0.f8 = (d1 + d2);"), "{out}");
 }
 
-/// The register keeps the double the arm computed and no candidate is printed for it, so an
-/// arm that does nothing else must not read as empty.
+/// An arm that computes a double shows it where something reads it, and otherwise must
+/// not read as empty.
 #[test]
 fn an_arm_that_only_computes_a_double_says_so() {
-    let out = stored_over(vec![
-        blk(0, 0x1000, lines_at(0x1000, &["cbz x2, 0x1008"]), vec![1, 2]),
-        blk(1, 0x1004, lines_at(0x1004, &["fmul d0, d1, d2"]), vec![2]),
-        blk(
-            2,
-            0x1008,
-            lines_at(0x1008, &["stur d0, [x1, #7]", "ret"]),
-            vec![],
-        ),
-    ]);
+    let stored_after = |store: &str| {
+        stored_over(vec![
+            blk(0, 0x1000, lines_at(0x1000, &["cbz x2, 0x1008"]), vec![1, 2]),
+            blk(1, 0x1004, lines_at(0x1004, &["fmul d0, d1, d2"]), vec![2]),
+            blk(2, 0x1008, lines_at(0x1008, &[store, "ret"]), vec![]),
+        ])
+    };
+    let out = stored_after("stur d0, [x1, #7]");
+    assert!(out.contains("tmp1 = (d1 * d2);"), "{out}");
+    assert!(!out.contains("not lifted"), "{out}");
+    let out = stored_after("stur d3, [x1, #7]");
     assert!(out.contains("// 1 instructions not lifted"), "{out}");
-    assert!(out.contains("slot0.f8 = d0;"), "{out}");
 }
 
 #[test]

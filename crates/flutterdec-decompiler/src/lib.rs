@@ -2,7 +2,7 @@ use flutterdec_disasm_arm64::parallel::{default_workers, parallel_map};
 use flutterdec_ir::{BasicBlock, FunctionIr, IROp, LlirInstr};
 use serde::Serialize;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 #[derive(Debug, Clone, Serialize)]
@@ -165,6 +165,10 @@ struct FuncEmitter<'a> {
     dispatch_calls: HashMap<u64, DispatchCall>,
     result_register: &'static str,
     regions: Option<Regions>,
+    merges: MergeVariables,
+    merge_round_limit: usize,
+    /// Merge variables of everything rendered so far.
+    merge_variable_names: Vec<String>,
     /// Monotonic across the whole function. Kept off `LiftState` so restoring a
     /// saved state cannot re-issue a name that already denotes another value.
     call_index: usize,
@@ -250,7 +254,7 @@ mod control_flow;
 mod helpers;
 mod passes;
 
-use control_flow::Regions;
+use control_flow::{MergeVariables, Regions, MAX_MERGE_ROUNDS};
 use control_flow::{JOIN_LOSS_SITE, LOOP_LOSS_SITE};
 use helpers::*;
 
@@ -353,6 +357,9 @@ impl<'a> FuncEmitter<'a> {
             dispatch_calls: dispatch_table_calls(ir),
             result_register: result_register(ir),
             regions: None,
+            merges: MergeVariables::default(),
+            merge_round_limit: MAX_MERGE_ROUNDS,
+            merge_variable_names: Vec::new(),
             call_index: 0,
             structured_emitted: HashSet::new(),
             loop_stack: Vec::new(),

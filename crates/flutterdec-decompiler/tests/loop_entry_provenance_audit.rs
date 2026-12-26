@@ -48,6 +48,15 @@ fn cbz(va: u64, reg: &str, target_va: u64) -> LlirInstr {
     }
 }
 
+fn call(va: u64, target_va: u64) -> LlirInstr {
+    LlirInstr {
+        va,
+        op: IROp::Call,
+        src: format!("bl #0x{target_va:x}"),
+        target: format!("#0x{target_va:x}"),
+    }
+}
+
 fn ret(va: u64) -> LlirInstr {
     LlirInstr {
         va,
@@ -61,6 +70,9 @@ fn ret(va: u64) -> LlirInstr {
 /// loop body rebinding the same register to a third. The two entry values are
 /// distinguishable, so a candidate attributed to the wrong arm is visible rather
 /// than merely wrong - which is what makes the planted violation below a real one.
+///
+/// The body then calls, and a call leaves nothing in `x2` that the header could read. No
+/// variable carries the register round the loop, so the header still reads it by name.
 fn fixture() -> FunctionIr {
     FunctionIr {
         function_id: 0x5151,
@@ -68,13 +80,13 @@ fn fixture() -> FunctionIr {
         entry_va: 0x1000,
         blocks: vec![
             blk(0, 0x1000, vec![cbz(0x1000, "x1", 0x2000)], vec![1, 2]),
-            blk(1, 0x1004, vec![stmt(0x1004, "mov x0, #7")], vec![3]),
-            blk(2, 0x2000, vec![stmt(0x2000, "mov x0, #9")], vec![3]),
+            blk(1, 0x1004, vec![stmt(0x1004, "mov x2, #7")], vec![3]),
+            blk(2, 0x2000, vec![stmt(0x2000, "mov x2, #9")], vec![3]),
             blk(
                 3,
                 0x3000,
                 vec![
-                    stmt(0x3000, "stur x0, [x29, #-0x10]"),
+                    stmt(0x3000, "stur x2, [x29, #-0x10]"),
                     cbz(0x3004, "x3", 0x5000),
                 ],
                 vec![4, 5],
@@ -82,7 +94,11 @@ fn fixture() -> FunctionIr {
             blk(
                 4,
                 0x3008,
-                vec![stmt(0x3008, "mov x0, #11"), stmt(0x300c, "sub x3, x3, #1")],
+                vec![
+                    stmt(0x3008, "mov x2, #11"),
+                    call(0x300c, 0x9000),
+                    stmt(0x3010, "mov x3, #1"),
+                ],
                 vec![3],
             ),
             blk(5, 0x5000, vec![ret(0x5000)], Vec::new()),
@@ -194,7 +210,7 @@ fn the_loop_entry_audit_traces_each_candidate_and_its_checker_catches_a_wrong_pa
     );
     assert!(
         text_line.contains(&format!(
-            "reg0{}",
+            "reg2{}",
             LOOP_ENTRY_ANNOTATION.render(&["7", "9"])
         )),
         "the annotation sits beside the register it describes:\n{text_line}"

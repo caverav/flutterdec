@@ -174,6 +174,8 @@ impl<'a> FuncEmitter<'a> {
         ids: &[String],
     ) -> HashMap<String, String> {
         let mut out: HashMap<String, String> = HashMap::new();
+        // `None` once two assignments disagree or one has no literal to go by.
+        let mut assigned_types: HashMap<&str, Option<&str>> = HashMap::new();
 
         for line in lines {
                     let line = crate::code_before_annotation(line);
@@ -212,26 +214,34 @@ impl<'a> FuncEmitter<'a> {
                         let Some(rhs) = Self::extract_assignment_rhs(line, id) else {
                             continue;
                         };
-                        let rhs_trim = rhs.trim();
-                        if rhs_trim.starts_with('"') && rhs_trim.ends_with('"') && rhs_trim.len() >= 2 {
-                            Self::upsert_inferred_type(&mut out, id, "String");
-                        } else if let Some((literal_prefix, _)) = rhs_trim.split_once("/* pool[") {
-                            let literal_prefix = literal_prefix.trim();
-                            if literal_prefix.starts_with('"')
-                                && literal_prefix.ends_with('"')
-                                && literal_prefix.len() >= 2
-                            {
-                                Self::upsert_inferred_type(&mut out, id, "String");
-                            }
-                        } else if rhs_trim == "true" || rhs_trim == "false" {
-                            Self::upsert_inferred_type(&mut out, id, "bool");
-                        } else if Self::is_integer_literal(rhs_trim) {
-                            Self::upsert_inferred_type(&mut out, id, "int");
-                        }
+                        let ty = Self::literal_type(rhs.trim());
+                        assigned_types
+                            .entry(id)
+                            .and_modify(|of_all| *of_all = of_all.filter(|t| Some(*t) == ty))
+                            .or_insert(ty);
                     }
                 }
 
+        for (id, ty) in assigned_types {
+            if let Some(ty) = ty {
+                Self::upsert_inferred_type(&mut out, id, ty);
+            }
+        }
         out
+    }
+
+    fn literal_type(rhs: &str) -> Option<&'static str> {
+        let is_string = |s: &str| s.len() >= 2 && s.starts_with('"') && s.ends_with('"');
+        let literal = rhs.split_once("/* pool[").map_or(rhs, |(literal, _)| literal);
+        if is_string(rhs) || is_string(literal.trim()) {
+            Some("String")
+        } else if rhs == "true" || rhs == "false" {
+            Some("bool")
+        } else if Self::is_integer_literal(rhs) {
+            Some("int")
+        } else {
+            None
+        }
     }
 
     fn extract_if_condition(line: &str) -> Option<String> {
