@@ -71,7 +71,8 @@ or not the quality gates passed.
 General options:
 
 - `--json`: print the contents of `quality.json` instead of the summary
-- `--emit-asm`
+- `--emit-asm` (writes `artifacts/asm/**/*.s`; a pool load shows what the slot holds when it is a string, a field, an
+  integer or a double)
 - `--emit-asm-opcodes` (requires `--emit-asm`; prepends raw 32-bit opcode words in `artifacts/asm/**/*.s`)
 - `--emit-ghidra-script` (writes `ghidra_apply_symbols.py` with function/label symbol application helpers)
 - `--emit-ida-script` (writes `ida_apply_symbols.py` with function/label symbol application helpers)

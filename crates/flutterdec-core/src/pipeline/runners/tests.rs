@@ -305,7 +305,7 @@
             op_str: "0x61346c".to_string(),
             annotation: "call".to_string(),
         };
-        let line = format_asm_instruction_line(&ins, false);
+        let line = format_asm_instruction_line(&ins, &ins.annotation, false);
         assert_eq!(line, "0x613468: bl 0x61346c ; call");
     }
 
@@ -318,7 +318,7 @@
             op_str: "0x61346c".to_string(),
             annotation: "call".to_string(),
         };
-        let line = format_asm_instruction_line(&ins, true);
+        let line = format_asm_instruction_line(&ins, &ins.annotation, true);
         assert_eq!(line, "0x613468: 94000001 bl 0x61346c ; call");
     }
 
@@ -3092,6 +3092,34 @@
             comments,
             vec![(0x1000, "pool[3] (imm: 1779033703 (0x6a09e667))".to_string())]
         );
+    }
+
+    #[test]
+    fn a_pool_comment_reads_the_bits_a_d_register_loads_as_a_double() {
+        let bits = 2.5f64.to_bits().to_string();
+        let model = test_model(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            hardware_pool(vec![pool_immediate(3, &bits)]),
+        );
+        let semantic = build_pool_semantic_hints(&model, &program_hints(vec![]));
+        for (dst, expected) in [
+            ("d0", "pool[3] (double: 2.5)"),
+            ("x0", "pool[3] (imm: 4612811918334230528 (0x4004000000000000))"),
+        ] {
+            let ins = AsmInstruction {
+                va: 0x1000,
+                word: 0,
+                mnemonic: "ldr".to_string(),
+                op_str: format!("{dst}, [x27, #24]"),
+                annotation: "pool[3]".to_string(),
+            };
+            assert_eq!(
+                pool_load_comment(&ins, &HashMap::new(), &semantic).as_deref(),
+                Some(expected)
+            );
+        }
     }
 
     #[test]

@@ -40,6 +40,39 @@ fn pool_comment_string(value: &str) -> String {
     )
 }
 
+/// The pool slot an instruction loads and what it holds. `None` when it loads none.
+fn pool_load_comment(
+    ins: &flutterdec_disasm_arm64::AsmInstruction,
+    pool_value_hints: &HashMap<u64, String>,
+    pool_semantic_hints: &HashMap<u64, PoolSemanticHint>,
+) -> Option<String> {
+    let pool_idx = parse_pool_annotation_index(&ins.annotation)?;
+    let mut text = format!("pool[{pool_idx}]");
+    if let Some(value) = pool_value_hints.get(&pool_idx) {
+        text.push_str(" = ");
+        text.push_str(&pool_comment_string(value));
+        return Some(text);
+    }
+    let Some(hint) = pool_semantic_hints.get(&pool_idx) else {
+        return Some(text);
+    };
+    if let Some(field) = hint.field.as_deref() {
+        let name = pool_comment_literal(field);
+        if !name.is_empty() {
+            text.push_str(&format!(" (field: {name})"));
+        }
+    } else if let Some(value) = &hint.immediate {
+        let double = (ins.mnemonic == "ldr" && ins.op_str.starts_with('d'))
+            .then(|| hint.immediate_as_double())
+            .flatten();
+        match double {
+            Some(double) => text.push_str(&format!(" (double: {double})")),
+            None => text.push_str(&format!(" (imm: {value})")),
+        }
+    }
+    Some(text)
+}
+
 fn collect_ghidra_pool_comments(
     disasm: &[FunctionDisassembly],
     pool_value_hints: &HashMap<u64, String>,
@@ -48,29 +81,9 @@ fn collect_ghidra_pool_comments(
     let mut comments: HashMap<u64, String> = HashMap::new();
     for func in disasm {
         for ins in &func.instructions {
-            let Some(pool_idx) = parse_pool_annotation_index(&ins.annotation) else {
+            let Some(text) = pool_load_comment(ins, pool_value_hints, pool_semantic_hints) else {
                 continue;
             };
-            let mut text = format!("pool[{pool_idx}]");
-            if let Some(value) = pool_value_hints.get(&pool_idx) {
-                text.push_str(" = ");
-                text.push_str(&pool_comment_string(value));
-            } else if let Some(field) = pool_semantic_hints
-                .get(&pool_idx)
-                .and_then(|hint| hint.field.as_deref())
-            {
-                let name = pool_comment_literal(field);
-                if !name.is_empty() {
-                    text.push_str(" (field: ");
-                    text.push_str(&name);
-                    text.push(')');
-                }
-            } else if let Some(value) = pool_semantic_hints
-                .get(&pool_idx)
-                .and_then(|hint| hint.immediate.as_deref())
-            {
-                text.push_str(&format!(" (imm: {value})"));
-            }
             comments.entry(ins.va).or_insert(text);
         }
     }

@@ -648,9 +648,7 @@ impl<'a> FuncEmitter<'a> {
             .strip_suffix(']')?
             .parse()
             .ok()?;
-        let immediate = self.pool_semantic_hints.get(&index)?.immediate.as_deref()?;
-        let bits: i128 = immediate.split(' ').next()?.parse().ok()?;
-        Some(fmt_double(f64::from_bits(bits as u64)))
+        self.pool_semantic_hints.get(&index)?.immediate_as_double()
     }
 
     fn apply_other_lift_body(&mut self, block: &BasicBlock, at: usize, indent: usize) {
