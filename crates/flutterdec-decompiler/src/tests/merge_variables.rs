@@ -48,13 +48,58 @@ fn a_value_two_arms_disagree_on_is_assigned_in_each() {
 
 #[test]
 fn a_value_every_path_agrees_on_needs_no_variable() {
-    let out = two_arms(
-        &["mov x3, #7", "stur x5, [x1, #15]"],
-        &["mov x3, #7"],
-        &["stur x3, [x1, #7]", "ret"],
-    );
-    assert!(out.contains("slot0.f8 = 7;"), "{out}");
-    assert!(!out.contains("tmp"), "{out}");
+    for (set, value) in [("mov x3, #7", "7"), ("ldr x3, [x26, #0x48]", "thread.f72")] {
+        let out = two_arms(
+            &[set, "stur x5, [x1, #15]"],
+            &[set],
+            &["stur x3, [x1, #7]", "ret"],
+        );
+        assert!(out.contains(&format!("slot0.f8 = {value};")), "{out}");
+        assert!(!out.contains("tmp"), "{out}");
+    }
+}
+
+/// The call changes `x9` and `d1`, so past the merge their names mean either of two values.
+#[test]
+fn a_value_that_names_a_register_is_assigned_even_if_every_path_spells_it_the_same() {
+    for (compute, register, value) in [
+        ("add x3, x9, #1", "x3", "(reg9 + 1)"),
+        ("fadd d0, d1, d2", "d0", "(d1 + d2)"),
+    ] {
+        let store = format!("stur {register}, [x19, #7]");
+        let out = two_arms(&["bl 0x9000", compute], &[compute], &[&store, "ret"]);
+        assert_eq!(out.matches(&format!(" = {value};")).count(), 2, "{out}");
+        assert!(!out.contains(&format!("reg19.f8 = {value};")), "{out}");
+    }
+}
+
+/// `t1` is declared in the body of the loop.
+#[test]
+fn a_call_result_is_not_named_past_the_loop_that_makes_it() {
+    let out = stored_over(vec![
+        blk(
+            0,
+            0x1100,
+            lines_at(0x1100, &["bl 0x9000", "cbz x19, 0x1400"]),
+            vec![1, 3],
+        ),
+        blk(
+            1,
+            0x1200,
+            lines_at(0x1200, &["cbz x20, 0x1400"]),
+            vec![2, 3],
+        ),
+        blk(2, 0x1300, lines_at(0x1300, &["b 0x1100"]), vec![0]),
+        blk(
+            3,
+            0x1400,
+            lines_at(0x1400, &["stur x0, [x23, #7]", "ret"]),
+            vec![],
+        ),
+    ]);
+    let (looped, after) = out.split_once("\n  }\n").expect(&out);
+    assert_eq!(looped.matches("resultTmp1 = t1;").count(), 2, "{out}");
+    assert!(after.contains("reg23.f8 = resultTmp1;"), "{out}");
 }
 
 /// The back edge assigns both at once, so neither may read the other's new value.
@@ -85,6 +130,39 @@ fn a_variable_nothing_reads_is_not_printed() {
     let out = two_arms(&["mov x7, #9"], &["mov x7, #7"], &["bl 0x9000", "ret"]);
     assert!(out.contains("fn_0x9000()"), "{out}");
     assert!(!out.contains("tmp"), "{out}");
+}
+
+/// The body is rendered again until the variables settle.
+#[test]
+fn a_call_is_counted_once_however_many_rounds_print_it() {
+    let ir = FunctionIr {
+        function_id: 914,
+        name: "calledBeforeAMerge".to_string(),
+        entry_va: 0x1000,
+        blocks: vec![
+            blk(
+                0,
+                0x1000,
+                lines_at(0x1000, &["bl 0x9000", "cbz x19, 0x1200"]),
+                vec![1, 2],
+            ),
+            blk(1, 0x1100, lines_at(0x1100, &["mov x3, #7"]), vec![3]),
+            blk(2, 0x1200, lines_at(0x1200, &["mov x3, #9"]), vec![3]),
+            blk(
+                3,
+                0x1300,
+                lines_at(0x1300, &["stur x3, [x20, #7]", "ret"]),
+                vec![],
+            ),
+        ],
+    };
+    let artifact = emit_pseudocode(&ir, &HashMap::new());
+    assert!(
+        artifact.source.contains("reg20.f8 = tmp1;"),
+        "{}",
+        artifact.source
+    );
+    assert_eq!(artifact.total_calls, 1);
 }
 
 #[test]

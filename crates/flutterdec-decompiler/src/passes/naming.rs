@@ -12,7 +12,7 @@ impl<'a> FuncEmitter<'a> {
 
         let mut counts: HashMap<String, usize> = HashMap::new();
         for line in &self.lines {
-                    for slot in Self::stack_slot_refs(crate::code_before_annotation(line)) {
+                    for slot in Self::stack_slot_refs(line) {
                         *counts.entry(slot).or_insert(0) += 1;
                     }
                 }
@@ -78,7 +78,7 @@ impl<'a> FuncEmitter<'a> {
 
         let mut counts: HashMap<String, usize> = HashMap::new();
         for line in &self.lines {
-                    for lit in Self::pool_mapped_literals(crate::code_before_annotation(line)) {
+                    for lit in Self::pool_mapped_literals(line) {
                         *counts.entry(lit).or_insert(0) += 1;
                     }
                 }
@@ -146,7 +146,6 @@ impl<'a> FuncEmitter<'a> {
         let mul = format!("sp[{slot}] *=");
         let div = format!("sp[{slot}] /=");
         lines.iter().any(|line| {
-                    let line = crate::code_before_annotation(line);
                     line.contains(&spaced)
                         || line.contains(&compact)
                         || line.contains(&plus)
@@ -286,11 +285,7 @@ impl<'a> FuncEmitter<'a> {
         typed_ids.extend(local_ids.clone());
         let inferred_types = Self::infer_declared_types_from_context(&self.lines, &typed_ids);
 
-        let code: Vec<&str> = self
-            .lines
-            .iter()
-            .map(|line| crate::code_before_annotation(line).trim())
-            .collect();
+        let code: Vec<&str> = self.lines.iter().map(|line| line.trim()).collect();
         for arg in &arg_ids {
             let stats = Self::collect_ident_stats(&code, arg);
             let idx = arg.trim_start_matches("arg").parse::<usize>().unwrap_or(0);
@@ -402,11 +397,6 @@ impl<'a> FuncEmitter<'a> {
                 .unwrap_or_else(|| "dynamic".to_string());
             local_type_by_name.insert(name, ty);
         }
-        // Kept for the annotation appenders. They insert after this pass, from
-        // candidates captured before it, so they must replay these renames or emit
-        // identifiers the body no longer has.
-        self.identifier_renames = renames;
-
         for line in &mut self.lines {
             let t = line.trim();
             if let Some(rest) = t.strip_prefix("var ") {

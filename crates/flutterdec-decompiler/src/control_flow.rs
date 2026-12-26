@@ -5,7 +5,7 @@ include!("control_flow/regions.rs");
 include!("control_flow/structured.rs");
 
 mod merge_variables;
-pub(crate) use merge_variables::{is_float_merge_variable, MergeVariables, MAX_MERGE_ROUNDS};
+pub(crate) use merge_variables::{is_float_merge_variable, MergeVariables};
 use merge_variables::{is_own_merge_variable, MergeGraph, Rendering, FUNCTION_ENTRY};
 
 #[cfg(test)]

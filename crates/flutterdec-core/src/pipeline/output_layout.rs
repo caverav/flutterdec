@@ -793,7 +793,7 @@ fn project_readme(root_package: Option<&str>, layout: OutputLayout) -> String {
          - `sdk/` holds Dart SDK libraries.\n\
          - `build/` holds libraries from Flutter build paths.\n\
          - `unattributed/` holds functions the model could not place.\n\
-         - `artifacts/` holds optional assembly, IR, and provenance source artifacts.\n\n\
+         - `artifacts/` holds optional assembly and IR.\n\n\
          {shape}\n\
          Use `index.json` to map every function to its source file, function id,\n\
          library, class, entry address and provenance. Composed functions also\n\
@@ -917,9 +917,10 @@ fn artifact_path(kind: &str, source_path: &str, extension: &str) -> String {
 }
 
 /// Remove the artifact trees this writer owns before a run. The source tree may
-/// keep a file that a previous run also produced, so stale asm/IR/audit-source
-/// files cannot be found by comparing source paths alone. Clearing the trees
-/// keeps layout switches and emit-flag changes deterministic.
+/// keep a file that a previous run also produced, so stale asm and IR files
+/// cannot be found by comparing source paths alone. Clearing the trees keeps
+/// layout switches and emit-flag changes deterministic. Releases up to
+/// 0.1.0-alpha.6 also wrote `functions`.
 fn reset_artifact_trees(out_dir: &Path) -> Result<()> {
     for kind in ["asm", "ir", "functions"] {
         let path = out_dir.join("artifacts").join(kind);
@@ -1331,23 +1332,6 @@ fn write_library_layout(
     // the same file on a case-insensitive filesystem, so writing first and
     // removing the old spelling would delete the new library.
     cleanup_stale_files(out_dir, &new_paths)?;
-
-    // The provenance audit records coordinates against each function's own
-    // source, before composition changes line numbers or helper names. Keep
-    // those exact sources under artifacts/functions when an audit is requested
-    // so the coordinates remain resolvable in library layout.
-    if std::env::var_os("FLUTTERDEC_PROV_AUDIT").is_some() {
-        for entry in &entries {
-            let artifact = pseudo_by_id.get(&entry.function_id).with_context(|| {
-                format!(
-                    "layout entry {} has no pseudocode artifact",
-                    entry.function_id
-                )
-            })?;
-            let path = format!("artifacts/functions/{}.dart", entry.function_id);
-            write_relative(out_dir, &path, terminated(&artifact.source).as_bytes())?;
-        }
-    }
 
     for group in &groups {
         let mut composed = format!(
@@ -1829,6 +1813,8 @@ mod output_layout_tests {
         let readme = fs::read_to_string(out.join("README.md")).unwrap();
         assert!(readme.contains("not original source"));
 
+        let audit_source = "artifacts/functions/1.dart";
+        write_relative(out, audit_source, b"dynamic build() {}\n").expect("write audit source");
         let plan = plan_layout(&functions[..1], Some("app"), "flag");
         let options = WriteOptions {
             layout: OutputLayout::Project,
@@ -1846,6 +1832,7 @@ mod output_layout_tests {
             .join("lib/provider/network/send_provider/SendNotifier.startSession.dart")
             .exists());
         assert!(!out.join("unattributed/fn_0x1234.dart").exists());
+        assert!(!out.join(audit_source).exists());
         assert!(out.join("lib/main/HomePage.build.dart").is_file());
     }
 

@@ -483,6 +483,20 @@ fn a_stub_target_loaded_from_the_place_stored_to_is_saved() {
     assert!(out.contains("final t1 = pool[5].f8;"), "{out}");
 }
 
+/// `kDartVolatileCpuRegs` (`runtime/vm/constants_arm64.h`) is R0 to R14. The assembler uses
+/// TMP and TMP2, R18 is volatile off Fuchsia, and the call writes LR.
+#[test]
+fn a_call_keeps_only_the_registers_dart_code_preserves() {
+    for n in (0..=30).filter(|n| pinned_value(&format!("x{n}")).is_none()) {
+        let set = format!("mov x{n}, x1");
+        let read = format!("mov x0, x{n}");
+        let sources = [set.as_str(), "bl 0x9000", &read, "ret"];
+        let out = stored_over(vec![blk(0, 0x1000, lines_at(0x1000, &sources), vec![])]);
+        let preserved = n == 15 || (19..=29).contains(&n);
+        assert_eq!(out.contains("return slot0;"), preserved, "x{n}\n{out}");
+    }
+}
+
 #[test]
 fn a_value_the_stub_result_replaces_is_not_saved() {
     let out = stored_over_around_a_stub(true, "x0");

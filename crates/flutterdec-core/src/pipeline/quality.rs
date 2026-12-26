@@ -59,23 +59,15 @@ fn is_spelled_index(suffix: &str, max: usize) -> bool {
 /// The six counters read out of one line of emitted source, in the fixed order
 /// `[block_helper_refs, raw_arg_name_refs, raw_register_name_refs,
 /// placeholder_cond_markers, omitted_path_markers, loop_backedge_markers]`.
-///
-/// Extracted so a fixture can score an annotated line through exactly the code
-/// the pipeline runs. A fixture with its own copy of the counting rules proves
-/// only that the copy agrees with itself.
 fn source_text_counters(line: &str) -> [usize; 6] {
-    // Value annotations are reader-facing evidence, not emitted code. Strip
-    // only their exact spans: all historical comments stay in the ruler, so
-    // pre-annotation reports remain bit-for-bit comparable.
-    let code = flutterdec_decompiler::strip_join_annotation_span(line);
-    let (arg_refs, register_refs) = counted_identifier_refs(&code);
+    let (arg_refs, register_refs) = counted_identifier_refs(line);
     [
-        code.matches("_block_").count(),
+        line.matches("_block_").count(),
         arg_refs,
         register_refs,
-        code.matches("/* cond */").count(),
-        code.matches("omitted complex path").count(),
-        code.matches("loop back-edges: ").count(),
+        line.matches("/* cond */").count(),
+        line.matches("omitted complex path").count(),
+        line.matches("loop back-edges: ").count(),
     ]
 }
 
@@ -225,29 +217,22 @@ fn quality_from_artifacts(
     report
 }
 
-
 #[cfg(test)]
 mod quality_tests {
     use super::*;
 
     #[test]
-    fn annotation_span_does_not_contribute_to_source_counters() {
-        // Built by the shared literal rather than spelled here: a fixture that
-        // hand-writes the span it is testing keeps passing on its own copy after
-        // the emitter has moved, which is the drift this whole boundary exists
-        // to prevent.
-        let annotation = flutterdec_decompiler::EXHAUSTIVE_JOIN_ANNOTATION
-            .render(&["arg3", "_block_7()"]);
-        let source = format!(
-            "sink(reg0{annotation}); /* cond */ // omitted complex path; loop back-edges: x1"
-        );
-        let code = flutterdec_decompiler::strip_join_annotation_span(&source);
-        assert_eq!(count_ident_token(&code, "reg0"), 1);
-        assert_eq!(count_ident_token(&code, "arg3"), 0);
-        assert_eq!(code.matches("_block_").count(), 0);
-        assert_eq!(code.matches("/* cond */").count(), 1);
-        assert_eq!(code.matches("omitted complex path").count(), 1);
-        assert_eq!(code.matches("loop back-edges: ").count(), 1);
+    fn each_counter_reads_its_own_marker() {
+        let line = [
+            "_block_7 ".to_string(),
+            "arg0 ".repeat(2),
+            "x1 ".repeat(3),
+            "/* cond */ ".repeat(4),
+            "omitted complex path ".repeat(5),
+            "loop back-edges: ".repeat(6),
+        ]
+        .concat();
+        assert_eq!(source_text_counters(&line), [1, 2, 3, 4, 5, 6]);
     }
 
     /// The single-pass scan reproduces the token-by-token rule rather than
@@ -277,76 +262,19 @@ mod quality_tests {
     }
 
     fn assert_single_pass_matches_the_token_counter(line: &str) {
-        let code = flutterdec_decompiler::strip_join_annotation_span(line);
         let expected_args = (0..=7)
-            .map(|n| count_ident_token(&code, &format!("arg{n}")))
+            .map(|n| count_ident_token(line, &format!("arg{n}")))
             .sum::<usize>();
         let expected_registers = (0..=30)
             .map(|n| {
-                count_ident_token(&code, &format!("x{n}"))
-                    + count_ident_token(&code, &format!("reg{n}"))
+                count_ident_token(line, &format!("x{n}"))
+                    + count_ident_token(line, &format!("reg{n}"))
             })
             .sum::<usize>();
         assert_eq!(
-            counted_identifier_refs(&code),
+            counted_identifier_refs(line),
             (expected_args, expected_registers),
-            "single-pass counters disagreed with the token counter on `{code}`"
-        );
-    }
-
-    #[test]
-    fn stripping_is_a_noop_for_pre_annotation_source() {
-        let source = "sink(reg0 /* cond */); // 3 instructions not lifted: arg2 _block_9";
-        assert_eq!(flutterdec_decompiler::strip_join_annotation_span(source), source);
-    }
-
-    /// One fixture per annotation literal, driven off the shared table so a
-    /// fifth literal cannot be added without being scored here. Each annotation
-    /// carries a sentinel for every source counter that reads identifiers -
-    /// `arg0`, `_block_`, a bare register spelling - and the line carries an
-    /// unrelated `/* cond */` outside the span. Annotation recovers nothing, so
-    /// all six counters must read exactly what the un-annotated line reads: a
-    /// delta in either direction is contamination.
-    #[test]
-    fn no_annotation_literal_moves_a_source_counter() {
-        let bare = "  sink(reg0); /* cond */ // omitted complex path; loop back-edges: x1";
-        let expected = source_text_counters(bare);
-        for literal in flutterdec_decompiler::ANNOTATION_LITERALS {
-            for values in [
-                vec!["arg0"],
-                vec!["arg0", "_block_7()"],
-                vec!["arg0", "_block_7()", "reg9"],
-            ] {
-                let annotated = bare.replacen("reg0", &format!("reg0{}", literal.render(&values)), 1);
-                assert_eq!(
-                    source_text_counters(&annotated),
-                    expected,
-                    "annotation `{}` moved a source counter in `{annotated}`",
-                    literal.open()
-                );
-            }
-        }
-        assert_eq!(
-            expected,
-            [0, 0, 2, 1, 1, 1],
-            "the fixture must actually exercise the counters it pins"
-        );
-    }
-
-    /// An unrelated comment is not evidence and must survive: the strip parser
-    /// keys on the annotation openers alone, so the historical ruler still sees
-    /// every comment the emitter wrote before annotation existed.
-    #[test]
-    fn an_unrelated_cond_comment_survives_stripping() {
-        let source = "  if (/* cond */) { sink(reg0 /* pool[7] */); } // loop back-edges: x1";
-        assert_eq!(
-            flutterdec_decompiler::strip_join_annotation_span(source),
-            source
-        );
-        assert_eq!(
-            source_text_counters(source)[3],
-            1,
-            "the cond marker must still count"
+            "single-pass counters disagreed with the token counter on `{line}`"
         );
     }
 }

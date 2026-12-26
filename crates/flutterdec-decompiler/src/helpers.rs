@@ -2,8 +2,6 @@ use super::{Comparison, ComparisonKind, LiftState, RuntimeStubEffect};
 use flutterdec_ir::{BasicBlock, FunctionIr, IROp, LlirInstr};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-include!("helpers/annotation.rs");
-include!("helpers/provenance.rs");
 include!("helpers/registers.rs");
 include!("helpers/expr.rs");
 include!("helpers/instruction_parse.rs");

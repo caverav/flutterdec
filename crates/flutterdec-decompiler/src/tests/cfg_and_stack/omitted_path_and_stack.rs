@@ -684,35 +684,36 @@ fn a_structured_join_with_agreeing_stack_pointers_keeps_its_name() {
     );
 }
 
-/// Both arms move x15 somewhere the lifter cannot follow, so no path into the
-/// join has a known address, and the branch point's is neither arm's.
+/// An arm moves x15 somewhere the lifter cannot follow, so the address at the join is
+/// unknown whatever the other arm does.
 #[test]
 fn a_structured_join_whose_arms_lose_the_stack_pointer_leaves_it_unnamed() {
-    let ir = FunctionIr {
-        function_id: 37,
-        name: "structuredLostStackPointerMerge".to_string(),
-        entry_va: 0x6000,
-        blocks: vec![
-            blk(0, 0x6000, vec![cbz(0x6000, "x1", 0x7000)], vec![1, 2]),
-            blk(1, 0x6004, vec![stmt(0x6004, "rbit x15, x15")], vec![3]),
-            blk(2, 0x7000, vec![stmt(0x7000, "rbit x15, x15")], vec![3]),
-            blk(
-                3,
-                0x8000,
-                vec![stmt(0x8000, "str x0, [x15, #8]"), ret(0x8004)],
-                Vec::new(),
-            ),
-        ],
-    };
-    let out = emit_pseudocode(&ir, &HashMap::new()).source;
-    assert!(
-        !out.contains("unstructured control flow"),
-        "a diamond structures:\n{out}"
-    );
-    assert!(
-        out.contains("reg15.f8 = reg0;"),
-        "no path has a known x15:\n{out}"
-    );
+    let lost = "rbit x15, x15";
+    let known = "sub x15, x15, #0x10";
+    for (first, second) in [(lost, lost), (known, lost), (lost, known)] {
+        let ir = FunctionIr {
+            function_id: 37,
+            name: "structuredLostStackPointerMerge".to_string(),
+            entry_va: 0x6000,
+            blocks: vec![
+                blk(0, 0x6000, vec![cbz(0x6000, "x1", 0x7000)], vec![1, 2]),
+                blk(1, 0x6004, vec![stmt(0x6004, first)], vec![3]),
+                blk(2, 0x7000, vec![stmt(0x7000, second)], vec![3]),
+                blk(
+                    3,
+                    0x8000,
+                    vec![stmt(0x8000, "str x0, [x15, #8]"), ret(0x8004)],
+                    Vec::new(),
+                ),
+            ],
+        };
+        let out = emit_pseudocode(&ir, &HashMap::new()).source;
+        assert!(
+            !out.contains("unstructured control flow"),
+            "a diamond structures:\n{out}"
+        );
+        assert!(out.contains("reg15.f8 = reg0;"), "{first}, {second}:\n{out}");
+    }
 }
 
 /// The same rule at a loop header. The header is reached from two arms that
