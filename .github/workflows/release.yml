@@ -4,6 +4,11 @@ on:
   push:
     tags:
       - "v*"
+  pull_request:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -12,21 +17,24 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
+  # Pull requests run this suite through its own trigger.
   tests:
     name: Tests
+    if: github.event_name == 'push'
     uses: ./.github/workflows/test-suite.yml
 
   build:
     name: Build Release (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.target == 'aarch64-apple-darwin' && 'macos-latest' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-musl
-          - os: macos-latest
-            target: aarch64-apple-darwin
+        target:
+          - x86_64-unknown-linux-musl
+          - aarch64-apple-darwin
+        # GitHub often assigns no macOS runner, which would fail pull requests.
+        exclude:
+          - target: ${{ github.event_name == 'pull_request' && 'aarch64-apple-darwin' || '' }}
 
     steps:
       - name: Checkout
@@ -44,7 +52,7 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Install musl tooling
-        if: matrix.os == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y musl-tools musl-dev
 
       # Serwalker ships inside the archive: stage-release-prefix.sh bundles the
@@ -93,7 +101,9 @@ jobs:
           arch="${{ runner.arch }}"
           out_dir="dist"
           mkdir -p "$out_dir"
-          archive="$out_dir/flutterdec-${{ github.ref_name }}-${os}-${arch}.tar.gz"
+          # On a pull request the ref name is `<number>/merge`.
+          version="${GITHUB_REF_NAME//\//-}"
+          archive="$out_dir/flutterdec-${version}-${os}-${arch}.tar.gz"
           ./scripts/stage-release-prefix.sh \
             "target/${{ matrix.target }}/release/flutterdec" stage
           tar -C stage -czf "$archive" bin share
@@ -104,6 +114,7 @@ jobs:
         run: ./scripts/release-layout-smoke.sh "${{ env.archive }}"
 
       - name: Upload artifact
+        if: github.event_name == 'push'
         uses: actions/upload-artifact@v7
         with:
           name: flutterdec-${{ github.ref_name }}-${{ runner.os }}-${{ runner.arch }}
@@ -111,6 +122,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     needs: [tests, build]
     permissions:
