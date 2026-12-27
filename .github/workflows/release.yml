@@ -52,7 +52,7 @@ jobs:
       # bundle_registry tool, so all three are built for the same target.
       - name: Build release CLI and bundled Serwalker
         run: >-
-          cargo build -p flutterdec-cli -p flutterdec-serwalker --release
+          cargo build -p flutterdec-cli -p flutterdec-serwalker --release --locked
           --bins --example bundle_registry --target ${{ matrix.target }}
 
       - name: Verify artifact is portable
