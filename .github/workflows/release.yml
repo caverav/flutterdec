@@ -123,9 +123,15 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Write checksums
+        working-directory: dist
+        run: sha256sum -- *.tar.gz > SHA256SUMS
+
       - name: Publish release
         uses: softprops/action-gh-release@v3
         with:
-          files: dist/*.tar.gz
+          files: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
