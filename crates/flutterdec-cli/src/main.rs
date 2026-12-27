@@ -612,7 +612,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// Every failure carries a stable category alongside the message. The message
+/// Every failure carries a category alongside the message. The message
 /// is for a human and may be reworded; the category is what a script matches on
 /// to tell a timeout from a corrupt store.
 fn print_failure(err: &anyhow::Error) {
