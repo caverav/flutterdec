@@ -371,8 +371,9 @@ pub struct ProviderReport {
 
 /// A stable token for what went wrong, for operators matching on outcomes.
 ///
-/// The message is for humans and may change. This may not: it is the difference
-/// between a script retrying a timeout and a script reporting a corrupt store.
+/// The message is for humans and may change. The categories
+/// `docs/cli-reference.md` marks stable may not: they are the difference between
+/// a script retrying a timeout and a script reporting a corrupt store.
 pub fn error_category(error: &anyhow::Error) -> &'static str {
     for cause in error.chain() {
         if let Some(host) = cause.downcast_ref::<HostError>() {

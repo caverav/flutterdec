@@ -4,6 +4,20 @@ This reference describes the CLI at the current commit. `flutterdec --help` is
 the quickest overview, `flutterdec <COMMAND> --help` covers a single command,
 and `flutterdec --version` reports the build you are running.
 
+## Stability in 0.1.x
+
+From `v0.1.0` on, what this reference documents is not removed, renamed or given another meaning within 0.1.x.
+Additions are allowed, so scripts should ignore JSON fields they do not know. Breaking changes wait for 0.2.0.
+
+These can change in any release:
+
+- text printed without `--json`, error messages, and every [error category](#error-categories) not marked stable
+- the pseudocode, generated file names, and the numbers in `quality.json`, so a tight quality gate can start failing
+- `engine-fingerprint`, `map-symbols`, `--split-records`, `--emit-ir`, `--analysis-profile`, every `--with-*` and
+  `--no-*` flag, and the `blutter` and `r2-flutter` backends
+- `dispatch_table.json`, the JSON of `adapter install`, and `report.json` except `adapter_selection.provider`
+- environment variables other than `FLUTTERDEC_DATA_DIR`, `FLUTTERDEC_ADAPTER_STORE` and `FLUTTERDEC_SYMBOL_CACHE`
+
 ## Exit status
 
 | status | meaning |
@@ -389,7 +403,12 @@ without the tool installed fails too, as `adapter_reported_failure`.
 ## Error categories
 
 Every failure prints `error category: <token>` on stderr alongside its message.
-The message is for a human and may be reworded; the token is stable.
+The message is for a human and may be reworded.
+
+These tokens are [stable](#stability-in-01x): `input_unreadable`, `identity_rejected`, `no_compatibility_record`,
+`compatibility_unsupported`, `adapter_not_installed`, `adapter_timeout`, `registry_artifact_rejected`,
+`store_no_record`, `store_ambiguous`, `layout_no_data_directory`, `quality_gate_failed`, `output_index_invalid`,
+`function_not_found`, `function_ambiguous` and `output_source_mismatch`. Treat any other as a plain failure.
 
 With `--json`, a command that fails before it has a report to print also writes the failure to stdout:
 
