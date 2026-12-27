@@ -319,6 +319,8 @@ existence: `verified`, `missing`, `corrupt`, `incompatible`, or `unavailable`. E
 entry is `missing` or `corrupt`, 0 otherwise, and nonzero with a message when the store's own state file
 cannot be read.
 
+`--json` prints an object with `schema_version`, now 1, and the rows under `adapters`.
+
 ## Provider reporting
 
 `info`, `decompile` (`report.json`, under `adapter_selection.provider`) and each

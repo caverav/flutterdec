@@ -1318,7 +1318,8 @@ fn handle_adapter(layout: &Layout, cmd: AdapterCmd) -> Result<ExitCode> {
         AdapterSubcommand::List(cmd) => {
             let rows = available_adapters(layout)?;
             if cmd.json {
-                println!("{}", serde_json::to_string_pretty(&rows)?);
+                let report = serde_json::json!({ "schema_version": 1, "adapters": rows });
+                println!("{report:#}");
             } else if rows.is_empty() {
                 println!("no compatibility records");
             } else {

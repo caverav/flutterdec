@@ -64,7 +64,9 @@ fn installs_and_lists_from_a_packaged_prefix_with_no_checkout_in_sight() {
 
     let list = prefix.list();
     assert_eq!(code(&list), 0, "list failed: {}", stderr(&list));
-    let rows = json(&list);
+    let report = json(&list);
+    assert_eq!(report["schema_version"], Value::from(1));
+    let rows = &report["adapters"];
     assert_eq!(rows.as_array().map(Vec::len), Some(1));
     assert_eq!(rows[0]["state"], text("verified"));
     assert_eq!(rows[0]["snapshot_hash"], text(HASH));
@@ -156,7 +158,7 @@ fn concurrent_installs_produce_exactly_one_install() {
 
     let list = prefix.list();
     assert_eq!(code(&list), 0, "{}", stderr(&list));
-    let rows = json(&list);
+    let rows = json(&list)["adapters"].clone();
     assert_eq!(rows.as_array().map(Vec::len), Some(1));
     assert_eq!(rows[0]["state"], text("verified"));
 
@@ -429,7 +431,7 @@ fn a_wrong_host_or_target_is_refused() {
 
     let list = foreign.list();
     assert_eq!(code(&list), 0, "{}", stderr(&list));
-    assert_eq!(json(&list)[0]["state"], text("incompatible"));
+    assert_eq!(json(&list)["adapters"][0]["state"], text("incompatible"));
 
     let prefix = Prefix::new();
     let output = prefix.run(&[
@@ -497,7 +499,7 @@ fn list_reports_missing_corrupt_and_unavailable_states() {
     fs::copy(imposter.producer(), &artifact).expect("copy imposter");
     let list = imposter.list();
     assert_eq!(code(&list), 0, "{}", stderr(&list));
-    assert_eq!(json(&list)[0]["state"], text("unavailable"));
+    assert_eq!(json(&list)["adapters"][0]["state"], text("unavailable"));
 
     let prefix = Prefix::new();
     assert_eq!(code(&prefix.install()), 0);
@@ -514,7 +516,7 @@ fn list_reports_missing_corrupt_and_unavailable_states() {
         "a corrupt store exited 0: {}",
         stdout(&list)
     );
-    let rows = json(&list);
+    let rows = json(&list)["adapters"].clone();
     assert_eq!(rows[0]["state"], text("corrupt"));
     assert!(rows[0]["detail"]
         .as_str()
@@ -524,7 +526,7 @@ fn list_reports_missing_corrupt_and_unavailable_states() {
     fs::remove_file(prefix.artifact()).expect("remove artifact");
     let list = prefix.list();
     assert_eq!(code(&list), 4, "a missing artifact exited 0");
-    assert_eq!(json(&list)[0]["state"], text("missing"));
+    assert_eq!(json(&list)["adapters"][0]["state"], text("missing"));
 
     // Text output carries the same states, and a broken store is still an error.
     let plain = prefix.run(&["adapter", "list"]);
@@ -569,14 +571,14 @@ fn the_store_override_is_explicit_and_deterministic() {
     // The default store cannot see the override's install, and the override can.
     let list = prefix.list();
     assert_eq!(code(&list), 0, "{}", stderr(&list));
-    assert_eq!(json(&list)[0]["state"], text("unavailable"));
+    assert_eq!(json(&list)["adapters"][0]["state"], text("unavailable"));
 
     let list = prefix.run_with(
         &[("FLUTTERDEC_ADAPTER_STORE", &alternate_env)],
         &["adapter", "list", "--json"],
     );
     assert_eq!(code(&list), 0, "{}", stderr(&list));
-    assert_eq!(json(&list)[0]["state"], text("verified"));
+    assert_eq!(json(&list)["adapters"][0]["state"], text("verified"));
 
     // XDG_DATA_HOME moves the default store without an explicit override.
     let xdg = prefix.root().join("xdg");
@@ -625,7 +627,7 @@ fn package_data_that_cannot_be_written_still_serves_an_install() {
         stderr(&install)
     );
     assert_eq!(code(&list), 0, "{}", stderr(&list));
-    assert_eq!(json(&list)[0]["state"], text("verified"));
+    assert_eq!(json(&list)["adapters"][0]["state"], text("verified"));
     assert_eq!(before, tree_digests(&prefix.share()));
 }
 
@@ -669,7 +671,7 @@ fn a_prefix_without_package_data_says_so_instead_of_guessing() {
     );
     assert_eq!(code(&output), 0, "{}", stderr(&output));
     assert!(
-        json(&output)
+        json(&output)["adapters"]
             .as_array()
             .expect("rows")
             .iter()
@@ -994,7 +996,7 @@ fn install_publishes_the_artifact_a_package_bundles_for_the_record() {
     );
     let list = prefix.list();
     assert_eq!(
-        json(&list)[0]["state"],
+        json(&list)["adapters"][0]["state"],
         text("verified"),
         "{}",
         stdout(&list)
@@ -1149,12 +1151,13 @@ fn ledger(store: &Path) -> Value {
 }
 
 /// The `adapter list` row for one snapshot hash.
-fn row_for<'a>(rows: &'a Value, hash: &str) -> &'a Value {
-    rows.as_array()
+fn row_for<'a>(list: &'a Value, hash: &str) -> &'a Value {
+    list["adapters"]
+        .as_array()
         .expect("rows")
         .iter()
         .find(|row| row["snapshot_hash"] == text(hash))
-        .unwrap_or_else(|| panic!("no row for {hash}: {rows}"))
+        .unwrap_or_else(|| panic!("no row for {hash}: {list}"))
 }
 
 /// Installing for one record must not authorize a different record that names
