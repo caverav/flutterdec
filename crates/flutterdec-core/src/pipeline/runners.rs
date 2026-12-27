@@ -1038,10 +1038,6 @@ pub fn run_info(
         libapp_path: bundle.libapp_path.display().to_string(),
         arch: bundle.arch.clone(),
         snapshot_hash: bundle.snapshot_hash.clone(),
-        dart_version: bundle
-            .dart_profile
-            .as_ref()
-            .map(|p| p.dart_version.clone()),
         dart_aliases: bundle
             .dart_profile
             .as_ref()
@@ -1056,21 +1052,14 @@ pub fn run_info(
         adapter_installed,
         provider: None,
         requested_backend: Some(adapter_backend.as_str().to_string()),
-        resolved_backend: None,
-        backend_fallback_reason: None,
-        producer_id: None,
-        producer_trust: None,
         compatibility_record_sha256: selection
             .as_ref()
             .and_then(|selection| selection.record_sha256().ok()),
         registry_record_present: Some(selection.is_some()),
-        adapter_containment: None,
         snapshot_identity_is_exact: Some(bundle.identity.is_exact()),
         identity_rejection: identity_rejection.as_ref().map(ToString::to_string),
         adapter_error: None,
         adapter_error_category: None,
-        model_capabilities: None,
-        compatibility_warnings: None,
         function_count: None,
         class_count: None,
         object_pool_count: None,
@@ -1093,17 +1082,10 @@ pub fn run_info(
 
     let provider = provider_report(&loaded, &bundle, adapter_backend);
     let model = &loaded.model;
-    out.resolved_backend = Some(provider.resolved_backend.clone());
-    out.backend_fallback_reason = provider.backend_fallback_reason.clone();
-    out.producer_id = Some(provider.producer_id.clone());
-    out.producer_trust = Some(provider.producer_trust.clone());
     if provider.compatibility_record_sha256.is_some() {
         out.compatibility_record_sha256 = provider.compatibility_record_sha256.clone();
     }
     out.registry_record_present = Some(provider.registry_record_present || selection.is_some());
-    out.adapter_containment = provider.containment.clone();
-    out.compatibility_warnings = Some(provider.warnings.clone());
-    out.model_capabilities = Some(provider.capabilities.clone());
     out.function_count = Some(model.functions.len());
     out.class_count = Some(model.classes.len());
     out.object_pool_count = Some(model.object_pool.entries.len());

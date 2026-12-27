@@ -675,17 +675,13 @@ fn handle_info(layout: &Layout, cmd: InfoCmd) -> Result<()> {
         if let Some(requested) = out.requested_backend.as_deref() {
             println!("requested backend: {}", requested);
         }
-        if let Some(resolved) = out.resolved_backend.as_deref() {
-            println!("resolved backend: {}", resolved);
-        }
-        if let Some(reason) = out.backend_fallback_reason.as_deref() {
-            println!("backend fallback reason: {}", reason);
-        }
-        if let Some(id) = out.producer_id.as_deref() {
-            println!("producer: {}", id);
-        }
-        if let Some(trust) = out.producer_trust.as_deref() {
-            println!("producer trust: {}", trust);
+        if let Some(provider) = out.provider.as_ref() {
+            println!("resolved backend: {}", provider.resolved_backend);
+            if let Some(reason) = provider.backend_fallback_reason.as_deref() {
+                println!("backend fallback reason: {}", reason);
+            }
+            println!("producer: {}", provider.producer_id);
+            println!("producer trust: {}", provider.producer_trust);
         }
         if let Some(digest) = out.compatibility_record_sha256.as_deref() {
             println!("compatibility record: {}", digest);
@@ -699,16 +695,14 @@ fn handle_info(layout: &Layout, cmd: InfoCmd) -> Result<()> {
         if let Some(rejection) = out.identity_rejection.as_deref() {
             println!("adapter selection refused: {}", rejection);
         }
-        if let Some(capabilities) = out.model_capabilities.as_ref() {
+        if let Some(provider) = out.provider.as_ref() {
             println!("model capabilities:");
-            for (domain, level) in capabilities {
+            for (domain, level) in &provider.capabilities {
                 println!("  {}: {}", domain, level);
             }
-        }
-        if let Some(warnings) = out.compatibility_warnings.as_ref() {
-            if !warnings.is_empty() {
+            if !provider.warnings.is_empty() {
                 println!("compatibility warnings:");
-                for warning in warnings {
+                for warning in &provider.warnings {
                     println!("  - {}", warning);
                 }
             }

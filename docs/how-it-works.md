@@ -531,7 +531,7 @@ None of that is claimed unless it was established. The child applies each contro
 between `fork` and `exec` and writes one fixed-size record of per-control outcomes back
 through a close-on-exec pipe; the host turns that record into a containment report where
 each control is either `applied` with its bound or `unavailable` with the reason. The
-report appears in `flutterdec info --json` as `adapter_containment` and in
+report appears in `flutterdec info --json` under `provider.containment` and in
 `report.json` under `adapter_selection.provider.containment`.
 
 Platform differences are stated rather than smoothed over. Darwin does not enforce

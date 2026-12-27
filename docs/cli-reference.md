@@ -44,13 +44,15 @@ If adapter metadata is available, JSON output also includes app-package hints:
 
 - `app_package_count_total`
 - `app_package_counts_top`
-- `requested_backend`, `resolved_backend`, `backend_fallback_reason`
-- `producer_id`, `producer_trust`, `compatibility_record_sha256`
-- `snapshot_identity_is_exact`, `identity_rejection`, `model_capabilities`
-- `compatibility_warnings`
-- `adapter_containment` (per control: `applied` with its bound, or `unavailable` with the reason)
+- `provider`: the block described under [Provider reporting](#provider-reporting), with the backend that
+  answered, the producer, the model capabilities, the warnings and the containment. It is `null` when
+  `adapter_error` is set
+
+These are known before an adapter runs, so they are reported even when it fails:
+
+- `requested_backend`, `compatibility_record_sha256`
+- `snapshot_identity_is_exact`, `identity_rejection`
 - `adapter_error`, `adapter_error_category` when an authorized adapter failed
-- `provider`: the block described under [Provider reporting](#provider-reporting)
 
 ## `flutterdec decompile`
 
