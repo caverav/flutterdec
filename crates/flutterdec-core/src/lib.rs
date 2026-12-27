@@ -262,9 +262,7 @@ pub struct InfoOutput {
     pub libapp_path: String,
     pub arch: String,
     pub snapshot_hash: String,
-    /// Legacy display marker (`unverified` when an alias exists); SDK aliases
-    /// are provenance only and never compatibility selectors.
-    pub dart_version: Option<String>,
+    /// Provenance only, never a compatibility selector.
     pub dart_aliases: Option<Vec<SdkAlias>>,
     /// Object-header tag encoding for the selected profile.
     pub dart_tag_style: Option<String>,
@@ -283,17 +281,8 @@ pub struct InfoOutput {
     pub provider: Option<ProviderReport>,
     /// What the operator asked for.
     pub requested_backend: Option<String>,
-    /// What actually answered, as the protocol result reported it.
-    pub resolved_backend: Option<String>,
-    /// Why the two differ, when the request was `auto`.
-    pub backend_fallback_reason: Option<String>,
-    pub producer_id: Option<String>,
-    pub producer_trust: Option<String>,
     pub compatibility_record_sha256: Option<String>,
     pub registry_record_present: Option<bool>,
-    /// Which containment controls were established for the adapter child, as
-    /// the child itself reported them. Absent when no adapter ran.
-    pub adapter_containment: Option<ContainmentReport>,
     /// Whether the snapshot identity came out of a real header.
     pub snapshot_identity_is_exact: Option<bool>,
     /// Why no adapter was selected, when the identity gate refused the snapshot.
@@ -306,9 +295,6 @@ pub struct InfoOutput {
     pub adapter_error: Option<String>,
     /// The stable category of `adapter_error`.
     pub adapter_error_category: Option<String>,
-    /// Per-domain capability levels the model reported.
-    pub model_capabilities: Option<BTreeMap<String, String>>,
-    pub compatibility_warnings: Option<Vec<String>>,
     pub function_count: Option<usize>,
     pub class_count: Option<usize>,
     pub object_pool_count: Option<usize>,

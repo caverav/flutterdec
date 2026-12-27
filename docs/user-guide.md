@@ -215,13 +215,14 @@ For APK inputs, `info` also reports Android startup summary fields:
 If adapter metadata is available, `info` also reports:
 
 - `app_package_counts_top`
-- `requested_backend`, `resolved_backend`, `backend_fallback_reason`
-- `producer_id`, `producer_trust`, `compatibility_record_sha256`
+- `requested_backend`, `compatibility_record_sha256`
 - `dart_aliases` (provenance labels, not selectors)
 - `registry_record_present`, `snapshot_identity_is_exact`, `identity_rejection`
-- `model_capabilities` (per-domain `complete` / `partial` / `unavailable`)
-- `compatibility_warnings`
-- `adapter_containment` (which execution controls were established for the adapter
+- `provider.resolved_backend`, `provider.backend_fallback_reason`
+- `provider.producer_id`, `provider.producer_trust`
+- `provider.capabilities` (per-domain `complete` / `partial` / `unavailable`)
+- `provider.warnings`
+- `provider.containment` (which execution controls were established for the adapter
   process, each `applied` with its bound or `unavailable` with the reason)
 
 2. Decompile:
@@ -365,7 +366,7 @@ fails, never silently substituted. Both appear in `info` output and in
 An adapter runs as a bounded one-shot job: a private working directory with read-only
 inputs, an allowlisted environment, an overall deadline, capped output, its own process
 group, and CPU, file size, address space, process count and descriptor limits, plus
-network isolation where the host permits it. `adapter_containment` in `info --json` and
+network isolation where the host permits it. `provider.containment` in `info --json` and
 `adapter_selection.provider.containment` in `report.json` say which of those were actually
 established; a control the host could not establish is reported `unavailable` with a
 reason rather than claimed.
@@ -381,7 +382,7 @@ Backend choice decides how much is actually recovered:
 
 Internal recovery scans
 instruction bytes for code candidates with no names, classes or object pool. Its
-`model_capabilities` report `function_names: unavailable` and
+`provider.capabilities` report `function_names: unavailable` and
 `pool_index_space: unavailable`. Serwalker and r2flutter deserialize the snapshot
 and can recover names and a hardware `ObjectPool`; unresolved metadata stays absent.
 See [Serwalker adapter setup](serwalker-adapter.md) for building and registering it.

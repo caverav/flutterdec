@@ -704,6 +704,8 @@ fn info_and_decompile_resolve_the_same_registry_profile_and_store() {
     );
     let report = json(&info);
     assert_eq!(report["snapshot_hash"], text(HASH));
+    assert_eq!(report["provider"], Value::Null);
+    assert_eq!(report["requested_backend"], text("auto"));
     assert_eq!(report["registry_record_present"], Value::Bool(true));
     assert_eq!(
         report["adapter_installed"],
@@ -806,7 +808,10 @@ fn a_run_installs_the_adapter_it_needs() {
     fs::remove_file(prefix.artifact()).expect("delete the installed artifact");
     let third = info(&["--adapter-backend", "blutter"]);
     assert_eq!(code(&third), 0, "{}", stderr(&third));
-    assert_eq!(json(&third)["resolved_backend"], text("blutter"));
+    assert_eq!(
+        json(&third)["provider"]["resolved_backend"],
+        text("blutter")
+    );
     assert_eq!(prefix.spawns(), 3);
 }
 
@@ -920,12 +925,12 @@ fn info_and_the_decompile_report_state_which_containment_controls_were_establish
     assert_eq!(code(&info), 0, "{}", stderr(&info));
     let report = json(&info);
     assert_eq!(
-        report["resolved_backend"],
+        report["provider"]["resolved_backend"],
         text("blutter"),
         "the fixture producer did not run: {}",
         stdout(&info)
     );
-    assert_controls_are_accurate(&report["adapter_containment"], "flutterdec info");
+    assert_controls_are_accurate(&report["provider"]["containment"], "flutterdec info");
 
     let out = prefix.root().join("out");
     let out_arg = out.to_str().expect("path").to_string();
@@ -954,7 +959,7 @@ fn info_and_the_decompile_report_state_which_containment_controls_were_establish
     );
     assert_eq!(
         comparable_across_runs(&summary["adapter_selection"]["provider"]["containment"]),
-        comparable_across_runs(&report["adapter_containment"]),
+        comparable_across_runs(&report["provider"]["containment"]),
         "info and report.json disagree about what was established"
     );
 }
