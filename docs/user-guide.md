@@ -93,6 +93,13 @@ curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-alpha.6
 flutterdec --help
 ```
 
+Releases after `v0.1.0-alpha.6` also include `SHA256SUMS`. To check an archive, download that file next to it and
+run this before extracting (on macOS, use `shasum -a 256` instead of `sha256sum`):
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
 Other platforms and future tags:
 
 [Releases page](https://github.com/caverav/flutterdec/releases)

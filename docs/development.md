@@ -134,7 +134,7 @@ Workflow checks:
 
 See: `.github/workflows/ci.yml`
 See also: `.github/workflows/test-suite.yml` (full test suite and the Real Snapshot job)
-Tag pushes matching `v*` run `.github/workflows/release.yml`: it runs the full test suite and the Real Snapshot job, builds the Linux and macOS archives, and publishes them in a GitHub release only if all of that passes.
+Tag pushes matching `v*` run `.github/workflows/release.yml`: it runs the full test suite and the Real Snapshot job, builds the Linux and macOS archives, and publishes them with a `SHA256SUMS` file in a GitHub release only if all of that passes.
 
 Issue and PR templates live under `.github/` and should be used for all external contributions.
 Repository defaults also include `.github/CODEOWNERS` for review routing and `.github/dependabot.yml` for weekly Cargo/Actions update PRs.
