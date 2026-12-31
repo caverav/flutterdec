@@ -34,8 +34,7 @@ pub fn run_engine_fingerprint(
     opt: &EngineFingerprintOptions,
 ) -> Result<EngineFingerprintReport> {
     let bytes = read_input("shared object", input_path)?;
-    let elf = goblin::elf::Elf::parse(&bytes)
-        .with_context(|| format!("parse ELF metadata for {}", input_path.display()))?;
+    let elf = parse_elf(input_path.display(), &bytes)?;
 
     let build_id = gnu_build_id(&elf, &bytes);
     let soname = elf.soname.map(str::to_string);

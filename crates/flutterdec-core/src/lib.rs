@@ -27,8 +27,8 @@ use flutterdec_loader::identity::IdentityRejection;
 use flutterdec_loader::layout::{Layout, LayoutError};
 use flutterdec_loader::registry::RegistryError;
 use flutterdec_loader::{
-    load_snapshot_bundle, load_snapshot_bundle_from_apk_session, read_input, ApkSession,
-    InputUnreadable, SnapshotBundle,
+    load_snapshot_bundle, load_snapshot_bundle_from_apk_session, parse_elf, read_input,
+    require_arm64, ApkSession, InputProblem, InputUnreadable, InputUnusable, SnapshotBundle,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -399,6 +399,14 @@ pub fn error_category(error: &anyhow::Error) -> &'static str {
         }
         if cause.downcast_ref::<InputUnreadable>().is_some() {
             return "input_unreadable";
+        }
+        if let Some(input) = cause.downcast_ref::<InputUnusable>() {
+            return match input.problem {
+                InputProblem::Malformed { .. } => "input_malformed",
+                InputProblem::NoLibapp => "input_no_libapp",
+                InputProblem::UnsupportedArch(_) => "input_unsupported_arch",
+                InputProblem::NoSnapshot(_) => "input_no_snapshot",
+            };
         }
         if let Some(query) = cause.downcast_ref::<OutputQueryError>() {
             return output_query_error_category(query);

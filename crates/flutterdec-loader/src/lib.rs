@@ -1,4 +1,5 @@
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, Context, Result};
+use goblin::elf::header::{machine_to_str, EM_AARCH64};
 use goblin::elf::Elf;
 use regex::bytes::Regex;
 use std::cell::RefCell;
@@ -6,6 +7,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use zip::result::ZipError;
 use zip::ZipArchive;
 
 pub mod dart_profile;
@@ -88,10 +90,13 @@ impl ApkSession {
         let mut entry_names = Vec::with_capacity(zip.len());
         let mut entry_index = HashMap::with_capacity(zip.len());
         for idx in 0..zip.len() {
-            let entry = zip.by_index(idx)?;
+            let entry = zip.by_index(idx).map_err(|err| apk_error(path, err))?;
             // zip 9 made `name()` fallible: it decodes the raw name bytes on demand
             // (UTF-8 first, then CP437) and returns `Cow<str>` instead of a `&str`.
-            let name = entry.name()?.to_string();
+            let name = entry
+                .name()
+                .map_err(|err| apk_error(path, err))?
+                .to_string();
             entry_index.entry(name.clone()).or_insert(idx);
             entry_names.push(name);
         }
@@ -124,12 +129,10 @@ impl ApkSession {
         let mut out = Vec::new();
         {
             let mut zip = self.zip.borrow_mut();
-            let mut entry = zip.by_index(index).with_context(|| {
-                format!("open apk entry {} in {}", entry_name, self.path.display())
-            })?;
-            entry.read_to_end(&mut out).with_context(|| {
-                format!("read apk entry {} in {}", entry_name, self.path.display())
-            })?;
+            zip.by_index(index)
+                .and_then(|mut entry| Ok(entry.read_to_end(&mut out)?))
+                .map_err(|err| apk_error(&self.path, err))
+                .with_context(|| format!("read apk entry {entry_name}"))?;
         }
         self.entry_cache
             .borrow_mut()
@@ -159,19 +162,19 @@ fn find_libapp_in_apk_session(apk: &ApkSession) -> Result<(PathBuf, Vec<u8>)> {
 
     for want in preferred {
         if apk.entry_index.contains_key(want) {
-            let out = apk.read_entry(want).context("read libapp from apk")?;
+            let out = apk.read_entry(want)?;
             return Ok((PathBuf::from(want), out));
         }
     }
 
     for name in apk.entry_names() {
         if name.ends_with("/libapp.so") || name == "libapp.so" {
-            let out = apk.read_entry(name).context("read fallback libapp")?;
+            let out = apk.read_entry(name)?;
             return Ok((PathBuf::from(name), out));
         }
     }
 
-    bail!("APK does not contain libapp.so");
+    Err(InputUnusable::new(apk.path.display(), InputProblem::NoLibapp).into())
 }
 
 /// A file the operator named on the command line could not be read.
@@ -205,13 +208,108 @@ pub fn read_input(role: &'static str, path: &Path) -> Result<Vec<u8>, InputUnrea
     })
 }
 
+/// A file that was read and holds nothing this tool can analyze.
+#[derive(Debug)]
+pub struct InputUnusable {
+    input: String,
+    pub problem: InputProblem,
+}
+
+#[derive(Debug)]
+pub enum InputProblem {
+    Malformed {
+        format: &'static str,
+        detail: String,
+    },
+    NoLibapp,
+    UnsupportedArch(u16),
+    NoSnapshot(String),
+}
+
+impl InputUnusable {
+    fn new(input: impl std::fmt::Display, problem: InputProblem) -> Self {
+        Self {
+            input: input.to_string(),
+            problem,
+        }
+    }
+}
+
+impl std::fmt::Display for InputUnusable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: ", self.input)?;
+        match &self.problem {
+            InputProblem::Malformed { format, detail } => {
+                write!(f, "not a valid {format} file: {detail}")
+            }
+            InputProblem::NoLibapp => f.write_str(
+                "no libapp.so: this is a debug build, one part of a split APK, or not a Flutter app",
+            ),
+            InputProblem::UnsupportedArch(machine) => write!(
+                f,
+                "built for {}; only Android ARM64 is supported",
+                machine_to_str(*machine)
+            ),
+            InputProblem::NoSnapshot(detail) => {
+                write!(f, "no Dart AOT snapshot that can be read: {detail}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for InputUnusable {}
+
+/// Parse an ELF the operator named; `input` says which one it was in the error.
+pub fn parse_elf(input: impl std::fmt::Display, bytes: &[u8]) -> Result<Elf<'_>, InputUnusable> {
+    Elf::parse(bytes).map_err(|err| {
+        InputUnusable::new(
+            input,
+            InputProblem::Malformed {
+                format: "ELF",
+                detail: err.to_string(),
+            },
+        )
+    })
+}
+
+pub fn require_arm64(input: impl std::fmt::Display, elf: &Elf<'_>) -> Result<(), InputUnusable> {
+    match elf.header.e_machine {
+        EM_AARCH64 => Ok(()),
+        other => Err(InputUnusable::new(
+            input,
+            InputProblem::UnsupportedArch(other),
+        )),
+    }
+}
+
+/// The zip reader reports a corrupt entry as an I/O error too, so only a failure
+/// the operating system raised counts as an unreadable file.
+fn apk_error(path: &Path, error: ZipError) -> anyhow::Error {
+    match error {
+        ZipError::Io(source) if source.raw_os_error().is_some() => InputUnreadable {
+            role: "apk",
+            path: path.to_path_buf(),
+            source,
+        }
+        .into(),
+        other => InputUnusable::new(
+            path.display(),
+            InputProblem::Malformed {
+                format: "APK",
+                detail: other.to_string(),
+            },
+        )
+        .into(),
+    }
+}
+
 fn open_apk_zip(path: &Path) -> Result<ZipArchive<fs::File>> {
     let file = fs::File::open(path).map_err(|source| InputUnreadable {
         role: "apk",
         path: path.to_path_buf(),
         source,
     })?;
-    ZipArchive::new(file).context("parse apk zip")
+    ZipArchive::new(file).map_err(|err| apk_error(path, err))
 }
 
 pub fn list_apk_entries(path: &Path) -> Result<Vec<String>> {
@@ -259,20 +357,23 @@ fn read_symbol_span(
     bytes: &[u8],
     symbols: &HashMap<String, (u64, u64)>,
     name: &str,
-) -> Result<SymbolSpan> {
+) -> Result<SymbolSpan, InputProblem> {
     let (va, size) = symbols
         .get(name)
         .copied()
-        .ok_or_else(|| anyhow!("missing symbol {}", name))?;
-
-    let offset =
-        va_to_offset(elf, va).ok_or_else(|| anyhow!("cannot map VA for symbol {}", name))?;
-    let size = usize::try_from(size).unwrap_or(0);
+        .ok_or_else(|| InputProblem::NoSnapshot(format!("missing symbol {name}")))?;
     if size == 0 {
-        bail!("symbol {} has size 0; stripped/unsupported binary", name);
+        return Err(InputProblem::NoSnapshot(format!("symbol {name} is empty")));
     }
+
+    let outside_file = || InputProblem::Malformed {
+        format: "ELF",
+        detail: format!("symbol {name} points outside the file"),
+    };
+    let offset = va_to_offset(elf, va).ok_or_else(outside_file)?;
+    let size = usize::try_from(size).map_err(|_| outside_file())?;
     if offset.checked_add(size).is_none_or(|end| end > bytes.len()) {
-        bail!("symbol {} range out of bounds", name);
+        return Err(outside_file());
     }
 
     Ok(SymbolSpan {
@@ -441,21 +542,18 @@ fn from_elf(
     libapp_entry: Option<String>,
     bytes: Vec<u8>,
 ) -> Result<SnapshotBundle> {
-    let elf = Elf::parse(&bytes).context("parse ELF libapp")?;
-    let arch = match elf.header.e_machine {
-        goblin::elf::header::EM_AARCH64 => "arm64",
-        _ => "unsupported",
-    }
-    .to_string();
-
-    if arch != "arm64" {
-        bail!("only Android ARM64 is supported in v1");
-    }
+    let input = match libapp_entry {
+        Some(_) => format!("libapp.so in {}", path.display()),
+        None => path.display().to_string(),
+    };
+    let elf = parse_elf(&input, &bytes)?;
+    require_arm64(&input, &elf)?;
 
     let symbols = collect_symbols(&elf);
 
     let region = |name: &str| -> Result<(u64, Vec<u8>)> {
-        let span = read_symbol_span(&elf, &bytes, &symbols, name)?;
+        let span = read_symbol_span(&elf, &bytes, &symbols, name)
+            .map_err(|problem| InputUnusable::new(&input, problem))?;
         let content = bytes[span.file_offset..span.file_offset + span.size].to_vec();
         Ok((span.va, content))
     };
@@ -515,7 +613,7 @@ fn from_elf(
         input_path: path.to_path_buf(),
         libapp_path: libapp_display,
         libapp_entry,
-        arch,
+        arch: "arm64".to_string(),
         snapshot_hash: hash,
         vm_data,
         isolate_data,
@@ -565,7 +663,7 @@ mod tests {
     use super::{
         compressed_pointers_from_features, hex_lower, list_apk_entries,
         load_snapshot_bundle_from_apk_session, parse_build_id_note, parse_snapshot_header,
-        read_apk_entry, read_symbol_span, ApkSession,
+        read_apk_entry, read_symbol_span, ApkSession, InputProblem,
     };
     use goblin::elf::Elf;
     use sha2::{Digest, Sha256};
@@ -704,7 +802,7 @@ mod tests {
         let apk = build_test_apk();
         let session = ApkSession::open(&apk).expect("open session");
         let err = load_snapshot_bundle_from_apk_session(&apk, &session).expect_err("non-elf fails");
-        assert!(err.to_string().contains("parse ELF libapp"));
+        assert!(err.to_string().starts_with("libapp.so in "), "{err}");
     }
 
     fn snapshot_blob(hash: &str, features: &str) -> Vec<u8> {
@@ -1120,7 +1218,12 @@ mod tests {
     fn a_unified_container_without_code_names_the_missing_symbol() {
         let data = snapshot_blob_of_kind(AOT_HASH, AOT_FEATURES, 2);
         let error = try_load(&[("_kDartSnapshotData", &data)]).expect_err("no code image");
-        assert_eq!(error.to_string(), "missing symbol _kDartSnapshotText");
+        assert!(
+            error
+                .to_string()
+                .ends_with("missing symbol _kDartSnapshotText"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1128,7 +1231,10 @@ mod tests {
         let bytes = synthetic_libapp(&[("_kDartSnapshotData", &[0u8; 16])]);
         let elf = Elf::parse(&bytes).expect("synthetic libapp");
         let symbols = HashMap::from([("_kDartSnapshotData".to_string(), (128, u64::MAX))]);
-        assert!(read_symbol_span(&elf, &bytes, &symbols, "_kDartSnapshotData").is_err());
+        assert!(matches!(
+            read_symbol_span(&elf, &bytes, &symbols, "_kDartSnapshotData"),
+            Err(InputProblem::Malformed { .. })
+        ));
     }
 
     /// `kFullCore` is gone from the unified numbering, so every later kind moved
