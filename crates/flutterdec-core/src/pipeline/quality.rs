@@ -193,6 +193,7 @@ fn quality_from_artifacts(
     };
 
     let mut report = QualityReport {
+        schema_version: 1,
         mode: if opt.sets_a_quality_gate() {
             "strict"
         } else {

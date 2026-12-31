@@ -1056,6 +1056,7 @@ pub fn run_info(
             && store::installed_for(layout.store_dir(), selection.record()).is_ok()
     });
     let mut out = InfoOutput {
+        schema_version: 1,
         input_path: bundle.input_path.display().to_string(),
         libapp_path: bundle.libapp_path.display().to_string(),
         arch: bundle.arch.clone(),
@@ -2014,6 +2015,7 @@ pub fn run_decompile(
     };
 
     let summary = json!({
+        "schema_version": 1,
         "input": bundle.input_path,
         "dart_profile": bundle.dart_profile.as_ref().map(|p| json!({
             "profile_id": p.profile_version,
