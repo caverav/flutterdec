@@ -405,7 +405,8 @@ without the tool installed fails too, as `adapter_reported_failure`.
 Every failure prints `error category: <token>` on stderr alongside its message.
 The message is for a human and may be reworded.
 
-These tokens are [stable](#stability-in-01x): `input_unreadable`, `identity_rejected`, `no_compatibility_record`,
+These tokens are [stable](#stability-in-01x): `input_unreadable`, `input_malformed`, `input_no_libapp`,
+`input_unsupported_arch`, `input_no_snapshot`, `identity_rejected`, `no_compatibility_record`,
 `compatibility_unsupported`, `adapter_not_installed`, `adapter_timeout`, `registry_artifact_rejected`,
 `store_no_record`, `store_ambiguous`, `layout_no_data_directory`, `quality_gate_failed`, `output_index_invalid`,
 `function_not_found`, `function_ambiguous` and `output_source_mismatch`. Treat any other as a plain failure.
