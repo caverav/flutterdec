@@ -422,8 +422,16 @@ impl AdapterRequest {
                 }
             }
         }
+        // From Dart 3.13 on there is one snapshot image, sent as the isolate
+        // regions, and no VM image. Half of a VM image is still an incomplete one.
+        let has_vm_image = seen.contains(&InputRegionName::VmData)
+            || seen.contains(&InputRegionName::VmInstructions);
         for region in InputRegionName::ALL {
-            if !seen.contains(&region) {
+            let is_vm = matches!(
+                region,
+                InputRegionName::VmData | InputRegionName::VmInstructions
+            );
+            if !seen.contains(&region) && (has_vm_image || !is_vm) {
                 return Err(ProtocolError::MissingRegion(region));
             }
         }

@@ -320,7 +320,8 @@ Minimal example, from a producer that recovered code ranges and nothing else:
 
 ### Adapter protocol v1
 
-One adapter run is one process invocation. The host writes the four snapshot regions
+One adapter run is one process invocation. The host writes the snapshot regions (four, or
+the two isolate ones for the single image of Dart 3.13 and later)
 and the verified profile into a scratch directory along with a request document, runs the adapter there, and
 reads back a result document plus the model.
 
@@ -679,7 +680,7 @@ Validation in Rust enforces, before any model reaches core analysis:
 
 Execution model:
 
-- core writes the four snapshot regions and a protocol v1 request into a scratch dir
+- core writes the snapshot regions and a protocol v1 request into a scratch dir
 - the adapter runs there as a child process, given only relative paths
 - the adapter writes the model to the requested output path and a result document
 - Rust parses the result, checks it answers the request, then parses and validates

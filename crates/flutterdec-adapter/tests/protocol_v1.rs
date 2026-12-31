@@ -290,18 +290,40 @@ fn a_digest_that_is_not_a_digest_is_rejected() {
     }
 }
 
-/// The four regions are the contract. A missing one means the adapter would read
-/// less than the host loaded; a duplicate means two handles claim the same
-/// region and only one can be right.
+/// A missing region means the adapter would read less than the host loaded; a
+/// duplicate means two handles claim the same region and only one can be right.
 #[test]
-fn the_region_set_must_be_exactly_the_four_regions() {
-    let bytes = mutated(request_json(), |v| {
-        v["inputs"].as_array_mut().unwrap().remove(0);
-    });
-    assert_eq!(
-        AdapterRequest::from_json(&bytes),
-        Err(ProtocolError::MissingRegion(InputRegionName::VmData))
-    );
+fn the_region_set_must_be_the_isolate_image_with_a_whole_vm_image_or_none() {
+    let without = |omitted: &[&str]| {
+        AdapterRequest::from_json(&mutated(request_json(), |v| {
+            v["inputs"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|input| !omitted.contains(&input["region"].as_str().unwrap()));
+        }))
+        .map(|request| request.inputs.len())
+    };
+    assert_eq!(without(&[]), Ok(4));
+    assert_eq!(without(&["vm_data", "vm_instructions"]), Ok(2));
+    for (omitted, missing) in [
+        (&["vm_data"][..], InputRegionName::VmData),
+        (&["vm_instructions"], InputRegionName::VmInstructions),
+        (&["isolate_data"], InputRegionName::IsolateData),
+        (
+            &["isolate_instructions"],
+            InputRegionName::IsolateInstructions,
+        ),
+        (
+            &["vm_data", "vm_instructions", "isolate_data"],
+            InputRegionName::IsolateData,
+        ),
+    ] {
+        assert_eq!(
+            without(omitted),
+            Err(ProtocolError::MissingRegion(missing)),
+            "without {omitted:?}"
+        );
+    }
 
     let bytes = mutated(request_json(), |v| {
         v["inputs"][1]["region"] = json!("vm_data");

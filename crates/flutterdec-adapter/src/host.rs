@@ -222,7 +222,7 @@ pub enum HostError {
     /// The compatibility binding the caller built does not follow from the
     /// registry record.
     BindingMismatch(String),
-    /// A snapshot region is empty, oversized, or not one of the four.
+    /// A snapshot region is empty or oversized, or the set of regions is not valid.
     InputRejected(String),
     /// The request the host itself would refuse to answer.
     RequestRejected(String),
