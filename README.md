@@ -101,7 +101,7 @@ nix run github:caverav/flutterdec -- decompile app.apk -o out
 Without Nix, use a prebuilt binary. On Linux x86_64, set `PLATFORM=Linux-X64` instead of the macOS value:
 
 ```bash
-VERSION=v0.1.0-alpha.6
+VERSION=v0.1.0-alpha.7
 PLATFORM=macOS-ARM64
 curl -fLO "https://github.com/caverav/flutterdec/releases/download/$VERSION/flutterdec-$VERSION-$PLATFORM.tar.gz" &&
   mkdir "flutterdec-$VERSION" &&
