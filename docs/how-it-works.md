@@ -596,10 +596,10 @@ Main tasks:
 - if input is APK, locate `libapp.so` in `lib/arm64-v8a/` or fallback paths
 - parse ELF symbols
 - locate Flutter snapshot symbols:
-  - `_kDartVmSnapshotData`
-  - `_kDartIsolateSnapshotData`
-  - `_kDartVmSnapshotInstructions`
-  - `_kDartIsolateSnapshotInstructions`
+  - through Dart 3.12: `_kDartVmSnapshotData`, `_kDartIsolateSnapshotData`,
+    `_kDartVmSnapshotInstructions` and `_kDartIsolateSnapshotInstructions`
+  - since Dart 3.13.0: `_kDartSnapshotData` and `_kDartSnapshotText`, one image for both,
+    which fills `isolate_data` and `isolate_instr` and leaves the VM regions empty
 - convert VA to file offsets
 - extract byte ranges
 - detect snapshot hash from snapshot headers

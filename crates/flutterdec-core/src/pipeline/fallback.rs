@@ -259,7 +259,8 @@ fn region_of(name: InputRegionName, bytes: &[u8], virtual_address: Option<u64>) 
     }
 }
 
-/// The four regions the loader carved, as the model's observed input.
+/// The regions the loader carved, as the model's observed input. The loader refuses
+/// an empty image, so an empty region is one this snapshot layout does not have.
 fn observed_regions(bundle: &SnapshotBundle) -> Vec<InputRegion> {
     let mut regions = vec![
         region_of(InputRegionName::VmData, &bundle.vm_data, None),
@@ -275,6 +276,7 @@ fn observed_regions(bundle: &SnapshotBundle) -> Vec<InputRegion> {
             Some(bundle.isolate_instr_va),
         ),
     ];
+    regions.retain(|region| region.size > 0);
     regions.sort_by_key(|region| region.region);
     regions
 }

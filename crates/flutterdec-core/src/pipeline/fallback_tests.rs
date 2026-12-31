@@ -368,6 +368,25 @@ fn the_recovered_model_reports_code_and_refuses_every_semantic_domain() {
     assert_eq!(model.input.identity, bundle.identity);
 }
 
+#[test]
+fn a_unified_snapshot_is_recovered_without_claiming_vm_regions() {
+    let mut bundle = bundle_with(stream(&[PROLOGUE, NOP, NOP, RET]), 0x1000);
+    bundle.vm_data.clear();
+    bundle.vm_instr.clear();
+    bundle.vm_instr_va = 0;
+    let model = core_recovered_model(&bundle, CoreFallbackReason::NoCompatibilityRecord)
+        .expect("core recovery");
+
+    assert_eq!(model.functions.len(), 1);
+    assert_eq!(
+        model.input.regions.iter().map(|r| r.region).collect::<Vec<_>>(),
+        vec![
+            InputRegionName::IsolateData,
+            InputRegionName::IsolateInstructions
+        ]
+    );
+}
+
 /// The diagnostic for `functions` has to say *which* kind of nothing happened:
 /// a heuristic-only domain and an empty one are different facts.
 #[test]
