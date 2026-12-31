@@ -1,0 +1,16 @@
+{
+  "profile": "profile_78da37fe_compr_arm64",
+  "functions": 61354,
+  "function_names": {
+    "derived": 7760,
+    "exact": 53594,
+    "heuristic": 0,
+    "named": 61354,
+    "unnamed": 0
+  },
+  "classes": 11417,
+  "libraries": 1384,
+  "pool_values": 29612,
+  "functions_written": 43691,
+  "names_sha256": "91f98d7a6d6d19f3298e54ba4b597bf54af0533784eb63802b5ce5011b807032"
+}
