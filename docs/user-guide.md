@@ -376,7 +376,7 @@ Backend choice decides how much is actually recovered:
 | Backend | Function names | Classes | ObjectPool |
 | --- | --- | --- | --- |
 | `internal` | none; code ranges are unnamed | none | unavailable |
-| `serwalker` | read from the snapshot; stub names derived from class names and ObjectStore fields | snapshot classes and their relationships | real slots, hardware index space |
+| `serwalker` | read from the snapshot; stub names derived from class names and the snapshot root that holds each stub | snapshot classes and their relationships | real slots, hardware index space |
 | `r2flutter` | exact, from the AOT instruction table | yes, without library attribution | real slots, hardware index space |
 | `blutter` | heuristic, scraped from Blutter's rendered source | yes | `pp.txt` entries, ordinal index space |
 
