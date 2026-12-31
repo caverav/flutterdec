@@ -542,6 +542,31 @@ fn load_program(
         None => LibappSource::File(&bundle.libapp_path),
     };
 
+    // The loader refuses an empty image, so an empty region is one the snapshot
+    // layout does not have.
+    let regions = [
+        (InputRegionName::VmData, &bundle.vm_data, None),
+        (InputRegionName::IsolateData, &bundle.isolate_data, None),
+        (
+            InputRegionName::VmInstructions,
+            &bundle.vm_instr,
+            Some(bundle.vm_instr_va),
+        ),
+        (
+            InputRegionName::IsolateInstructions,
+            &bundle.isolate_instr,
+            Some(bundle.isolate_instr_va),
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, bytes, _)| !bytes.is_empty())
+    .map(|(region, bytes, virtual_address)| AdapterRegionInput {
+        region,
+        bytes,
+        virtual_address,
+    })
+    .collect();
+
     let run = match run_adapter(
         &artifact.path,
         &AdapterInput {
@@ -554,28 +579,7 @@ fn load_program(
             },
             producer: producer.clone(),
             compatibility: compatibility.clone(),
-            regions: vec![
-                AdapterRegionInput {
-                    region: InputRegionName::VmData,
-                    bytes: &bundle.vm_data,
-                    virtual_address: None,
-                },
-                AdapterRegionInput {
-                    region: InputRegionName::IsolateData,
-                    bytes: &bundle.isolate_data,
-                    virtual_address: None,
-                },
-                AdapterRegionInput {
-                    region: InputRegionName::VmInstructions,
-                    bytes: &bundle.vm_instr,
-                    virtual_address: Some(bundle.vm_instr_va),
-                },
-                AdapterRegionInput {
-                    region: InputRegionName::IsolateInstructions,
-                    bytes: &bundle.isolate_instr,
-                    virtual_address: Some(bundle.isolate_instr_va),
-                },
-            ],
+            regions,
             input_path: Some(&bundle.input_path),
             libapp: Some(libapp),
             requested_backend: requested_backend(backend),
