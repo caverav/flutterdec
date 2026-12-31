@@ -201,8 +201,9 @@ flutterdec is alpha software, and its output is pseudocode to read, not source t
 - Most values are `dynamic`, and some calls have no name (`fn_0x...`, `sel...()`).
 - A signature lists the arguments passed in registers, as inferred from the code: one can be missing, and
   rarely there is one too many. The ones passed on the stack, such as those of a closure, are always missing.
-- `async`, `await` and `try` are not written back. An `await` appears as a call with no name, and exception
-  handlers are listed without the `try` they belong to.
+- `async`, `await` and `try` are not written back. An `await` appears as a call to `await_stub` in apps built with
+  Dart 3.13 or later and as a call with no name in older ones. Exception handlers are listed without the `try` they
+  belong to.
 - Some functions with complex control flow come out as a list of `goto`s.
 - Commands and output can change between prereleases.
 
