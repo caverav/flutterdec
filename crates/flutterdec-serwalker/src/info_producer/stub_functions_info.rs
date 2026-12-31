@@ -5,9 +5,10 @@
 //! kinds of them have a name in the snapshot. Each one becomes a `Code` record and
 //! a `Function` record that points at it:
 //!
-//! 1. ObjectStore stubs. The isolate ObjectStore keeps one slot per runtime stub
-//!    (`allocate_array_stub`, `write_barrier_wrappers_stub`, and so on). A Code
-//!    object that an ObjectStore slot references is that stub. The slot name is the
+//! 1. Runtime stubs. The roots keep one slot per stub (`allocate_array_stub`,
+//!    `write_barrier_wrappers_stub`, and so on): the ObjectStore through Dart 3.12,
+//!    the VM's `Roots` since 3.13. In this module an ObjectStore slot is either. A
+//!    Code object that a slot references is that stub. The slot name is the
 //!    profile's label for a slot the snapshot fills, not a string of the snapshot,
 //!    so the name is `Derived`. Two slots that reference the same Code leave the
 //!    name ambiguous: the record has no name and an extension lists the slots.
@@ -63,7 +64,7 @@ pub(super) fn produce_code_stub_functions(
     // ObjectStore slots by the Code object they reference, selected by what they
     // reference (a non-deferred Code of the root unit), not by their name.
     let mut slots_by_code: BTreeMap<u32, Vec<&str>> = BTreeMap::new();
-    for (slot, reference_id) in snapshot.roots.object_store().references() {
+    for (slot, reference_id) in snapshot.roots.stub_slots() {
         if (first_ref_id..end_ref_id).contains(&reference_id) {
             slots_by_code.entry(reference_id).or_default().push(slot);
         }

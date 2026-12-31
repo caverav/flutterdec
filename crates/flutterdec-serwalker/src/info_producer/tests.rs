@@ -33,7 +33,7 @@ use serde_json::json;
 use crate::snapshot::tests::{
     encoded_roots, vm_data_bytes, vm_header, vm_profile, Header, VM_BASE_OBJECTS,
 };
-use flutterdec_adapter::model::{DiagnosticCode, DiagnosticSeverity};
+use flutterdec_adapter::model::{DiagnosticCode, DiagnosticSeverity, InputRegion};
 
 fn empty_model() -> ProgramModel {
     empty_model_with_image(32)
@@ -1467,26 +1467,40 @@ fn a_vm_region_from_another_build_is_rejected() {
 }
 
 #[test]
-fn the_partial_domain_note_says_that_vm_snapshot_objects_are_resolved() {
-    let mut model = empty_model();
-    model.libraries.push(flutterdec_adapter::model::Library {
-        id: LibraryId(1),
-        uri: "package:one/a.dart".into(),
-        display_name: None,
-        provenance: flutterdec_adapter::model::Provenance::Exact,
-    });
-    finish_model(&mut model);
-    let notes: Vec<_> = model
-        .diagnostics
-        .iter()
-        .filter(|d| d.code == DiagnosticCode::DomainPartiallyRecovered)
-        .collect();
-    assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].severity, DiagnosticSeverity::Info);
-    assert!(notes[0]
-        .message
-        .contains("those to VM code and deferred units are not"));
-    validate_model(&model);
+fn the_partial_domain_note_says_which_references_stay_unresolved() {
+    let mut split = empty_model();
+    let vm_data = InputRegion {
+        region: InputRegionName::VmData,
+        size: 1,
+        sha256: Sha256Digest::of(b"v"),
+        virtual_address: None,
+        executable: false,
+    };
+    split.input.regions.insert(0, vm_data);
+    for (mut model, unresolved) in [
+        (split, "those to VM code and deferred units are not"),
+        (
+            empty_model(),
+            "deferred units and to the objects the Dart runtime creates are not resolved",
+        ),
+    ] {
+        model.libraries.push(flutterdec_adapter::model::Library {
+            id: LibraryId(1),
+            uri: "package:one/a.dart".into(),
+            display_name: None,
+            provenance: flutterdec_adapter::model::Provenance::Exact,
+        });
+        finish_model(&mut model);
+        let notes: Vec<_> = model
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == DiagnosticCode::DomainPartiallyRecovered)
+            .collect();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].severity, DiagnosticSeverity::Info);
+        assert!(notes[0].message.contains(unresolved));
+        validate_model(&model);
+    }
 }
 
 /// Walks the pinned LocalSend 1.17.0 fixture (Dart 3.5), with or without its VM
@@ -1520,7 +1534,9 @@ fn walk_real_snapshot(with_vm_data: bool) -> anyhow::Result<ProgramModel> {
     ];
     let regions: Vec<_> = all_regions
         .iter()
-        .filter(|(region, ..)| with_vm_data || *region != InputRegionName::VmData)
+        .filter(|(region, bytes, _)| {
+            !bytes.is_empty() && (with_vm_data || *region != InputRegionName::VmData)
+        })
         .map(|&(region, bytes, virtual_address)| AdapterRegionInput {
             region,
             bytes,

@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use flutterdec_loader::identity::{SnapshotKind, SnapshotLayout};
+
 use crate::cluster::{
     decide_cluster, resolve_entrypoints, resolve_instructions_len_for_code_objects, ClassCluster,
     Cluster, CodeCluster,
@@ -10,51 +12,41 @@ use crate::constants::{
 use crate::instruction_table::{parse_instr_table_from_rodata, InstructionTable};
 use crate::profile_reader::{
     profile::{ClassTagKind, DataProfile},
+    profile_json_dictionary::{LAZY_COMPILE_STUB, UNKNOWN_DART_CODE_STUB},
     select_data_profile,
 };
 use crate::program_roots::structs::ProgramRoots;
-use crate::program_roots::{parse_dispatch_table, parse_field_table, parse_object_store};
+use crate::program_roots::{
+    parse_dispatch_table, parse_field_table, parse_object_store, parse_unified_roots,
+};
 use crate::stream::Stream;
 use crate::utils::{decode_tags_for_kind, DecodedTags};
 
-#[derive(Default)]
-enum SnapshotKind
-// Snapshot::Kind, snapshot.h:24. There is no kModule variant.
-{
-    Full,
-    FullCore,
-    FullJIT,
-    FullAOT, // Full + AOT code, this is the one we care about, as this is how flutter builds projects
-    #[default]
-    None,
-    Invalid,
-}
+/// Marks the key of a cluster that a later one with the same CID and flags replaced.
+/// Since Dart 3.13, `Serializer::CreateEarlyClusters` writes a few shared objects
+/// ahead of the program's, in clusters of their own. CIDs take 20 bits, so the bit is
+/// free.
+pub(crate) const EARLY_CLUSTER: u32 = 1 << 31;
 
-impl TryFrom<u64> for SnapshotKind {
-    type Error = &'static str;
-
-    fn try_from(value: u64) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(SnapshotKind::Full),
-            1 => Ok(SnapshotKind::FullCore),
-            2 => Ok(SnapshotKind::FullJIT),
-            3 => Ok(SnapshotKind::FullAOT),
-            4 => Ok(SnapshotKind::None),
-            5 => Ok(SnapshotKind::Invalid),
-            _ => Err("Invalid snapshot kind: header corrupt, or not a snapshot at all."),
-        }
-    }
-}
-
-/// Which of the two data snapshots a `DataSnapshot` was read from. The Dart VM
-/// serializes them with the same format, except for the String cluster (see
-/// `StringSerializationCluster`), the roots at the end, and the class table, which
-/// only the isolate snapshot carries.
+/// Which data snapshot a `DataSnapshot` was read from. Through Dart 3.12 there are
+/// two, which the VM serializes with the same format, except for the String cluster
+/// (see `StringSerializationCluster`), the roots at the end, and the class table,
+/// which only the isolate snapshot carries. Dart 3.13 merged them into one.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SnapshotScope {
     #[default]
     Isolate,
     Vm,
+    Unified,
+}
+
+impl SnapshotScope {
+    fn layout(self) -> SnapshotLayout {
+        match self {
+            Self::Isolate | Self::Vm => SnapshotLayout::Split,
+            Self::Unified => SnapshotLayout::Unified,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -73,7 +65,6 @@ pub struct DataSnapshot {
 
     magic_bytes: u32,
     clustered_size: u64,
-    kind: SnapshotKind,
     scope: SnapshotScope,
 
     /// The VM data snapshot, attached to the isolate snapshot once it parsed and
@@ -149,8 +140,8 @@ impl DataSnapshot {
     /// objects, the attached VM snapshot for an isolate base object that the VM
     /// snapshot serialized. `None` for a reference no snapshot holds: null, the
     /// VM's own fixed base objects (`1..=` the VM's `num_base_objects`, created
-    /// by the runtime and never written), or a base reference before a VM snapshot
-    /// is attached (`walk_snapshot` always attaches one).
+    /// by the runtime and never written), or a base reference with no VM snapshot
+    /// attached: a unified snapshot's only base objects are the runtime's own.
     pub(crate) fn snapshot_for_ref_id(&self, reference_id: u32) -> Option<&DataSnapshot> {
         if u64::from(reference_id) > self.num_base_objects {
             return Some(self);
@@ -287,12 +278,12 @@ impl DataSnapshot {
             .read_raw_u64()?
             .checked_add(SNAPSHOT_MAGIC_NUMBER_SZ as u64)
             .ok_or_else(|| anyhow::anyhow!("snapshot length overflow"))?;
-        self.kind =
-            SnapshotKind::try_from(stream.read_raw_u64()?).map_err(|e| anyhow::anyhow!(e))?;
-
-        if !matches!(&self.kind, SnapshotKind::FullAOT) {
-            anyhow::bail!("Serwalker currently supports FullAOT snapshots only.");
-        }
+        let kind = stream.read_raw_u64()? as i64;
+        anyhow::ensure!(
+            SnapshotKind::from_header_value(kind, self.scope.layout()) == SnapshotKind::FullAot,
+            "Serwalker currently supports FullAOT snapshots only, but this header has kind {kind} in the {:?} layout",
+            self.scope.layout()
+        );
 
         self.parse_version_and_features(stream)?;
 
@@ -360,7 +351,18 @@ impl DataSnapshot {
             let key = read_cid << 2
                 | ((decoded_tags.is_canonical() as u32) << 1)
                 | (decoded_tags.is_immutable() as u32);
-            self.clusters.insert(key, cluster);
+            if let Some(early) = self.clusters.insert(key, cluster) {
+                let early_key = key | EARLY_CLUSTER;
+                anyhow::ensure!(
+                    self.clusters.insert(early_key, early).is_none(),
+                    "more than two clusters have CID {read_cid} and the same flags"
+                );
+                for ordered in &mut self.cluster_order {
+                    if *ordered == key {
+                        *ordered = early_key;
+                    }
+                }
+            }
             self.cluster_order.push(key);
         }
         self.end_of_alloc_area = stream.get_current_pos();
@@ -383,7 +385,7 @@ impl DataSnapshot {
             (*cluster).read_fill(stream, &self.data_profile)?;
         }
         self.end_of_fill_area = stream.get_current_pos();
-        if self.scope == SnapshotScope::Isolate {
+        if self.scope != SnapshotScope::Vm {
             // we need this to resolve class names associated with Type objects.
             // The VM snapshot has no Class cluster: its classes are created by the runtime.
             self.build_class_table()?;
@@ -418,6 +420,13 @@ impl DataSnapshot {
     }
 
     fn parse_roots(&mut self, stream: &mut Stream) -> anyhow::Result<()> {
+        let vm_stubs = if self.scope == SnapshotScope::Unified {
+            let vm_stubs = parse_unified_roots(stream, &self.data_profile, self.num_objects)?;
+            self.check_vm_stub_names(&vm_stubs)?;
+            vm_stubs
+        } else {
+            Vec::new()
+        };
         let object_store = parse_object_store(stream, &self.data_profile)?;
         let field_table = parse_field_table(stream)?;
         let shared_field_table = parse_field_table(stream)?;
@@ -428,7 +437,28 @@ impl DataSnapshot {
             field_table,
             shared_field_table,
             dispatch_table,
-        );
+        )
+        .with_vm_stubs(vm_stubs);
+        Ok(())
+    }
+
+    /// A profile that lists the stubs out of step with the snapshot would give every
+    /// stub another one's name. The Code cluster says which two objects are
+    /// LazyCompile and UnknownDartCode, so the names have to agree with it.
+    fn check_vm_stub_names(&self, vm_stubs: &[(String, u32)]) -> anyhow::Result<()> {
+        let code_cluster = self.get_cluster::<CodeCluster>(ClassKind::Code)?;
+        for (stub, expected) in [
+            (LAZY_COMPILE_STUB, code_cluster.lazy_compile_ref),
+            (UNKNOWN_DART_CODE_STUB, code_cluster.unknown_dart_code_ref),
+        ] {
+            let found = vm_stubs
+                .iter()
+                .find_map(|(name, reference)| (name == stub).then_some(*reference));
+            anyhow::ensure!(
+                found == Some(expected),
+                "the profile puts {stub} at root reference {found:?}, but the Code cluster says {expected}"
+            );
+        }
         Ok(())
     }
 
@@ -501,8 +531,12 @@ pub fn parse_instr_snapshot(
 pub fn parse_data_snapshot(
     stream: &mut Stream,
     profile: Option<DataProfile>,
+    scope: SnapshotScope,
 ) -> anyhow::Result<DataSnapshot> {
-    let mut snapshot = DataSnapshot::default();
+    let mut snapshot = DataSnapshot {
+        scope,
+        ..Default::default()
+    };
 
     snapshot.parse_header(stream, profile)?;
     snapshot.parse_clusters(stream)?;
@@ -852,25 +886,27 @@ mod tests {
         assert!(parse(&h.encode(MAGIC_BYTES)).is_err());
     }
 
-    /// kFull=0, kFullCore=1, kFullJIT=2, kFullAOT=3, kNone=4, kInvalid=5.
-    /// There is no kModule, so 5 must be the last valid value.
     #[test]
-    fn snapshot_kind_numbering_matches_dart() {
-        for k in 0..=5u64 {
-            assert!(
-                SnapshotKind::try_from(k).is_ok(),
-                "kind {k} should be valid"
-            );
+    fn the_full_aot_kind_value_depends_on_the_layout() {
+        for (scope, full_aot) in [
+            (SnapshotScope::Isolate, 3),
+            (SnapshotScope::Vm, 3),
+            (SnapshotScope::Unified, 2),
+        ] {
+            for kind in 0..=5 {
+                let bytes = Header {
+                    kind,
+                    ..Default::default()
+                }
+                .encode(MAGIC_BYTES);
+                let mut snapshot = DataSnapshot {
+                    scope,
+                    ..Default::default()
+                };
+                let parsed = snapshot.parse_header(&mut Stream::new(&bytes), None);
+                assert_eq!(parsed.is_ok(), kind == full_aot, "{scope:?} kind {kind}");
+            }
         }
-        assert!(
-            SnapshotKind::try_from(6).is_err(),
-            "there is no seventh kind"
-        );
-        assert!(matches!(
-            SnapshotKind::try_from(3),
-            Ok(SnapshotKind::FullAOT)
-        ));
-        assert!(matches!(SnapshotKind::try_from(4), Ok(SnapshotKind::None)));
     }
 
     /// The counts are ReadUnsigned (0x80), not Read (0xC0). Encoding them with
@@ -970,6 +1006,158 @@ mod tests {
 
     fn parse_vm(bytes: &[u8]) -> anyhow::Result<DataSnapshot> {
         parse_vm_data_snapshot(&mut Stream::new(bytes), Some(vm_profile()))
+    }
+
+    fn unified_profile() -> DataProfile {
+        crate::profile_reader::select_data_profile(
+            "0451907c2eaa8467e848c0067bfe8ed4",
+            &[
+                "product".into(),
+                "arm64".into(),
+                "compressed-pointers".into(),
+            ],
+        )
+        .unwrap()
+    }
+
+    /// A Dart 3.13 snapshot with seven base objects, one one-letter canonical String
+    /// cluster per entry of `strings` (reference IDs from 8 on), and empty Class and
+    /// Code clusters. The Code cluster says that LazyCompile is object 8 and
+    /// UnknownDartCode object 9; the roots give those references to the stubs at
+    /// `stub_slots`, and null to every other root.
+    fn unified_bytes(strings: &[&str], stub_slots: [usize; 2]) -> Vec<u8> {
+        let profile = unified_profile();
+        let tag = |kind, canonical: bool| {
+            // canonical bit at 1, deeply immutable at 7, CID at 12
+            let flags = if canonical { 1 << 7 | 1 << 1 } else { 0 };
+            leb(
+                u64::from(profile.class_kind_to_cid[&kind]) << 12 | flags,
+                SIGNED_M,
+            )
+        };
+        let reference = |id: u8| id | 0x80;
+        let mut bytes = Header {
+            kind: 2,
+            num_base_objects: 7,
+            num_objects: 7 + strings.len() as u64,
+            num_clusters: strings.len() as u64 + 2,
+            ..Default::default()
+        }
+        .encode(MAGIC_BYTES);
+
+        for _ in strings {
+            bytes.extend(tag(ClassKind::_String, true));
+            bytes.extend(leb(1, UNSIGNED_M));
+            bytes.extend(leb(1 << 1, UNSIGNED_M));
+            // canonical set: table length, first element, and that element's gap
+            for value in [2, 0, 0] {
+                bytes.extend(leb(value, UNSIGNED_M));
+            }
+        }
+        bytes.extend(tag(ClassKind::Class, false));
+        bytes.extend(leb(0, UNSIGNED_M));
+        bytes.extend(tag(ClassKind::Code, false));
+        bytes.extend(leb(0, UNSIGNED_M));
+        bytes.extend(leb(0, UNSIGNED_M));
+
+        for text in strings {
+            bytes.extend(leb(1 << 1, UNSIGNED_M));
+            bytes.extend_from_slice(text.as_bytes());
+        }
+        bytes.extend([8, 9].map(reference));
+
+        let recipe = &profile.parsing_operations["unified_roots"];
+        let count = |key: &str| recipe[key].as_u64().unwrap() as usize;
+        let stubs = recipe["stubs"].as_array().unwrap().len();
+        let mut roots =
+            vec![reference(1); count("refs_before_stubs") + stubs + count("refs_after_stubs")];
+        roots[count("refs_before_stubs") + stub_slots[0]] = reference(8);
+        roots[count("refs_before_stubs") + stub_slots[1]] = reference(9);
+        bytes.extend(roots);
+        let store = profile.parsing_operations["object_store"]["read_fill"]["for_each"]
+            .as_array()
+            .unwrap()
+            .len();
+        bytes.extend(vec![reference(1); store]);
+        // two empty field tables and an empty dispatch table
+        bytes.extend([leb(0, UNSIGNED_M), leb(0, UNSIGNED_M), leb(0, UNSIGNED_M)].concat());
+
+        let length = (bytes.len() - SNAPSHOT_MAGIC_NUMBER_SZ) as u64;
+        bytes[SNAPSHOT_MAGIC_NUMBER_SZ..SNAPSHOT_MAGIC_NUMBER_SZ + 8]
+            .copy_from_slice(&length.to_le_bytes());
+        bytes.resize(bytes.len() + OBJECT_START_ALIGNMENT, 0);
+        bytes
+    }
+
+    /// Where the 3.13 profile lists LazyCompile and UnknownDartCode among the stubs.
+    fn listed_stub_slots() -> [usize; 2] {
+        let profile = unified_profile();
+        let stubs = profile.parsing_operations["unified_roots"]["stubs"]
+            .as_array()
+            .unwrap();
+        [LAZY_COMPILE_STUB, UNKNOWN_DART_CODE_STUB]
+            .map(|stub| stubs.iter().position(|name| name == stub).unwrap())
+    }
+
+    fn parse_unified(bytes: &[u8]) -> anyhow::Result<DataSnapshot> {
+        parse_data_snapshot(
+            &mut Stream::new(bytes),
+            Some(unified_profile()),
+            SnapshotScope::Unified,
+        )
+    }
+
+    #[test]
+    fn a_unified_snapshot_names_its_vm_stubs_and_leaves_only_runtime_objects_unresolved() {
+        let snapshot = parse_unified(&unified_bytes(&["a", "b"], listed_stub_slots())).unwrap();
+
+        let named: Vec<_> = snapshot
+            .roots
+            .stub_slots()
+            .filter(|(_, reference)| *reference != 1)
+            .collect();
+        assert_eq!(named, [(LAZY_COMPILE_STUB, 8), (UNKNOWN_DART_CODE_STUB, 9)]);
+        for id in 0..=7 {
+            assert!(snapshot.snapshot_for_ref_id(id).is_none(), "id {id}");
+        }
+    }
+
+    #[test]
+    fn an_early_cluster_keeps_its_objects_next_to_the_programs_cluster() {
+        let snapshot = parse_unified(&unified_bytes(&["a", "b"], listed_stub_slots())).unwrap();
+        assert_eq!(string_at(&snapshot, 8).as_deref(), Some("a"));
+        assert_eq!(string_at(&snapshot, 9).as_deref(), Some("b"));
+        for (id, text) in [(8, "a"), (9, "b")] {
+            assert_eq!(
+                crate::info_producer::utils::string_or_placeholder(&snapshot, id),
+                text
+            );
+        }
+    }
+
+    #[test]
+    fn a_third_cluster_with_the_same_cid_and_flags_is_rejected() {
+        let error = parse_unified(&unified_bytes(&["a", "b", "c"], listed_stub_slots()))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            error.contains("more than two clusters"),
+            "unexpected error {error}"
+        );
+    }
+
+    #[test]
+    fn a_profile_that_lists_the_stubs_out_of_step_is_rejected() {
+        let shifted = listed_stub_slots().map(|slot| slot + 1);
+        let error = parse_unified(&unified_bytes(&["a", "b"], shifted))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            error.contains("the profile puts lazy_compile_stub at root reference Some(1)"),
+            "unexpected error {error}"
+        );
     }
 
     #[test]

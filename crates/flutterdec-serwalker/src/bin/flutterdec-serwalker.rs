@@ -105,16 +105,21 @@ fn produce(request: &AdapterRequest) -> Result<ProgramModel, AdapterError> {
         .iter()
         .find(|region| region.region == InputRegionName::IsolateData)
         .ok_or_else(|| error(AdapterErrorCode::InputMissing, "request omits isolate data"))?;
-    // Protocol v1 requires the VM regions, which only the split layout has.
-    let (hash, kind, features) =
-        flutterdec_loader::parse_snapshot_header(data.bytes, SnapshotLayout::Split).ok_or_else(
-            || {
-                error(
-                    AdapterErrorCode::IdentityMismatch,
-                    "isolate snapshot header is invalid",
-                )
-            },
-        )?;
+    let layout = if regions
+        .iter()
+        .any(|region| region.region == InputRegionName::VmData)
+    {
+        SnapshotLayout::Split
+    } else {
+        SnapshotLayout::Unified
+    };
+    let (hash, kind, features) = flutterdec_loader::parse_snapshot_header(data.bytes, layout)
+        .ok_or_else(|| {
+            error(
+                AdapterErrorCode::IdentityMismatch,
+                "isolate snapshot header is invalid",
+            )
+        })?;
     let observed =
         SnapshotIdentity::from_header(request.identity.target_arch.clone(), &hash, kind, &features);
     if observed.exact_selection_key().ok().as_ref() != Some(&expected) {

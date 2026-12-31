@@ -415,6 +415,10 @@ pub struct Closure {
     pub function: u32,                    // FunctionPtr
     pub context: u32,                     // ObjectPtr
     pub hash: u32,                        // SmiPtr
+    // Since Dart 3.13 the type arguments and the captured variables are elements.
+    pub length: usize,
+    pub length_and_flags: u32, // SmiPtr
+    pub elements: Vec<u32>,    // ObjectPtr elements
     pub extra_properties: HashMap<String, PropType>,
 }
 
@@ -546,6 +550,33 @@ pub struct LanguageError {
     pub token_pos: i32,
     pub report_after_token: bool,
     pub kind: i8,
+    pub extra_properties: HashMap<String, PropType>,
+}
+
+#[derive(Default)]
+pub struct ApiError {
+    pub message: u32, // StringPtr
+    pub extra_properties: HashMap<String, PropType>,
+}
+
+#[derive(Default)]
+pub struct UnwindError {
+    pub message: u32, // StringPtr
+    pub is_user_initiated: bool,
+    pub extra_properties: HashMap<String, PropType>,
+}
+
+#[derive(Default)]
+pub struct LocalVarDescriptors {
+    pub num_entries: usize,
+    pub entries: Vec<u32>, // StringPtr in Dart 3.13, LocalVarDescriptorPtr since 3.14
+    pub extra_properties: HashMap<String, PropType>,
+}
+
+#[derive(Default)]
+pub struct LocalVarDescriptor {
+    pub name: u32,        // StringPtr
+    pub static_type: u32, // AbstractTypePtr
     pub extra_properties: HashMap<String, PropType>,
 }
 

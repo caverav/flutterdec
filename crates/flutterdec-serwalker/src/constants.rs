@@ -232,8 +232,9 @@ DEFINE_CLASS_KIND! {
     Dynamic = 172,
     Void = 173,
     Never = 174,
+    LocalVarDescriptor = 175,
     #[allow(dead_code)]
-    NumPredefinedKinds = 175
+    NumPredefinedKinds = 176
 }
 
 #[macro_export]

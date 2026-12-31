@@ -3,14 +3,14 @@ mod functions_info;
 mod libraries_info;
 mod object_pool_info;
 mod stub_functions_info;
-mod utils;
+pub(crate) mod utils;
 
 use crate::SnapshotInput;
 use classes_info::produce_classes_info;
 use flutterdec_adapter::model::{
     Capabilities, CapabilityLevel, Diagnostic, DiagnosticCode, DiagnosticSeverity, Domain,
-    InputRegion, ObjectPool as ModelObjectPool, ObservedInput, PoolIndexSpace, ProgramModel,
-    MODEL_VERSION,
+    InputRegion, InputRegionName, ObjectPool as ModelObjectPool, ObservedInput, PoolIndexSpace,
+    ProgramModel, MODEL_VERSION,
 };
 use flutterdec_adapter::primitives::Sha256Digest;
 use flutterdec_adapter::AdapterRegionInput;
@@ -132,6 +132,16 @@ pub fn finish_model(model: &mut ProgramModel) {
             Unavailable
         },
     };
+    let unresolved = if model
+        .input
+        .regions
+        .iter()
+        .any(|region| region.region == InputRegionName::VmData)
+    {
+        "references to VM snapshot objects are resolved, those to VM code and deferred units are not"
+    } else {
+        "references to deferred units and to the objects the Dart runtime creates are not resolved"
+    };
     for domain in Domain::ALL {
         match model.capabilities.level(domain) {
             Unavailable => model.diagnostics.push(Diagnostic::unavailable(domain,
@@ -140,7 +150,7 @@ pub fn finish_model(model: &mut ProgramModel) {
                 code: DiagnosticCode::DomainPartiallyRecovered,
                 severity: DiagnosticSeverity::Info,
                 subject: Some(domain.to_string()),
-                message: "Serwalker reports recovered root-unit records; references to VM snapshot objects are resolved, those to VM code and deferred units are not. Unresolved references are retained in serwalker.* extensions.".into(),
+                message: format!("Serwalker reports recovered root-unit records; {unresolved}. Unresolved references are retained in serwalker.* extensions."),
             }),
             Complete => {}
         }

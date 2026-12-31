@@ -184,6 +184,7 @@ pub fn class_name_txlate(class_name: &str) -> ClassKind {
         CODE_SOURCE_MAP => ClassKind::CodeSourceMap,
         COMPRESSED_STACK_MAPS => ClassKind::CompressedStackMaps,
         LOCAL_VAR_DESCRIPTORS => ClassKind::LocalVarDescriptors,
+        LOCAL_VAR_DESCRIPTOR => ClassKind::LocalVarDescriptor,
         EXCEPTION_HANDLERS => ClassKind::ExceptionHandlers,
         CONTEXT => ClassKind::Context,
         CONTEXT_SCOPE => ClassKind::ContextScope,

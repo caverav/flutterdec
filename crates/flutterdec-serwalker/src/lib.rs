@@ -27,7 +27,10 @@ use crate::{
     info_producer::{
         finish_model, produce_model_headers, produce_model_object_info, produce_model_object_pool,
     },
-    snapshot::{parse_data_snapshot, parse_instr_snapshot, parse_vm_data_snapshot, DataSnapshot},
+    snapshot::{
+        parse_data_snapshot, parse_instr_snapshot, parse_vm_data_snapshot, DataSnapshot,
+        SnapshotScope,
+    },
     stream::Stream,
 };
 
@@ -62,7 +65,7 @@ pub fn walk_snapshot_and_produce_model(
 /// Parses the VM data region with the isolate's profile and attaches it to the
 /// isolate snapshot, so base references resolve. Every failure is an error: the
 /// region must be present, parse, and pass each cross-check of
-/// `DataSnapshot::attach_vm_snapshot`.
+/// `DataSnapshot::attach_vm_snapshot`. Only a split snapshot has the region.
 fn resolve_base_objects(
     regions: &[AdapterRegionInput<'_>],
     profile: DataProfile,
@@ -112,7 +115,19 @@ pub fn walk_snapshot(adapter_input: &SnapshotInput<'_>) -> anyhow::Result<Progra
         get_snapshot_region(input_regions, InputRegionName::IsolateInstructions)?;
     let mut isolate_instr_stream = Stream::new(isolate_instr_region.bytes);
 
-    let mut isolate_data_snapshot = parse_data_snapshot(&mut isolate_data_stream, Some(profile))?;
+    let has_vm_image = input_regions.iter().any(|region| {
+        matches!(
+            region.region,
+            InputRegionName::VmData | InputRegionName::VmInstructions
+        )
+    });
+    let scope = if has_vm_image {
+        SnapshotScope::Isolate
+    } else {
+        SnapshotScope::Unified
+    };
+    let mut isolate_data_snapshot =
+        parse_data_snapshot(&mut isolate_data_stream, Some(profile), scope)?;
     let mut isolate_instr_snapshot =
         parse_instr_snapshot(&mut isolate_instr_stream, &mut isolate_data_snapshot)?;
     // parse_instr_snapshot needs to run after parse_data_snapshot, given resolve_entrypoints must have been executed already
@@ -125,7 +140,9 @@ pub fn walk_snapshot(adapter_input: &SnapshotInput<'_>) -> anyhow::Result<Progra
         anyhow::anyhow!("Core didn't provide a virtual address for the instruction image!")
     })?;
 
-    resolve_base_objects(input_regions, vm_profile, &mut isolate_data_snapshot)?;
+    if scope == SnapshotScope::Isolate {
+        resolve_base_objects(input_regions, vm_profile, &mut isolate_data_snapshot)?;
+    }
 
     produce_model_object_info(
         &mut program_model,
