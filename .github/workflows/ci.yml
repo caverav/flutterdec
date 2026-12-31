@@ -37,7 +37,7 @@ jobs:
         run: nix flake check
 
       - name: Format
-        run: nix develop -c cargo fmt --all --check
+        run: nix develop -c ./scripts/fmt.sh --check
 
       - name: Lint shell scripts
         run: nix develop -c ./scripts/lint-shell.sh
