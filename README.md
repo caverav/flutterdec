@@ -185,7 +185,7 @@ built with:
 
 | Dart version | Result |
 | --- | --- |
-| 3.5.0, 3.11.1 | Names, classes and strings, with the parser flutterdec ships |
+| 3.5.0, 3.11.1, 3.13.0 to 3.13.7, 3.14.0 to 3.14.5 | Names, classes and strings, with the parser flutterdec ships |
 | 3.12.1 | Names, if you install [r2flutter](https://github.com/radareorg/r2flutter) or [Blutter](https://github.com/worawit/blutter) |
 | Any other | Code only: functions have no names, classes or strings |
 

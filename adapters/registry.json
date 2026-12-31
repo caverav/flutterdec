@@ -116,6 +116,186 @@
       "model_major": 5
     },
     {
+      "snapshot_hash": "0451907c2eaa8467e848c0067bfe8ed4",
+      "snapshot_kind": "full_aot",
+      "target_arch": "arm64",
+      "features": [
+        "android",
+        "arm64",
+        "compressed-pointers",
+        "no-asan",
+        "no-code_comments",
+        "no-dwarf_stack_traces",
+        "no-msan",
+        "no-shared_data",
+        "no-tsan",
+        "product"
+      ],
+      "feature_fingerprint": "72fc23328141351776f7a5740dfbbd714c0142d5c9b40854586334831bd083fc",
+      "known_features": [],
+      "forbidden_features": [
+        "no-compressed-pointers"
+      ],
+      "sdk_aliases": [
+        {
+          "ecosystem": "dart",
+          "version": "3.13.0",
+          "provenance": "dart-sdk-version-hash"
+        },
+        {
+          "ecosystem": "dart",
+          "version": "3.13.1",
+          "provenance": "dart-sdk-version-hash"
+        },
+        {
+          "ecosystem": "dart",
+          "version": "3.13.2",
+          "provenance": "dart-sdk-version-hash"
+        },
+        {
+          "ecosystem": "dart",
+          "version": "3.13.3",
+          "provenance": "dart-sdk-version-hash"
+        },
+        {
+          "ecosystem": "dart",
+          "version": "3.13.4",
+          "provenance": "dart-sdk-version-hash"
+        },
+        {
+          "ecosystem": "dart",
+          "version": "3.13.5",
+          "provenance": "dart-sdk-version-hash"
+        },
+        {
+          "ecosystem": "dart",
+          "version": "3.13.6",
+          "provenance": "dart-sdk-version-hash"
+        },
+        {
+          "ecosystem": "dart",
+          "version": "3.13.7",
+          "provenance": "dart-sdk-version-hash"
+        }
+      ],
+      "parser_family": {
+        "id": "flutterdec-serwalker",
+        "version": null,
+        "sha256": null
+      },
+      "backends": [
+        "serwalker"
+      ],
+      "profile": {
+        "id": "profile_0451907c_compr_arm64",
+        "path": "data/serwalker_profiles/profile_0451907c_compr_arm64.json",
+        "sha256": "67fe5684816e1e13c25e5ebc71fa13d558d68eb06b8793135f5781c118f5e2ac"
+      },
+      "artifact": {
+        "id": "flutterdec-serwalker",
+        "variants": []
+      },
+      "evidence": {
+        "source": "data/serwalker_profiles/profile_0451907c_compr_arm64.json",
+        "provenance": "snapshot hash computed from the Dart SDK tags 3.13.0 to 3.13.7; feature tuple observed on release arm64 apps; library, class and function names of Immich 3.4.2 compared with its source; no SDK-matched reference comparison yet",
+        "references": [
+          "Immich 3.4.2 arm64 libapp.so SHA-256 75901a2703783c31234aab319067dca703bc73abd22c5e8f054a2f2ae2ed70a0",
+          "Finamp 1.1.0 arm64 libapp.so SHA-256 abc219c01e408bdc321bda19743d438b7d5efec844a7e6033dc6d75a62dd3c5f",
+          "wger 2.1.2 arm64 libapp.so SHA-256 22d267cf371a7ab0827dd1a0e733b1dc84a9515f8c3f61cbe3406a20efd3b590"
+        ]
+      },
+      "trust_tier": "experimental",
+      "protocol_major": 1,
+      "model_major": 5
+    },
+    {
+      "snapshot_hash": "6b959e9909a17b8e29b0663a6d99e646",
+      "snapshot_kind": "full_aot",
+      "target_arch": "arm64",
+      "features": [
+        "android",
+        "arm64",
+        "compressed-pointers",
+        "no-asan",
+        "no-code_comments",
+        "no-dwarf_stack_traces",
+        "no-msan",
+        "no-shared_data",
+        "no-tsan",
+        "product"
+      ],
+      "feature_fingerprint": "72fc23328141351776f7a5740dfbbd714c0142d5c9b40854586334831bd083fc",
+      "known_features": [],
+      "forbidden_features": [
+        "no-compressed-pointers"
+      ],
+      "sdk_aliases": [
+        {
+          "ecosystem": "dart",
+          "version": "3.14.0",
+          "provenance": "dart-sdk-version-hash"
+        },
+        {
+          "ecosystem": "dart",
+          "version": "3.14.1",
+          "provenance": "dart-sdk-version-hash"
+        },
+        {
+          "ecosystem": "dart",
+          "version": "3.14.2",
+          "provenance": "dart-sdk-version-hash"
+        },
+        {
+          "ecosystem": "dart",
+          "version": "3.14.3",
+          "provenance": "dart-sdk-version-hash"
+        },
+        {
+          "ecosystem": "dart",
+          "version": "3.14.4",
+          "provenance": "dart-sdk-version-hash"
+        },
+        {
+          "ecosystem": "dart",
+          "version": "3.14.5",
+          "provenance": "dart-sdk-version-hash"
+        }
+      ],
+      "parser_family": {
+        "id": "flutterdec-serwalker",
+        "version": null,
+        "sha256": null
+      },
+      "backends": [
+        "serwalker"
+      ],
+      "profile": {
+        "id": "profile_6b959e99_compr_arm64",
+        "path": "data/serwalker_profiles/profile_6b959e99_compr_arm64.json",
+        "sha256": "449372f901650e41c3f0650b3d52976b8d2103864a4826e0f153b31678c40406"
+      },
+      "artifact": {
+        "id": "flutterdec-serwalker",
+        "variants": []
+      },
+      "evidence": {
+        "source": "data/serwalker_profiles/profile_6b959e99_compr_arm64.json",
+        "provenance": "snapshot hash computed from the Dart SDK tags 3.14.0 to 3.14.5; feature tuple observed on release arm64 apps; library, class and function names of Obtainium 1.7.5 compared with its source; no SDK-matched reference comparison yet",
+        "references": [
+          "Obtainium 1.7.5 arm64 libapp.so SHA-256 9783bcd587deb3de133b5cd7e709caf81b60ff7af8067823dde1fd1c3f2ede32",
+          "Butterfly 2.6.5 arm64 libapp.so SHA-256 dc4a7f00138482ddf3286a7557a08aa25566109cc0ee5ddad4a8d88e4c74bb68",
+          "Aves 1.15.14 arm64 libapp.so SHA-256 a58eba1a81578b63465ab1fd988944001be186b5edadf245e81a85ebfd1dd2ec",
+          "FlClash 0.9.7 arm64 libapp.so SHA-256 16f4010a98253f70448a2e85a9116286e0482af86585945f28f859230717a648",
+          "Kazumi 2.5.2 arm64 libapp.so SHA-256 26b8d895bdc7717797a739b1c783385bc25f8863661b9c814d9693580b7373f2",
+          "Musify 10.9.0 arm64 libapp.so SHA-256 f52b2c5e0074c2ab976387f7da3670da23e2c40b64adb0a4f60ddd5a08db1ee7",
+          "PiliPlus 2.2.2-pre3 arm64 libapp.so SHA-256 c8b0ff4e961b44ef7816c0c83c8862a2a233575a6cf19adbf8ead528b1490607"
+        ]
+      },
+      "trust_tier": "experimental",
+      "protocol_major": 1,
+      "model_major": 5
+    },
+    {
       "snapshot_hash": "80a49c7111088100a233b2ae788e1f48",
       "snapshot_kind": "full_aot",
       "target_arch": "arm64",

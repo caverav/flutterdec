@@ -22,11 +22,12 @@ each exact identity below. Each pins its checked-in profile by digest:
 | --- | --- | --- | --- |
 | `78da37fed6bf1489361a312568249f3f` | Dart 3.11.1 | `profile_78da37fe_compr_arm64.json` | the 3.11.1 snapshot hash; a Flutter release arm64 build |
 | the same, built with `--split-debug-info` | Dart 3.11.1 | the same | [compared with the symbols files of two builds](#builds-with-split-debug-info) |
+| `0451907c2eaa8467e848c0067bfe8ed4` | Dart 3.13.0 to 3.13.7 | `profile_0451907c_compr_arm64.json` | three release apps; the names of one compared with its source |
+| `6b959e9909a17b8e29b0663a6d99e646` | Dart 3.14.0 to 3.14.5 | `profile_6b959e99_compr_arm64.json` | seven release apps; the names of one compared with its source |
 | `80a49c7111088100a233b2ae788e1f48` | Dart 3.5.0 | `profile_80a49c71_compr_arm64.json` | the LocalSend 1.17.0 fixture and its real-snapshot tests |
 
-The first and the last have not been compared against an SDK-matched reference yet.
-The comparison of the second does not cover the object pool or the fields. All three
-stay experimental.
+Only the second has been compared against a reference from the same SDK, and that
+comparison does not cover the object pool or the fields. All of them stay experimental.
 
 The checked-in records do not pin the executable: those bytes only exist once a
 package is built, and they differ per host and toolchain. Packaging fills that in.
@@ -85,7 +86,7 @@ reference comparisons. Multiple exact records can share an executable and profil
 
 ## VM snapshot and base objects
 
-A `libapp.so` holds two data snapshots, the VM snapshot (`vm_data`) and the isolate
+Through Dart 3.12, a `libapp.so` holds two data snapshots, the VM snapshot (`vm_data`) and the isolate
 snapshot (`isolate_data`). Every reference ID in the isolate snapshot up to its
 `num_base_objects` points at the VM snapshot, which is numbered the same way. Names
 shared by many records live there: on the LocalSend fixture the name of 1,447
@@ -104,7 +105,7 @@ first references (null and the other objects the Dart runtime creates itself, 95
 the fixture) are in no snapshot and stay unresolved. VM `Code` objects stay
 unresolved too: the VM instructions are not read, so they have no address.
 
-The VM snapshot is required. The run fails, with an error that names the check and
+The VM snapshot is required in those versions. The run fails, with an error that names the check and
 what was expected and found, when any of these is not true: the region is present,
 it parses, its allocation count matches its header, its roots lie in the object
 range and end exactly at the clustered size, its version hash and features equal
@@ -112,6 +113,21 @@ the isolate snapshot's, and the isolate snapshot's `num_base_objects` equals the
 VM snapshot's `num_objects`. There is no model without it: with the base
 references unresolved, thousands of classes and functions on the fixture would
 have no name.
+
+### The single image of Dart 3.13 and later
+
+Since Dart 3.13 there is one data snapshot for both, so the host sends no VM regions
+and Serwalker reads the isolate region as that image. Only seven base objects are left
+outside it (null, the two booleans and four sentinels), and they stay unresolved. The
+image also holds what was in the VM snapshot:
+
+- Its roots start with the VM's own: the symbols, the stubs and the predefined
+  classes. The profile's `unified_roots` recipe says how many there are and names the
+  stubs in order. The Code cluster says by itself which objects are the LazyCompile and
+  UnknownDartCode stubs, and the run fails if the recipe puts either one elsewhere:
+  with a list out of step every stub would get the name of another one.
+- The serializer writes a few shared objects first, so a class can have two clusters
+  with the same flags. Objects are found in either one.
 
 ## Code bodies without a Function
 
@@ -124,7 +140,8 @@ record that points at it:
   references (74 on the fixture) gets the name of that field, as the profile
   spells it, with `derived` provenance and no owner. The fields are chosen by what
   they reference, not by their name. If two fields reference the same Code, the
-  record has no name, and `serwalker.function.<id>` lists the fields.
+  record has no name, and `serwalker.function.<id>` lists the fields. Since Dart 3.13
+  most stubs are in the VM roots of the image instead, and the same rules apply to them.
 - Allocation stubs. A Code object whose owner is a `Class` is that class's
   allocation stub (6,374 on the fixture). It is named `allocate_<class name>` with
   `derived` provenance, and the class is its owner. A class that the model does not
@@ -170,7 +187,8 @@ record without a name or an owner:
 
 Serwalker does not read the symbols file. The registry has a separate record for these
 builds, because their snapshot has the feature `dwarf_stack_traces_mode`. Only the
-Dart 3.11.1 profile has that record.
+Dart 3.11.1 profile has that record. Dart 3.13 calls the feature `dwarf_stack_traces`,
+and an app built that way gets code only.
 
 The symbols file comes from the same compiler run, so it is a reference for the result.
 Two apps built with Flutter 3.41.4 were compared with theirs, one of them also built
