@@ -1,4 +1,5 @@
 use super::*;
+use goblin::elf::header::EM_AARCH64;
 
 #[test]
 fn resolves_exact_before_nearest() {

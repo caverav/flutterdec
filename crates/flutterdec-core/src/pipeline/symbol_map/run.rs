@@ -6,15 +6,10 @@ pub fn run_symbol_map(
     let stripped_bytes = read_input("stripped binary", stripped_path)?;
     let unstripped_bytes = read_input("unstripped binary", unstripped_path)?;
 
-    let stripped_elf =
-        Elf::parse(&stripped_bytes).with_context(|| "parse stripped ELF metadata")?;
-    let unstripped_elf =
-        Elf::parse(&unstripped_bytes).with_context(|| "parse unstripped ELF metadata")?;
-
-    if stripped_elf.header.e_machine != EM_AARCH64 || unstripped_elf.header.e_machine != EM_AARCH64
-    {
-        bail!("map-symbols currently supports only ARM64 ELF binaries");
-    }
+    let stripped_elf = parse_elf(stripped_path.display(), &stripped_bytes)?;
+    let unstripped_elf = parse_elf(unstripped_path.display(), &unstripped_bytes)?;
+    require_arm64(stripped_path.display(), &stripped_elf)?;
+    require_arm64(unstripped_path.display(), &unstripped_elf)?;
 
     let build_id = shared_build_id(
         gnu_build_id(&unstripped_elf, &unstripped_bytes),
@@ -175,7 +170,7 @@ pub fn load_elf_function_symbols(
     app_build_id: Option<&str>,
 ) -> Result<BTreeMap<u64, String>> {
     let bytes = read_input("ELF", path)?;
-    let elf = Elf::parse(&bytes).with_context(|| format!("parse ELF {}", path.display()))?;
+    let elf = parse_elf(path.display(), &bytes)?;
     shared_build_id(gnu_build_id(&elf, &bytes), app_build_id)?;
     Ok(collect_symbols(&elf))
 }

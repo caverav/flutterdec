@@ -855,6 +855,62 @@ fn an_unreadable_input_has_its_own_category_in_text_and_json() {
 }
 
 #[test]
+fn an_input_that_cannot_be_analyzed_says_which_problem_it_has() {
+    let prefix = Prefix::new();
+    let libapp = synthetic_libapp(UNKNOWN_HASH, FEATURES);
+    let mut x86_64 = libapp.clone();
+    x86_64[18..20].copy_from_slice(&62u16.to_le_bytes());
+    let mut no_snapshot = libapp;
+    let symbol = b"_kDartVmSnapshotData\0";
+    let at = no_snapshot
+        .windows(symbol.len())
+        .position(|window| window == symbol)
+        .expect("symbol name");
+    no_snapshot[at] = b'x';
+    let mut empty_zip = b"PK\x05\x06".to_vec();
+    empty_zip.resize(22, 0);
+
+    for (name, bytes, expected) in [
+        ("text.so", b"hello".to_vec(), "input_malformed"),
+        ("text.apk", b"hello".to_vec(), "input_malformed"),
+        ("empty.apk", empty_zip, "input_no_libapp"),
+        ("x86_64.so", x86_64, "input_unsupported_arch"),
+        ("libflutter.so", no_snapshot, "input_no_snapshot"),
+    ] {
+        let path = prefix.root().join(name);
+        fs::write(&path, bytes).expect("write input");
+        let output = prefix.run(&["info", path.to_str().expect("path"), "--json"]);
+        assert_eq!(code(&output), 1, "{name}: {}", stderr(&output));
+        assert_eq!(category(&output), expected, "{name}");
+        let failure = &json(&output)["error"];
+        assert_eq!(failure["category"], text(expected));
+        assert!(
+            failure["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(name)),
+            "the failure does not name the input: {failure}"
+        );
+    }
+
+    let text_file = prefix.root().join("text.so");
+    let text_file = text_file.to_str().expect("path");
+    for args in [
+        vec!["engine-fingerprint", text_file],
+        vec![
+            "map-symbols",
+            "--stripped",
+            text_file,
+            "--unstripped",
+            text_file,
+            "-o",
+            text_file,
+        ],
+    ] {
+        assert_eq!(category(&prefix.run(&args)), "input_malformed", "{args:?}");
+    }
+}
+
+#[test]
 fn invalid_arguments_do_not_share_an_exit_status_with_any_outcome() {
     let prefix = Prefix::new();
     for args in [

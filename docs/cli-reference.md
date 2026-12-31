@@ -457,6 +457,9 @@ are reported as text on stderr only.
   `layout_data_dir_override_invalid`, `layout_no_data_directory`,
   `layout_no_data_home`
 - a file named on the command line could not be read: `input_unreadable`
+- it was read and cannot be analyzed: `input_malformed` (not a valid APK or ELF file), `input_no_libapp` (an APK
+  without `libapp.so`), `input_unsupported_arch` (not ARM64), `input_no_snapshot` (no Dart AOT snapshot that can be
+  read, as in `libflutter.so`)
 - the run finished and a quality gate failed: `quality_gate_failed`
 - `functions` or `show` could not answer from an output directory: `output_index_invalid`,
   `function_not_found`, `function_ambiguous`, `output_source_mismatch`
