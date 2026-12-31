@@ -271,7 +271,7 @@ fn read_symbol_span(
     if size == 0 {
         bail!("symbol {} has size 0; stripped/unsupported binary", name);
     }
-    if offset >= bytes.len() || offset + size > bytes.len() {
+    if offset.checked_add(size).is_none_or(|end| end > bytes.len()) {
         bail!("symbol {} range out of bounds", name);
     }
 
@@ -565,9 +565,11 @@ mod tests {
     use super::{
         compressed_pointers_from_features, hex_lower, list_apk_entries,
         load_snapshot_bundle_from_apk_session, parse_build_id_note, parse_snapshot_header,
-        read_apk_entry, ApkSession,
+        read_apk_entry, read_symbol_span, ApkSession,
     };
+    use goblin::elf::Elf;
     use sha2::{Digest, Sha256};
+    use std::collections::HashMap;
     use std::fs::File;
     use std::io::Write;
     use tempfile::tempdir;
@@ -1119,6 +1121,14 @@ mod tests {
         let data = snapshot_blob_of_kind(AOT_HASH, AOT_FEATURES, 2);
         let error = try_load(&[("_kDartSnapshotData", &data)]).expect_err("no code image");
         assert_eq!(error.to_string(), "missing symbol _kDartSnapshotText");
+    }
+
+    #[test]
+    fn a_symbol_whose_end_overflows_is_refused() {
+        let bytes = synthetic_libapp(&[("_kDartSnapshotData", &[0u8; 16])]);
+        let elf = Elf::parse(&bytes).expect("synthetic libapp");
+        let symbols = HashMap::from([("_kDartSnapshotData".to_string(), (128, u64::MAX))]);
+        assert!(read_symbol_span(&elf, &bytes, &symbols, "_kDartSnapshotData").is_err());
     }
 
     /// `kFullCore` is gone from the unified numbering, so every later kind moved
