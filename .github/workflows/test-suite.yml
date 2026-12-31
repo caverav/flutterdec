@@ -81,3 +81,6 @@ jobs:
             --max-placeholder-ifs 999999 --max-unresolved-cf 999999 \
             --max-indirect-call-ratio 1.0 --min-disassembly-ratio 0.0
           diff -u testdata/quality/localsend-1.17.0.json "$RUNNER_TEMP/quality/quality.json"
+
+      - name: Names recovered from real apps
+        run: nix develop -c ./scripts/real-names.sh check

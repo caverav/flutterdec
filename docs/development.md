@@ -96,6 +96,15 @@ cp target/quality/quality.json testdata/quality/localsend-1.17.0.json
 
 Copy the file byte for byte: it has no trailing newline and CI compares it with an exact `diff`.
 
+That run uses the `internal` backend, so it recovers no names. `scripts/real-names.sh` covers them: it decompiles one
+pinned app for each Serwalker profile with the default backend and compares what it recovers with `testdata/names/`.
+
+```bash
+nix develop -c ./scripts/real-names.sh check   # `record` accepts an intended change
+```
+
+A new profile needs an app in that script.
+
 ## Quality and Reports
 
 `decompile` writes:
@@ -130,7 +139,7 @@ Workflow checks:
 - `cargo clippy` with warnings denied
 - `cargo test --workspace`
 - `cargo build -p flutterdec-cli --release`
-- the Real Snapshot job (`test-suite.yml`, Linux only) decompiles the pinned LocalSend 1.17.0 fixture with `--adapter-backend internal` and diffs its `quality.json` against `testdata/quality/localsend-1.17.0.json`; an intended change in recovered output updates that file in the same pull request (see "Real-binary quality baseline")
+- the Real Snapshot job (`test-suite.yml`, Linux only) decompiles the pinned LocalSend 1.17.0 fixture with `--adapter-backend internal` and diffs its `quality.json` against `testdata/quality/localsend-1.17.0.json`; an intended change in recovered output updates that file in the same pull request (see "Real-binary quality baseline"). It then runs `scripts/real-names.sh check`, which needs about 160 MB of APKs
 
 See: `.github/workflows/ci.yml`
 See also: `.github/workflows/test-suite.yml` (full test suite and the Real Snapshot job)
