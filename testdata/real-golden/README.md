@@ -6,17 +6,17 @@ Recommended layout:
 
 - `profiles/<name>/quality.json`
 - `profiles/<name>/files.txt`
-- `profiles/<name>/pseudocode/...`
+- `profiles/<name>/lib/...`, a copy of each file that `files.txt` lists
 
 Example `files.txt` entries:
 
-- `pseudocode/00080_sub_65f850.dartpseudo`
-- `pseudocode/00081_sub_65f9ac.dartpseudo`
+- `lib/main.dart`
+- `lib/util/image_converter.dart`
 
 Record baseline:
 
 ```bash
-FLUTTERDEC_REAL_GOLDEN_FILES='pseudocode/00080_sub_65f850.dartpseudo,pseudocode/00081_sub_65f9ac.dartpseudo' \
+FLUTTERDEC_REAL_GOLDEN_FILES='lib/main.dart,lib/util/image_converter.dart' \
   scripts/real-golden.sh record \
   --input /path/to/sample.apk \
   --baseline testdata/real-golden/profiles/spotube \
