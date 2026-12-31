@@ -11,7 +11,7 @@ Environment:
   FLUTTERDEC_REAL_GOLDEN_FILES
     Comma-separated relative output paths used only by `record` when files list does not exist.
     Example:
-      FLUTTERDEC_REAL_GOLDEN_FILES='pseudocode/00080_sub_65f850.dartpseudo,pseudocode/00081_sub_65f9ac.dartpseudo'
+      FLUTTERDEC_REAL_GOLDEN_FILES='lib/main.dart,lib/util/image_converter.dart'
 
 Notes:
   - Baseline directory stores:
