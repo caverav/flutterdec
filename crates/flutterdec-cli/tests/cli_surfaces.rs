@@ -150,10 +150,12 @@ fn an_unknown_snapshot_is_recovered_by_core_with_no_adapter_execution() {
         &report["provider"]["capabilities"],
         "flutterdec info",
     );
+    assert_eq!(report["schema_version"], Value::from(1));
 
     let decompile = prefix.run(&decompile_args(&input, &out_arg));
     assert_eq!(code(&decompile), 0, "{}", stderr(&decompile));
     let summary = read_json(&out.join("report.json"));
+    assert_eq!(summary["schema_version"], Value::from(1));
     let provider = &summary["adapter_selection"]["provider"];
     assert_eq!(
         provider["core_fallback_reason"],
@@ -207,6 +209,7 @@ fn an_unknown_snapshot_is_recovered_by_core_with_no_adapter_execution() {
     // The quality artifact describes the same recovery, and no emitted name
     // claims to come from the snapshot.
     let quality = read_json(&out.join("quality.json"));
+    assert_eq!(quality["schema_version"], Value::from(1));
     assert_eq!(
         quality["function_count"], summary["counts"]["functions"],
         "quality.json and report.json disagree about what was recovered"
@@ -664,6 +667,7 @@ fn a_two_sided_diff_reports_each_side_and_flags_a_mixed_run() {
     ]);
     assert_eq!(code(&diff), 0, "{}", stderr(&diff));
     let report = json(&diff);
+    assert_eq!(report["schema_version"], Value::from(1));
 
     assert_eq!(
         report["provider_mismatch"],
@@ -971,6 +975,7 @@ fn a_decompiled_function_is_found_and_shown() {
     let functions = prefix.run(&["functions", &out_arg, "--json"]);
     assert_eq!(code(&functions), 0, "{}", stderr(&functions));
     let functions = json(&functions);
+    assert_eq!(functions["schema_version"], Value::from(1));
     assert_eq!(functions["total"], index["counts"]["functions"]);
     assert_eq!(functions["matched"], functions["total"]);
     assert_eq!(&functions["functions"][0], entry);
@@ -979,6 +984,7 @@ fn a_decompiled_function_is_found_and_shown() {
     let show = prefix.run(&["show", &out_arg, &target, "--json"]);
     assert_eq!(code(&show), 0, "{}", stderr(&show));
     let show = json(&show);
+    assert_eq!(show["schema_version"], Value::from(1));
     assert_eq!(&show["function"], entry);
     let file = out.join(entry["path"].as_str().expect("path"));
     let written = fs::read_to_string(file).expect("source");

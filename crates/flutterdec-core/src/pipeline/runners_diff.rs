@@ -187,6 +187,7 @@ pub fn run_diff(
     let report_path = opt.out_dir.join("diff_report.json");
 
     let report = DiffReport {
+        schema_version: 1,
         old_input_path: old_bundle.input_path.display().to_string(),
         new_input_path: new_bundle.input_path.display().to_string(),
         old_snapshot_hash: old_bundle.snapshot_hash.clone(),

@@ -841,6 +841,7 @@ fn handle_functions(cmd: FunctionsCmd) -> Result<ExitCode> {
     let shown = &found[..found.len().min(cmd.limit)];
     if cmd.json {
         let report = serde_json::json!({
+            "schema_version": 1,
             "total": output.function_count(),
             "matched": found.len(),
             "functions": shown,
@@ -928,7 +929,8 @@ fn handle_show(cmd: ShowCmd) -> Result<ExitCode> {
     let function = output.function(cmd.target)?;
     let source = output.source(function)?;
     if cmd.json {
-        let report = serde_json::json!({ "function": function, "source": source });
+        let report =
+            serde_json::json!({ "schema_version": 1, "function": function, "source": source });
         return print_text(&format!("{report:#}\n"));
     }
 

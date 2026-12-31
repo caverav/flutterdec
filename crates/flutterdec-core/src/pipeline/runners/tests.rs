@@ -325,6 +325,7 @@ fn formats_asm_instruction_with_opcode_word() {
 #[test]
 fn quality_gate_failure_message_explains_strict_placeholder_rejection() {
     let report = QualityReport {
+        schema_version: 1,
         mode: "strict".to_string(),
         passed: false,
         failures: vec!["placeholder if-count exceeded threshold".to_string()],

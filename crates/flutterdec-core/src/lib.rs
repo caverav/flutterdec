@@ -258,6 +258,7 @@ impl DecompileEngineOptions {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct InfoOutput {
+    pub schema_version: u32,
     pub input_path: String,
     pub libapp_path: String,
     pub arch: String,
@@ -502,6 +503,7 @@ fn registry_error_category(error: &RegistryError) -> &'static str {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct QualityReport {
+    pub schema_version: u32,
     /// `strict` when the run set at least one quality gate, `report-only` when
     /// it set none and `passed` therefore judged nothing.
     pub mode: String,
@@ -533,6 +535,7 @@ pub struct QualityReport {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DiffReport {
+    pub schema_version: u32,
     pub old_input_path: String,
     pub new_input_path: String,
     pub old_snapshot_hash: String,

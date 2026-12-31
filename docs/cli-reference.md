@@ -9,6 +9,10 @@ and `flutterdec --version` reports the build you are running.
 From `v0.1.0` on, what this reference documents is not removed, renamed or given another meaning within 0.1.x.
 Additions are allowed, so scripts should ignore JSON fields they do not know. Breaking changes wait for 0.2.0.
 
+The JSON documents covered by this have a `schema_version`, which only goes up when a change breaks their readers.
+It is 1 in all of them except `index.json`, where it says how the source is laid out: 2 for `--layout library`, the
+default, and 1 for `--layout project`. The [`error` object](#error-categories) of a failed command has none.
+
 These can change in any release:
 
 - text printed without `--json`, error messages, and every [error category](#error-categories) not marked stable
@@ -335,7 +339,7 @@ existence: `verified`, `missing`, `corrupt`, `incompatible`, or `unavailable`. E
 entry is `missing` or `corrupt`, 0 otherwise, and nonzero with a message when the store's own state file
 cannot be read.
 
-`--json` prints an object with `schema_version`, now 1, and the rows under `adapters`.
+`--json` prints an object with the rows under `adapters`.
 
 ## Provider reporting
 
