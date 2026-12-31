@@ -14,7 +14,7 @@ pub mod layout;
 pub mod registry;
 
 use dart_profile::ResolvedDartProfile;
-use identity::{SnapshotIdentity, SnapshotKind, TargetArch};
+use identity::{SnapshotIdentity, SnapshotKind, SnapshotLayout, TargetArch};
 
 #[derive(Debug, Clone)]
 pub struct SnapshotBundle {
@@ -31,6 +31,8 @@ pub struct SnapshotBundle {
     pub libapp_entry: Option<String>,
     pub arch: String,
     pub snapshot_hash: String,
+    /// `vm_data` and `vm_instr` are empty for [`SnapshotLayout::Unified`], whose
+    /// single image is in the isolate fields.
     pub vm_data: Vec<u8>,
     pub isolate_data: Vec<u8>,
     pub vm_instr: Vec<u8>,
@@ -287,7 +289,10 @@ fn read_symbol_span(
 /// `WriteVersionAndFeatures` (`runtime/vm/app_snapshot.cc`) then writes
 /// `Version::SnapshotString()`, which is the 32-character snapshot hash and
 /// carries no separator, followed by the NUL-terminated features string.
-pub fn parse_snapshot_header(bytes: &[u8]) -> Option<(String, SnapshotKind, String)> {
+pub fn parse_snapshot_header(
+    bytes: &[u8],
+    layout: SnapshotLayout,
+) -> Option<(String, SnapshotKind, String)> {
     const MAGIC: [u8; 4] = [0xf5, 0xf5, 0xdc, 0xdc];
     const HEADER_SIZE: usize = 20;
     const HASH_LEN: usize = 32;
@@ -304,9 +309,10 @@ pub fn parse_snapshot_header(bytes: &[u8]) -> Option<(String, SnapshotKind, Stri
     // The kind field decides which serializer wrote the payload. Reading it here
     // rather than assuming AOT is what lets the caller refuse a JIT or core
     // snapshot instead of parsing it under the wrong contract.
-    let kind = SnapshotKind::from_header_value(i64::from_le_bytes(
-        bytes.get(start + 12..start + 20)?.try_into().ok()?,
-    ));
+    let kind = SnapshotKind::from_header_value(
+        i64::from_le_bytes(bytes.get(start + 12..start + 20)?.try_into().ok()?),
+        layout,
+    );
     let hash_at = start.checked_add(HEADER_SIZE)?;
     let features_at = hash_at.checked_add(HASH_LEN)?;
     let hash = bytes.get(hash_at..features_at)?;
@@ -448,33 +454,50 @@ fn from_elf(
 
     let symbols = collect_symbols(&elf);
 
-    let vm_data = read_symbol_span(&elf, &bytes, &symbols, "_kDartVmSnapshotData")?;
-    let isolate_data = read_symbol_span(&elf, &bytes, &symbols, "_kDartIsolateSnapshotData")?;
-    let vm_instr = read_symbol_span(&elf, &bytes, &symbols, "_kDartVmSnapshotInstructions")?;
-    let isolate_instr =
-        read_symbol_span(&elf, &bytes, &symbols, "_kDartIsolateSnapshotInstructions")?;
-
-    let vm_data_bytes = bytes[vm_data.file_offset..vm_data.file_offset + vm_data.size].to_vec();
-    let isolate_data_bytes =
-        bytes[isolate_data.file_offset..isolate_data.file_offset + isolate_data.size].to_vec();
-    let vm_instr_bytes = bytes[vm_instr.file_offset..vm_instr.file_offset + vm_instr.size].to_vec();
-    let isolate_instr_bytes =
-        bytes[isolate_instr.file_offset..isolate_instr.file_offset + isolate_instr.size].to_vec();
+    let region = |name: &str| -> Result<(u64, Vec<u8>)> {
+        let span = read_symbol_span(&elf, &bytes, &symbols, name)?;
+        let content = bytes[span.file_offset..span.file_offset + span.size].to_vec();
+        Ok((span.va, content))
+    };
+    let layout = if symbols.contains_key("_kDartSnapshotData") {
+        SnapshotLayout::Unified
+    } else {
+        SnapshotLayout::Split
+    };
+    let (
+        (_, vm_data),
+        (_, isolate_data),
+        (vm_instr_va, vm_instr),
+        (isolate_instr_va, isolate_instr),
+    ) = match layout {
+        SnapshotLayout::Split => (
+            region("_kDartVmSnapshotData")?,
+            region("_kDartIsolateSnapshotData")?,
+            region("_kDartVmSnapshotInstructions")?,
+            region("_kDartIsolateSnapshotInstructions")?,
+        ),
+        SnapshotLayout::Unified => (
+            (0, Vec::new()),
+            region("_kDartSnapshotData")?,
+            (0, Vec::new()),
+            region("_kDartSnapshotText")?,
+        ),
+    };
 
     // The header is exact where it is present and also yields the features
     // string. The byte scan stays as the fallback: it tolerates a snapshot that
     // does not begin at the start of the span, and narrowing what the loader
     // accepts would silently degrade profile and adapter resolution instead of
     // failing.
-    let header = parse_snapshot_header(&vm_data_bytes)
-        .or_else(|| parse_snapshot_header(&isolate_data_bytes));
+    let header = parse_snapshot_header(&vm_data, layout)
+        .or_else(|| parse_snapshot_header(&isolate_data, layout));
     let identity = match &header {
         Some((hash, kind, features)) => {
             SnapshotIdentity::from_header(TargetArch::Arm64, hash, *kind, features)
         }
         None => SnapshotIdentity::without_header(
             TargetArch::Arm64,
-            detect_snapshot_hash(&vm_data_bytes, &isolate_data_bytes),
+            detect_snapshot_hash(&vm_data, &isolate_data),
         ),
     };
     let hash = identity
@@ -494,12 +517,12 @@ fn from_elf(
         libapp_entry,
         arch,
         snapshot_hash: hash,
-        vm_data: vm_data_bytes,
-        isolate_data: isolate_data_bytes,
-        vm_instr: vm_instr_bytes,
-        isolate_instr: isolate_instr_bytes,
-        vm_instr_va: vm_instr.va,
-        isolate_instr_va: isolate_instr.va,
+        vm_data,
+        isolate_data,
+        vm_instr,
+        isolate_instr,
+        vm_instr_va,
+        isolate_instr_va,
         build_id: gnu_build_id(&elf, &bytes),
         dart_profile: None,
         snapshot_features,
@@ -537,7 +560,7 @@ pub fn load_snapshot_bundle(path: &Path) -> Result<SnapshotBundle> {
 mod tests {
     use super::identity::{
         HashSource, IdentityRejection, PointerCompression, SnapshotIdentity, SnapshotKind,
-        TargetArch,
+        SnapshotLayout, TargetArch,
     };
     use super::{
         compressed_pointers_from_features, hex_lower, list_apk_entries,
@@ -712,10 +735,13 @@ mod tests {
             "80a49c7111088100a233b2ae788e1f48",
             "product arm64 compressed-pointers",
         );
-        assert!(parse_snapshot_header(&blob).is_some(), "baseline parses");
+        assert!(
+            parse_snapshot_header(&blob, SnapshotLayout::Split).is_some(),
+            "baseline parses"
+        );
         // Only the length field changes.
         blob[12..20].copy_from_slice(&i64::MAX.to_le_bytes());
-        assert!(parse_snapshot_header(&blob).is_none());
+        assert!(parse_snapshot_header(&blob, SnapshotLayout::Split).is_none());
     }
 
     /// The header fixes the layout, so the hash and features come from it rather
@@ -727,7 +753,8 @@ mod tests {
             "80a49c7111088100a233b2ae788e1f48",
             "product no-code_comments arm64 android compressed-pointers",
         );
-        let (hash, kind, features) = parse_snapshot_header(&blob).expect("header parses");
+        let (hash, kind, features) =
+            parse_snapshot_header(&blob, SnapshotLayout::Split).expect("header parses");
         assert_eq!(hash, "80a49c7111088100a233b2ae788e1f48");
         assert_eq!(kind, SnapshotKind::FullAot);
         assert!(features.ends_with("compressed-pointers"));
@@ -757,13 +784,13 @@ mod tests {
     fn rejects_a_stray_magic_that_is_not_a_header() {
         let mut blob = vec![0xf5, 0xf5, 0xdc, 0xdc];
         blob.extend_from_slice(&[0xffu8; 200]);
-        assert!(parse_snapshot_header(&blob).is_none());
+        assert!(parse_snapshot_header(&blob, SnapshotLayout::Split).is_none());
         // A valid hash but no terminated features string is also not a header.
         let mut truncated = vec![0u8; 20];
         truncated[0..4].copy_from_slice(&[0xf5, 0xf5, 0xdc, 0xdc]);
         truncated.extend_from_slice(b"80a49c7111088100a233b2ae788e1f48");
         truncated.extend_from_slice(&[b'x'; 2048]);
-        assert!(parse_snapshot_header(&truncated).is_none());
+        assert!(parse_snapshot_header(&truncated, SnapshotLayout::Split).is_none());
     }
 
     const AOT_FEATURES: &str = "product no-code_comments arm64 android compressed-pointers";
@@ -772,7 +799,7 @@ mod tests {
     /// Build the identity the loader would build for these header bytes, going
     /// through the real header parser rather than constructing it by hand.
     fn identity_from_blob(blob: &[u8]) -> SnapshotIdentity {
-        match parse_snapshot_header(blob) {
+        match parse_snapshot_header(blob, SnapshotLayout::Split) {
             Some((hash, kind, features)) => {
                 SnapshotIdentity::from_header(TargetArch::Arm64, &hash, kind, &features)
             }
@@ -847,7 +874,7 @@ mod tests {
     #[test]
     fn a_malformed_hash_leaves_no_header_identity() {
         let blob = snapshot_blob("80a49c7111088100a233b2ae788e1zzz", AOT_FEATURES);
-        assert!(parse_snapshot_header(&blob).is_none());
+        assert!(parse_snapshot_header(&blob, SnapshotLayout::Split).is_none());
         let identity = identity_from_blob(&blob);
         assert_eq!(identity.hash, None);
         assert_eq!(identity.hash_source, HashSource::Unavailable);
@@ -941,61 +968,34 @@ mod tests {
         );
     }
 
-    /// Assemble a minimal ARM64 shared object carrying the four snapshot
-    /// symbols, so `load_snapshot_bundle` can be exercised on bytes rather than
-    /// on the header parser alone.
+    /// Assemble a minimal ARM64 shared object exporting these symbols, so
+    /// `load_snapshot_bundle` can be exercised on bytes rather than on the header
+    /// parser alone.
     ///
     /// The single `PT_LOAD` maps at address zero with file offset zero, which
     /// makes a symbol's virtual address equal its file offset and keeps the
     /// fixture readable. Only the pieces `goblin` needs to find a symbol table
     /// are present: a program header, `.symtab`, `.strtab`, and `.shstrtab`.
-    fn synthetic_libapp(
-        vm_data: &[u8],
-        isolate_data: &[u8],
-        vm_instr: &[u8],
-        isolate_instr: &[u8],
-    ) -> Vec<u8> {
+    fn synthetic_libapp(symbols: &[(&str, &[u8])]) -> Vec<u8> {
         const EHDR: usize = 64;
         const PHDR: usize = 56;
         const SHDR: usize = 64;
         const SYM: usize = 24;
 
         let mut out = vec![0u8; 128];
-        let place = |out: &mut Vec<u8>, bytes: &[u8]| -> (u64, u64) {
-            let at = out.len() as u64;
-            out.extend_from_slice(bytes);
-            (at, bytes.len() as u64)
-        };
-        let spans = [
-            place(&mut out, vm_data),
-            place(&mut out, isolate_data),
-            place(&mut out, vm_instr),
-            place(&mut out, isolate_instr),
-        ];
-
-        let names = [
-            "_kDartVmSnapshotData",
-            "_kDartIsolateSnapshotData",
-            "_kDartVmSnapshotInstructions",
-            "_kDartIsolateSnapshotInstructions",
-        ];
         let mut strtab = vec![0u8];
-        let mut name_offsets = Vec::new();
-        for name in names {
-            name_offsets.push(strtab.len() as u32);
-            strtab.extend_from_slice(name.as_bytes());
-            strtab.push(0);
-        }
-
         // Index 0 is the reserved null symbol.
         let mut symtab = vec![0u8; SYM];
-        for (index, (value, size)) in spans.iter().enumerate() {
-            symtab.extend_from_slice(&name_offsets[index].to_le_bytes());
+        for (name, content) in symbols {
+            symtab.extend_from_slice(&(strtab.len() as u32).to_le_bytes());
             symtab.push(0x11); // STB_GLOBAL | STT_OBJECT
             symtab.push(0);
             symtab.extend_from_slice(&1u16.to_le_bytes()); // any defined section
-            symtab.extend_from_slice(&value.to_le_bytes());
-            symtab.extend_from_slice(&size.to_le_bytes());
+            symtab.extend_from_slice(&(out.len() as u64).to_le_bytes());
+            symtab.extend_from_slice(&(content.len() as u64).to_le_bytes());
+            strtab.extend_from_slice(name.as_bytes());
+            strtab.push(0);
+            out.extend_from_slice(content);
         }
 
         let mut shstrtab = vec![0u8];
@@ -1079,12 +1079,64 @@ mod tests {
         out
     }
 
-    fn load_synthetic(vm_data: &[u8]) -> super::SnapshotBundle {
-        let bytes = synthetic_libapp(vm_data, &[0u8; 32], &[0x1fu8; 16], &[0x2fu8; 16]);
+    fn try_load(symbols: &[(&str, &[u8])]) -> anyhow::Result<super::SnapshotBundle> {
         let dir = tempdir().expect("tempdir");
         let path = dir.path().join("libapp.so");
-        std::fs::write(&path, &bytes).expect("write libapp");
-        super::load_snapshot_bundle(&path).expect("load synthetic libapp")
+        std::fs::write(&path, synthetic_libapp(symbols)).expect("write libapp");
+        super::load_snapshot_bundle(&path)
+    }
+
+    fn load_synthetic(vm_data: &[u8]) -> super::SnapshotBundle {
+        try_load(&[
+            ("_kDartVmSnapshotData", vm_data),
+            ("_kDartIsolateSnapshotData", &[0u8; 32]),
+            ("_kDartVmSnapshotInstructions", &[0x1fu8; 16]),
+            ("_kDartIsolateSnapshotInstructions", &[0x2fu8; 16]),
+        ])
+        .expect("load synthetic libapp")
+    }
+
+    #[test]
+    fn a_unified_container_fills_only_the_isolate_regions() {
+        let data = snapshot_blob_of_kind(AOT_HASH, AOT_FEATURES, 2);
+        let bundle = try_load(&[
+            ("_kDartSnapshotData", &data),
+            ("_kDartSnapshotText", &[0x2fu8; 16]),
+        ])
+        .expect("load unified libapp");
+
+        assert_eq!(bundle.isolate_data, data);
+        assert_eq!(bundle.isolate_instr, [0x2fu8; 16]);
+        assert_eq!(bundle.isolate_instr_va, 128 + data.len() as u64);
+        assert!(bundle.vm_data.is_empty() && bundle.vm_instr.is_empty());
+        assert_eq!(bundle.identity.kind, Some(SnapshotKind::FullAot));
+        let key = bundle.identity.exact_selection_key().expect("gate passes");
+        assert_eq!(key.hash, AOT_HASH);
+    }
+
+    #[test]
+    fn a_unified_container_without_code_names_the_missing_symbol() {
+        let data = snapshot_blob_of_kind(AOT_HASH, AOT_FEATURES, 2);
+        let error = try_load(&[("_kDartSnapshotData", &data)]).expect_err("no code image");
+        assert_eq!(error.to_string(), "missing symbol _kDartSnapshotText");
+    }
+
+    /// `kFullCore` is gone from the unified numbering, so every later kind moved
+    /// down by one and the old FullAOT value now names `kModule`.
+    #[test]
+    fn the_unified_layout_has_its_own_kind_numbering() {
+        for (value, expected) in [
+            (0, SnapshotKind::Full),
+            (1, SnapshotKind::FullJit),
+            (2, SnapshotKind::FullAot),
+            (3, SnapshotKind::Unrecognized),
+        ] {
+            assert_eq!(
+                SnapshotKind::from_header_value(value, SnapshotLayout::Unified),
+                expected,
+                "kind {value}"
+            );
+        }
     }
 
     /// The identity a real load produces, not just the one the header parser

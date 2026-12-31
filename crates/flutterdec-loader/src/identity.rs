@@ -8,12 +8,26 @@
 //! type system so no caller can lose it.
 //!
 //! `runtime/vm/snapshot.h` fixes the header layout and `WriteVersionAndFeatures`
-//! (`runtime/vm/app_snapshot.cc`) fixes what follows it.
+//! (`runtime/vm/app_snapshot.cc`) fixes what follows it. The header alone does not
+//! say how its kind field is numbered; [`SnapshotLayout`] does.
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// `Snapshot::Kind` from `runtime/vm/snapshot.h`, in declaration order.
+/// Which snapshot images the shared object exports, per
+/// `runtime/include/dart_api.h`.
+///
+/// Dart 3.13.0 merged the images and dropped `kFullCore` from `Snapshot::Kind` in
+/// the same release, so the exported symbols also date the kind numbering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotLayout {
+    /// Separate VM and isolate images, through Dart 3.12.
+    Split,
+    /// One image for both, since Dart 3.13.0.
+    Unified,
+}
+
+/// `Snapshot::Kind` from `runtime/vm/snapshot.h`.
 ///
 /// Only `FullAot` can reach exact adapter selection. The other kinds are real
 /// Dart snapshots with different serializer output, so accepting one under an
@@ -31,12 +45,12 @@ pub enum SnapshotKind {
 
 impl SnapshotKind {
     /// Decode the header's `int64` kind field.
-    pub fn from_header_value(value: i64) -> Self {
-        match value {
-            0 => Self::Full,
-            1 => Self::FullCore,
-            2 => Self::FullJit,
-            3 => Self::FullAot,
+    pub fn from_header_value(value: i64, layout: SnapshotLayout) -> Self {
+        match (layout, value) {
+            (_, 0) => Self::Full,
+            (SnapshotLayout::Split, 1) => Self::FullCore,
+            (SnapshotLayout::Split, 2) | (SnapshotLayout::Unified, 1) => Self::FullJit,
+            (SnapshotLayout::Split, 3) | (SnapshotLayout::Unified, 2) => Self::FullAot,
             _ => Self::Unrecognized,
         }
     }
