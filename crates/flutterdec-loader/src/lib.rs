@@ -5,7 +5,7 @@ use regex::bytes::Regex;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use zip::result::ZipError;
 use zip::ZipArchive;
@@ -283,15 +283,20 @@ pub fn require_arm64(input: impl std::fmt::Display, elf: &Elf<'_>) -> Result<(),
 }
 
 /// The zip reader reports a corrupt entry as an I/O error too, so only a failure
-/// the operating system raised counts as an unreadable file.
+/// the operating system raised counts as an unreadable file. `InvalidInput` is the
+/// exception: it is what seeking to an impossible offset from the archive gives.
 fn apk_error(path: &Path, error: ZipError) -> anyhow::Error {
     match error {
-        ZipError::Io(source) if source.raw_os_error().is_some() => InputUnreadable {
-            role: "apk",
-            path: path.to_path_buf(),
-            source,
+        ZipError::Io(source)
+            if source.raw_os_error().is_some() && source.kind() != ErrorKind::InvalidInput =>
+        {
+            InputUnreadable {
+                role: "apk",
+                path: path.to_path_buf(),
+                source,
+            }
+            .into()
         }
-        .into(),
         other => InputUnusable::new(
             path.display(),
             InputProblem::Malformed {
@@ -663,7 +668,7 @@ mod tests {
     use super::{
         compressed_pointers_from_features, hex_lower, list_apk_entries,
         load_snapshot_bundle_from_apk_session, parse_build_id_note, parse_snapshot_header,
-        read_apk_entry, read_symbol_span, ApkSession, InputProblem,
+        read_apk_entry, read_symbol_span, ApkSession, InputProblem, InputUnusable,
     };
     use goblin::elf::Elf;
     use sha2::{Digest, Sha256};
@@ -794,6 +799,43 @@ mod tests {
                 .read_entry("AndroidManifest.xml")
                 .expect("read manifest"),
             b"<manifest />"
+        );
+    }
+
+    /// The offset does not fit in the signed one `lseek` takes, so the operating
+    /// system is what refuses it, not the zip reader.
+    #[test]
+    fn an_apk_entry_at_an_impossible_offset_is_malformed() {
+        let mut bytes = std::fs::read(build_test_apk()).expect("read apk");
+        let find = |bytes: &[u8], magic: &[u8]| {
+            bytes
+                .windows(magic.len())
+                .position(|window| window == magic)
+                .expect("zip record")
+        };
+        let entry = find(&bytes, b"PK\x01\x02");
+        let mut zip64_extra = vec![1, 0, 8, 0];
+        zip64_extra.extend_from_slice(&(1u64 << 63).to_le_bytes());
+        bytes[entry + 30] += zip64_extra.len() as u8;
+        bytes[entry + 42..entry + 46].fill(0xff);
+        let extra_at = entry + 46 + "classes.dex".len();
+        bytes.splice(extra_at..extra_at, zip64_extra.iter().copied());
+        let end = find(&bytes, b"PK\x05\x06");
+        bytes[end + 12] += zip64_extra.len() as u8;
+
+        let dir = tempdir().expect("tempdir");
+        let apk = dir.path().join("offset.apk");
+        std::fs::write(&apk, bytes).expect("write apk");
+        let error = ApkSession::open(&apk).err().expect("corrupt apk");
+        assert!(
+            matches!(
+                error.downcast_ref::<InputUnusable>(),
+                Some(InputUnusable {
+                    problem: InputProblem::Malformed { .. },
+                    ..
+                })
+            ),
+            "{error:?}"
         );
     }
 
