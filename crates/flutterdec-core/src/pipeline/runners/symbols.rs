@@ -668,7 +668,11 @@ fn flutter_library_segment(uri: &str) -> Option<String> {
         .unwrap_or("")
         .trim_end_matches(".dart");
     let seg = sanitize_symbol_token_stream(seg);
-    if seg.is_empty() { None } else { Some(seg) }
+    if seg.is_empty() {
+        None
+    } else {
+        Some(seg)
+    }
 }
 
 fn package_library_segment(uri: &str) -> Option<String> {

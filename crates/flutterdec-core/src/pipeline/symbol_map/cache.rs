@@ -35,8 +35,12 @@ fn load_local_symbol_cache_manifest(local_cache_root: &Path) -> Result<LocalSymb
     if !manifest_path.exists() {
         return Ok(LocalSymbolCacheManifest::default());
     }
-    let bytes = fs::read(&manifest_path)
-        .with_context(|| format!("read local symbol cache manifest {}", manifest_path.display()))?;
+    let bytes = fs::read(&manifest_path).with_context(|| {
+        format!(
+            "read local symbol cache manifest {}",
+            manifest_path.display()
+        )
+    })?;
     let manifest = serde_json::from_slice(&bytes).with_context(|| {
         format!(
             "parse local symbol cache manifest JSON {}",
@@ -50,11 +54,19 @@ fn write_local_symbol_cache_manifest(
     local_cache_root: &Path,
     manifest: &LocalSymbolCacheManifest,
 ) -> Result<PathBuf> {
-    fs::create_dir_all(local_cache_root)
-        .with_context(|| format!("create local symbol cache dir {}", local_cache_root.display()))?;
+    fs::create_dir_all(local_cache_root).with_context(|| {
+        format!(
+            "create local symbol cache dir {}",
+            local_cache_root.display()
+        )
+    })?;
     let manifest_path = local_cache_root.join("manifest.json");
-    fs::write(&manifest_path, serde_json::to_vec_pretty(manifest)?)
-        .with_context(|| format!("write local symbol cache manifest {}", manifest_path.display()))?;
+    fs::write(&manifest_path, serde_json::to_vec_pretty(manifest)?).with_context(|| {
+        format!(
+            "write local symbol cache manifest {}",
+            manifest_path.display()
+        )
+    })?;
     Ok(manifest_path)
 }
 
@@ -77,7 +89,8 @@ fn update_local_symbol_cache_entry(
         if candidate.arch != entry.arch {
             return false;
         }
-        if let (Some(want), Some(have)) = (build_id_lower.as_deref(), candidate.build_id.as_deref()) {
+        if let (Some(want), Some(have)) = (build_id_lower.as_deref(), candidate.build_id.as_deref())
+        {
             return have.eq_ignore_ascii_case(want);
         }
         false

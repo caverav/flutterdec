@@ -73,7 +73,8 @@ pub(super) fn pinned_value(reg: &str) -> Option<&'static str> {
 pub(super) fn pinned_state() -> LiftState {
     let mut s = LiftState::default();
     for (reg, value) in PINNED_REGISTERS {
-        s.reg_values.insert((*reg).to_string(), (*value).to_string());
+        s.reg_values
+            .insert((*reg).to_string(), (*value).to_string());
     }
     s
 }

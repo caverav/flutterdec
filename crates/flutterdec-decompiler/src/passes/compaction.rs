@@ -51,8 +51,7 @@ impl<'a> FuncEmitter<'a> {
                             // loop, so only the trailing top-level one goes with the
                             // loop being removed: any other one would end up outside
                             // the construct it targets, and the wrapper stays.
-                            let top_level =
-                                Self::top_level_statement_lines(&self.lines, i + 1, j);
+                            let top_level = Self::top_level_statement_lines(&self.lines, i + 1, j);
                             let trailing_break = top_level
                                 .last()
                                 .copied()
@@ -61,8 +60,7 @@ impl<'a> FuncEmitter<'a> {
                                 .iter()
                                 .any(|&idx| Some(idx) != trailing_break);
                             if !stray_break {
-                                for (idx, line) in
-                                    self.lines.iter().enumerate().take(j).skip(i + 1)
+                                for (idx, line) in self.lines.iter().enumerate().take(j).skip(i + 1)
                                 {
                                     if Some(idx) == trailing_break {
                                         continue;
@@ -83,8 +81,7 @@ impl<'a> FuncEmitter<'a> {
                             out.push(format!("{}bool {} = true;", " ".repeat(indent), retry_var));
                             out.push(format!("{}while ({}) {{", " ".repeat(indent), retry_var));
 
-                            for (idx, line) in self.lines.iter().enumerate().take(j).skip(i + 1)
-                            {
+                            for (idx, line) in self.lines.iter().enumerate().take(j).skip(i + 1) {
                                 if Some(idx) == last_non_empty && line.trim() == "break;" {
                                     continue;
                                 }
@@ -408,7 +405,8 @@ impl<'a> FuncEmitter<'a> {
                                     for line in self.lines.iter().take(then_end + 1).skip(i) {
                                         out.push(line.clone());
                                     }
-                                    for line in self.lines.iter().take(else_end).skip(else_start + 1)
+                                    for line in
+                                        self.lines.iter().take(else_end).skip(else_start + 1)
                                     {
                                         out.push(Self::dedent_once(line));
                                     }

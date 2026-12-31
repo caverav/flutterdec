@@ -18,7 +18,13 @@ fn pool_comment_literal(value: &str) -> String {
         .trim()
         .chars()
         .take(160)
-        .map(|c| if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c })
+        .map(|c| {
+            if matches!(c, '\n' | '\r' | '\t') {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect();
     flutterdec_decompiler::escape_pool_string_text(&line)
 }
@@ -112,15 +118,13 @@ fn build_ghidra_symbol_script(
     out.push_str("SYMBOLS = [\n");
     for (va, name) in &entries {
         let literal = serde_json::to_string(name).context("encode ghidra symbol literal")?;
-        writeln!(&mut out, "    (0x{va:x}, {literal}),")
-            .context("write ghidra symbol entry")?;
+        writeln!(&mut out, "    (0x{va:x}, {literal}),").context("write ghidra symbol entry")?;
     }
     out.push_str("]\n");
     out.push_str("POOL_COMMENTS = [\n");
     for (va, comment) in pool_comments {
         let literal = serde_json::to_string(comment).context("encode ghidra comment literal")?;
-        writeln!(&mut out, "    (0x{va:x}, {literal}),")
-            .context("write ghidra comment entry")?;
+        writeln!(&mut out, "    (0x{va:x}, {literal}),").context("write ghidra comment entry")?;
     }
     out.push_str("]\n\n");
     out.push_str("for va, raw_name in SYMBOLS:\n");
