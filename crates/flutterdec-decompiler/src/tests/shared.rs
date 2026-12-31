@@ -18,11 +18,7 @@ fn golden_path(name: &str) -> PathBuf {
 
 fn assert_golden(name: &str, actual: &str) {
     let path = golden_path(name);
-    if std::env::var("FLUTTERDEC_UPDATE_GOLDEN")
-        .ok()
-        .as_deref()
-        == Some("1")
-    {
+    if std::env::var("FLUTTERDEC_UPDATE_GOLDEN").ok().as_deref() == Some("1") {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).expect("failed to create golden directory");
         }
@@ -30,12 +26,8 @@ fn assert_golden(name: &str, actual: &str) {
             .expect("failed to update golden snapshot");
     }
 
-    let expected = fs::read_to_string(&path).unwrap_or_else(|e| {
-        panic!(
-            "missing golden snapshot at {} ({e})",
-            path.display()
-        )
-    });
+    let expected = fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("missing golden snapshot at {} ({e})", path.display()));
     assert_eq!(
         actual.trim_end(),
         expected.trim_end(),

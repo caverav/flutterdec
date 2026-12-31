@@ -51,10 +51,20 @@ fn a_popped_register_reads_as_what_was_pushed() {
 #[test]
 fn a_pop_that_does_not_undo_the_push_is_a_write() {
     for slow in [
-        ["stp x1, x3, [x15, #-0x10]!", "bl 0x9000", "ldp x3, x1, [x15], #0x10"].as_slice(),
+        [
+            "stp x1, x3, [x15, #-0x10]!",
+            "bl 0x9000",
+            "ldp x3, x1, [x15], #0x10",
+        ]
+        .as_slice(),
         &["str x1, [x15, #-0x10]!", "bl 0x9000", "ldr x1, [x15], #8"],
         &["str w1, [x15, #-8]!", "bl 0x9000", "ldr w1, [x15], #8"],
-        &["str x1, [x15, #-8]!", "bl 0x9000", "str x0, [x15]", "ldr x1, [x15], #8"],
+        &[
+            "str x1, [x15, #-8]!",
+            "bl 0x9000",
+            "str x0, [x15]",
+            "ldr x1, [x15], #8",
+        ],
         &["str x1, [x15, #-8]!", "bl 0x9000", "add x15, x15, #8"],
     ] {
         let out = returned_past_a_slow_path(slow);
@@ -149,7 +159,10 @@ fn a_write_barrier_changes_no_register() {
             |code: &str| emit_pseudocode(&assembled(0x1000, code), &HashMap::new()).source;
 
         let done = 0x1020 + 4 * guarded.split("; ").count();
-        let out = printed(&format!("mov x0, x2; cbz x3, #{done:#x}; {}; ret", store(done)));
+        let out = printed(&format!(
+            "mov x0, x2; cbz x3, #{done:#x}; {}; ret",
+            store(done)
+        ));
         assert_eq!(out.matches("return slot1;").count(), 1, "{out}");
 
         let done = done + 4;

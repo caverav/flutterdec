@@ -6,17 +6,19 @@ fn direct_branches(
     code: &[u8],
     base_va: u64,
 ) -> impl Iterator<Item = (u64, &'static str, u64)> + '_ {
-    code.chunks_exact(4).zip(0u64..).filter_map(move |(word, idx)| {
-        let word = u32::from_le_bytes(word.try_into().ok()?);
-        let mnemonic = match word >> 26 {
-            0b10_0101 => "bl",
-            0b00_0101 => "b",
-            _ => return None,
-        };
-        let va = base_va.wrapping_add(idx * 4);
-        let offset = i64::from((word << 6) as i32 >> 4);
-        Some((va, mnemonic, va.wrapping_add_signed(offset)))
-    })
+    code.chunks_exact(4)
+        .zip(0u64..)
+        .filter_map(move |(word, idx)| {
+            let word = u32::from_le_bytes(word.try_into().ok()?);
+            let mnemonic = match word >> 26 {
+                0b10_0101 => "bl",
+                0b00_0101 => "b",
+                _ => return None,
+            };
+            let va = base_va.wrapping_add(idx * 4);
+            let offset = i64::from((word << 6) as i32 >> 4);
+            Some((va, mnemonic, va.wrapping_add_signed(offset)))
+        })
 }
 
 fn resolve_target(
@@ -55,7 +57,9 @@ fn resolve_target(
 
 fn write_callsites_tsv(path: &Path, callsites: &[CallSite]) -> Result<()> {
     let mut out = String::new();
-    out.push_str("call_va\tsection\tmnemonic\ttarget_va\tmatch\tsymbol\tsymbol_va\tsymbol_offset\n");
+    out.push_str(
+        "call_va\tsection\tmnemonic\ttarget_va\tmatch\tsymbol\tsymbol_va\tsymbol_offset\n",
+    );
 
     for c in callsites {
         let symbol = c.symbol_name.as_deref().unwrap_or("-");

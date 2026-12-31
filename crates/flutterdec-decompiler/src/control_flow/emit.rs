@@ -101,7 +101,10 @@ impl<'a> FuncEmitter<'a> {
             }
         }
 
-        if let Some(inner) = cur.strip_prefix("classId(").and_then(|s| s.strip_suffix(')')) {
+        if let Some(inner) = cur
+            .strip_prefix("classId(")
+            .and_then(|s| s.strip_suffix(')'))
+        {
             if let Some(sel) = self.selector_hint_from_expr(inner) {
                 return Some(sel);
             }
@@ -138,8 +141,12 @@ impl<'a> FuncEmitter<'a> {
             return expr.to_string();
         }
         let direct = [trimmed.to_string()];
-        if infer_selector_name_from_context(&direct, &self.pool_value_hints, &self.pool_semantic_hints)
-            .is_some()
+        if infer_selector_name_from_context(
+            &direct,
+            &self.pool_value_hints,
+            &self.pool_semantic_hints,
+        )
+        .is_some()
         {
             return trimmed.to_string();
         }
@@ -187,7 +194,9 @@ impl<'a> FuncEmitter<'a> {
             return expr.to_string();
         };
         let Some(value) = self.pool_value_hints.get(&idx) else {
-            return self.pool_annotated_ref(idx).unwrap_or_else(|| expr.to_string());
+            return self
+                .pool_annotated_ref(idx)
+                .unwrap_or_else(|| expr.to_string());
         };
         let escaped = escape_pool_string_text(value);
         format!("\"{}\" /* pool[{}] */", escaped, idx)
@@ -328,10 +337,7 @@ impl<'a> FuncEmitter<'a> {
 
         let simple = t.chars().all(|c| {
             c.is_ascii_alphanumeric()
-                || matches!(
-                    c,
-                    '_' | '.' | '[' | ']' | '-' | '+' | '*' | '/' | '$' | '#'
-                )
+                || matches!(c, '_' | '.' | '[' | ']' | '-' | '+' | '*' | '/' | '$' | '#')
         });
         if simple {
             Some(t.to_string())
@@ -340,7 +346,10 @@ impl<'a> FuncEmitter<'a> {
         }
     }
 
-    pub(super) fn resolve_indirect_target_symbol_call_name(&self, target_expr: &str) -> Option<(String, u64)> {
+    pub(super) fn resolve_indirect_target_symbol_call_name(
+        &self,
+        target_expr: &str,
+    ) -> Option<(String, u64)> {
         for idx in Self::extract_pool_indices(target_expr) {
             let Some(hint) = self.pool_semantic_hints.get(&idx) else {
                 continue;
@@ -381,8 +390,7 @@ impl<'a> FuncEmitter<'a> {
             return;
         };
         let named_target = named_indirect_target(&target);
-        let is_entry_point =
-            is_field_access(&value) || self.state.saved_fields.contains(&value);
+        let is_entry_point = is_field_access(&value) || self.state.saved_fields.contains(&value);
         // The register's name when the expression is too long to print.
         let shown = match Self::capped_expr(&value) {
             Some(value) => self.display_indirect_target_value(value),
@@ -405,7 +413,9 @@ impl<'a> FuncEmitter<'a> {
 
         let tname = format!("t{}", self.call_index);
         let ends_path = block.succs.is_empty()
-            && block.instrs[at + 1..].iter().all(|next| next.op == IROp::Trap);
+            && block.instrs[at + 1..]
+                .iter()
+                .all(|next| next.op == IROp::Trap);
         let binding = if ends_path {
             String::new()
         } else {
@@ -507,11 +517,7 @@ impl<'a> FuncEmitter<'a> {
                     indent,
                     &format!(
                         "{binding}{}({}); // dispatch table, selector_offset: {}{}{}",
-                        callee,
-                        dispatch_args,
-                        dispatch.selector_offset,
-                        arity,
-                        receiver_note
+                        callee, dispatch_args, dispatch.selector_offset, arity, receiver_note
                     ),
                 );
                 self.clobber_call_registers();
@@ -547,7 +553,9 @@ impl<'a> FuncEmitter<'a> {
                 self.emit_runtime_stub_call(stub_va, &tname, indent);
                 return;
             }
-            if let Some(rewritten_name) = readable_call_name_from_intent(&named_target, intent.as_deref()) {
+            if let Some(rewritten_name) =
+                readable_call_name_from_intent(&named_target, intent.as_deref())
+            {
                 self.semantic_indirect_calls += 1;
                 let mut comments = Vec::new();
                 if let Some(v) = intent {
@@ -629,10 +637,7 @@ impl<'a> FuncEmitter<'a> {
                     } else {
                         self.push_line(
                             indent,
-                            &format!(
-                                "{binding}{}({});{}",
-                                named_target, args, suffix
-                            ),
+                            &format!("{binding}{}({});{}", named_target, args, suffix),
                         );
                     }
                 } else if named_target == "cachedTarget"
@@ -646,10 +651,7 @@ impl<'a> FuncEmitter<'a> {
                     };
                     self.push_line(
                         indent,
-                        &format!(
-                            "{binding}{}({});{}",
-                            named_target, args, suffix
-                        ),
+                        &format!("{binding}{}({});{}", named_target, args, suffix),
                     );
                 } else {
                     let target_suffix = if comments.is_empty() {
@@ -731,12 +733,7 @@ impl<'a> FuncEmitter<'a> {
             };
             self.push_line(
                 indent,
-                &format!(
-                    "{binding}{}({});{}",
-                    emitted_call_name,
-                    args,
-                    suffix
-                ),
+                &format!("{binding}{}({});{}", emitted_call_name, args, suffix),
             );
         }
         self.clobber_call_registers();
@@ -785,7 +782,9 @@ impl<'a> FuncEmitter<'a> {
         match at {
             Argument::Register(reg) => self.lookup_reg(reg),
             Argument::Slot(slot) => self.state.outgoing.get(&slot).cloned().unwrap_or_else(|| {
-                let sp = self.capped_reg_value("x15").unwrap_or_else(|| "x15".to_string());
+                let sp = self
+                    .capped_reg_value("x15")
+                    .unwrap_or_else(|| "x15".to_string());
                 Self::clean_expr(Self::field_expr(&sp, slot))
             }),
         }

@@ -180,8 +180,8 @@ impl<'a> FuncEmitter<'a> {
             self.start_merge_round();
             let body_start = self.lines.len();
             self.assign_merge_variables(FUNCTION_ENTRY, 0, 1);
-            let complete = self.render_sequence(0, None, 1, 0)
-                && self.structured_emitted.len() == reachable;
+            let complete =
+                self.render_sequence(0, None, 1, 0) && self.structured_emitted.len() == reachable;
             if complete && self.settle_merge_variables(body_start) {
                 return true;
             }
@@ -371,7 +371,8 @@ impl<'a> FuncEmitter<'a> {
                     let arms: Vec<usize> = [taken, not_taken].into_iter().flatten().collect();
                     let arms_return = join.is_some_and(|join| {
                         self.only_returns(join)
-                            && self.registers_written_between(&arms, Some(join))
+                            && self
+                                .registers_written_between(&arms, Some(join))
                                 .contains(self.result_register)
                     });
                     if arms_return {
@@ -503,7 +504,11 @@ impl<'a> FuncEmitter<'a> {
     /// Emit a natural loop as `while (true) { ... }`. Returns where control
     /// continues afterwards, or `None` if the body could not be structured.
     fn render_loop(&mut self, header: usize, indent: usize, depth: usize) -> Option<Option<usize>> {
-        let loop_follow = self.regions.as_ref().expect("regions").loop_follow_of(header);
+        let loop_follow = self
+            .regions
+            .as_ref()
+            .expect("regions")
+            .loop_follow_of(header);
         self.push_line(indent, "while (true) {");
         self.loop_stack.push((header, loop_follow));
         // The header is re-entered by the back edge, so only bindings the loop
@@ -576,7 +581,9 @@ impl<'a> FuncEmitter<'a> {
                 }
                 IROp::Branch => {
                     let taken = self.branch_target_block(&ins.target);
-                    if let Some(next) = taken.filter(|t| self.va_to_id.get(&(ins.va + 4)) == Some(t)) {
+                    if let Some(next) =
+                        taken.filter(|t| self.va_to_id.get(&(ins.va + 4)) == Some(t))
+                    {
                         return Flow::Goto(next);
                     }
                     let (mnemonic, ops) = split_instruction(&ins.src);
@@ -634,7 +641,10 @@ impl<'a> FuncEmitter<'a> {
 
     /// Whether a block takes the frame down and returns, and does nothing else.
     fn only_returns(&self, id: usize) -> bool {
-        let Some((last, rest)) = self.block_by_id.get(&id).and_then(|b| b.instrs.split_last())
+        let Some((last, rest)) = self
+            .block_by_id
+            .get(&id)
+            .and_then(|b| b.instrs.split_last())
         else {
             return false;
         };
@@ -643,7 +653,9 @@ impl<'a> FuncEmitter<'a> {
                 let written = Self::instruction_writes(ins);
                 ins.op == IROp::Other
                     && !written.is_empty()
-                    && written.iter().all(|reg| matches!(reg.as_str(), "x15" | "x29" | "x30"))
+                    && written
+                        .iter()
+                        .all(|reg| matches!(reg.as_str(), "x15" | "x29" | "x30"))
             })
     }
 
@@ -679,10 +691,7 @@ impl<'a> FuncEmitter<'a> {
         let enclosing_loop = self.loop_stack.last().map(|(header, _)| *header);
         let mut stack = vec![id];
         while let Some(block) = stack.pop() {
-            if Some(block) == follow
-                || Some(block) == enclosing_loop
-                || !seen.insert(block)
-            {
+            if Some(block) == follow || Some(block) == enclosing_loop || !seen.insert(block) {
                 continue;
             }
             if regions.is_loop_header(block) || seen.len() > MAX_REPEATED_BLOCKS {
@@ -817,7 +826,11 @@ impl<'a> FuncEmitter<'a> {
     ///
     /// A binding survives a merge only if no path into it redefines the
     /// register, which is exactly this set's complement.
-    pub(crate) fn registers_written_between(&self, roots: &[usize], stop: Option<usize>) -> HashSet<String> {
+    pub(crate) fn registers_written_between(
+        &self,
+        roots: &[usize],
+        stop: Option<usize>,
+    ) -> HashSet<String> {
         // The same rule `emit_flat` applies, so the two cannot disagree:
         // `block_writes` counts a call's clobbers, which the lifter drops, as a
         // write.
@@ -890,30 +903,36 @@ impl<'a> FuncEmitter<'a> {
             return true;
         }
         let order = self.loop_blocks_after_their_entries(header, regions);
-        let position: HashMap<usize, usize> =
-            order.iter().enumerate().map(|(index, block)| (*block, index)).collect();
+        let position: HashMap<usize, usize> = order
+            .iter()
+            .enumerate()
+            .map(|(index, block)| (*block, index))
+            .collect();
         let returns = |frame: Option<i64>| {
             let offsets = self.loop_stack_pointer_offsets(header, &order, regions, frame);
             // A block with no successor constrains nothing: it returns, or it
             // ends at a `brk` or at a call that does not return.
             order.iter().enumerate().all(|(index, block)| {
                 let exit = offsets[block].1;
-                regions.successors(*block).iter().all(|next| match position.get(next) {
-                    // Out of the loop: the follow is given the entry address.
-                    None => exit.pointer == Some(0),
-                    // A back edge, to this header or to an inner loop's: its
-                    // target's entry came from forward edges alone, so the edge
-                    // must bring x15 back to them, and x29 too where one is
-                    // known.
-                    Some(&target) if target <= index => {
-                        let entry = offsets[next].0;
-                        exit.pointer.is_some()
-                            && exit.pointer == entry.pointer
-                            && (entry.frame.is_none() || exit.frame == entry.frame)
-                    }
-                    // A forward edge, already part of its target's agreement.
-                    Some(_) => true,
-                })
+                regions
+                    .successors(*block)
+                    .iter()
+                    .all(|next| match position.get(next) {
+                        // Out of the loop: the follow is given the entry address.
+                        None => exit.pointer == Some(0),
+                        // A back edge, to this header or to an inner loop's: its
+                        // target's entry came from forward edges alone, so the edge
+                        // must bring x15 back to them, and x29 too where one is
+                        // known.
+                        Some(&target) if target <= index => {
+                            let entry = offsets[next].0;
+                            exit.pointer.is_some()
+                                && exit.pointer == entry.pointer
+                                && (entry.frame.is_none() || exit.frame == entry.frame)
+                        }
+                        // A forward edge, already part of its target's agreement.
+                        Some(_) => true,
+                    })
             })
         };
         // A frame offset read at the entry that the back edges do not restore
@@ -991,7 +1010,10 @@ impl<'a> FuncEmitter<'a> {
     fn agreed_offset(offsets: impl Iterator<Item = Option<i64>>) -> Option<i64> {
         let offsets: Vec<Option<i64>> = offsets.collect();
         let first = (*offsets.first()?)?;
-        offsets.iter().all(|offset| *offset == Some(first)).then_some(first)
+        offsets
+            .iter()
+            .all(|offset| *offset == Some(first))
+            .then_some(first)
     }
 
     /// The x15 and x29 offsets at the end of `block`, given the offsets at its
@@ -1051,9 +1073,12 @@ impl<'a> FuncEmitter<'a> {
             return offsets.followed(&ops[1]);
         }
         if matches!(mnemonic, "add" | "sub") && ops.len() == 3 && ops[0] == reg {
-            if let (Some(base), Some(immediate)) = (offsets.followed(&ops[1]), parse_int(&ops[2]))
-            {
-                let immediate = if mnemonic == "sub" { -immediate } else { immediate };
+            if let (Some(base), Some(immediate)) = (offsets.followed(&ops[1]), parse_int(&ops[2])) {
+                let immediate = if mnemonic == "sub" {
+                    -immediate
+                } else {
+                    immediate
+                };
                 return base.checked_add(immediate);
             }
         }
@@ -1112,7 +1137,10 @@ impl<'a> FuncEmitter<'a> {
         // One that left x15 unbound is an unknown address and cannot agree with
         // anything.
         let agreed = first.filter(|sp| {
-            ends.all(|end| end.as_deref().is_some_and(|end| same_stack_address(end, sp)))
+            ends.all(|end| {
+                end.as_deref()
+                    .is_some_and(|end| same_stack_address(end, sp))
+            })
         });
         match agreed {
             Some(sp) => {

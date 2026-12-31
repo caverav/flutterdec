@@ -25,7 +25,11 @@ pub(super) fn fmt_double(v: f64) -> String {
     if v.is_nan() {
         "double.nan".to_string()
     } else if v.is_infinite() {
-        let name = if v > 0.0 { "infinity" } else { "negativeInfinity" };
+        let name = if v > 0.0 {
+            "infinity"
+        } else {
+            "negativeInfinity"
+        };
         format!("double.{name}")
     } else {
         format!("{v:?}")
