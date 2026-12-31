@@ -90,6 +90,10 @@ pub fn decide_cluster(kind: ClassKind) -> Result<Box<dyn Cluster>, &'static str>
         ClassKind::SubtypeTestCache => Ok(Box::new(SubtypeTestCacheCluster::default())),
         ClassKind::LoadingUnit => Ok(Box::new(LoadingUnitCluster::default())),
         ClassKind::LanguageError => Ok(Box::new(LanguageErrorCluster::default())),
+        ClassKind::ApiError => Ok(Box::new(ApiErrorCluster::default())),
+        ClassKind::UnwindError => Ok(Box::new(UnwindErrorCluster::default())),
+        ClassKind::LocalVarDescriptors => Ok(Box::new(LocalVarDescriptorsCluster::default())),
+        ClassKind::LocalVarDescriptor => Ok(Box::new(LocalVarDescriptorCluster::default())),
         ClassKind::UnhandledException => Ok(Box::new(UnhandledExceptionCluster::default())),
         ClassKind::LibraryPrefix => Ok(Box::new(LibraryPrefixCluster::default())),
         ClassKind::Type => Ok(Box::new(TypeCluster::default())),
@@ -618,13 +622,15 @@ DECLARE_FIXED_LENGTH_CLUSTER!(MegamorphicCache, MegamorphicCacheCluster);
 DECLARE_FIXED_LENGTH_CLUSTER!(SubtypeTestCache, SubtypeTestCacheCluster);
 DECLARE_FIXED_LENGTH_CLUSTER!(LoadingUnit, LoadingUnitCluster);
 DECLARE_FIXED_LENGTH_CLUSTER!(LanguageError, LanguageErrorCluster);
+DECLARE_FIXED_LENGTH_CLUSTER!(ApiError, ApiErrorCluster);
+DECLARE_FIXED_LENGTH_CLUSTER!(UnwindError, UnwindErrorCluster);
+DECLARE_FIXED_LENGTH_CLUSTER!(LocalVarDescriptor, LocalVarDescriptorCluster);
 DECLARE_FIXED_LENGTH_CLUSTER!(UnhandledException, UnhandledExceptionCluster);
 DECLARE_FIXED_LENGTH_CLUSTER!(LibraryPrefix, LibraryPrefixCluster);
 DECLARE_FIXED_LENGTH_CLUSTER!(Type, TypeCluster);
 DECLARE_FIXED_LENGTH_CLUSTER!(FunctionType, FunctionTypeCluster);
 DECLARE_FIXED_LENGTH_CLUSTER!(RecordType, RecordTypeCluster);
 DECLARE_FIXED_LENGTH_CLUSTER!(TypeParameter, TypeParameterCluster);
-DECLARE_FIXED_LENGTH_CLUSTER!(Closure, ClosureCluster);
 DECLARE_FIXED_LENGTH_CLUSTER!(Double, DoubleCluster);
 DECLARE_FIXED_LENGTH_CLUSTER!(Int32x4, Int32x4Cluster);
 DECLARE_FIXED_LENGTH_CLUSTER!(GrowableObjectArray, GrowableObjectArrayCluster);
@@ -834,6 +840,11 @@ pub struct CodeCluster {
 
     pub(crate) first_ref_id: u32,
 
+    /// The LazyCompile and UnknownDartCode stubs. Only a unified snapshot names them
+    /// here; the split layout keeps them in the VM snapshot.
+    pub(crate) lazy_compile_ref: u32,
+    pub(crate) unknown_dart_code_ref: u32,
+
     #[allow(clippy::vec_box)]
     objs: Vec<Box<Code>>,
 }
@@ -877,6 +888,11 @@ IMPLEMENT_CUSTOM_PROFILED_CLUSTER!(
         // this is the ARM-64-specific offsets, in the future we must add the other architecture's offsets if we want to support them
         // const MONOMORPHIC_ENTRY_OFFSET: usize = 8;
         // const POLYMORPHIC_ENTRY_OFFSET: usize = 24;
+
+        if cluster.scope == SnapshotScope::Unified {
+            cluster.lazy_compile_ref = stream.read_ref_id()?;
+            cluster.unknown_dart_code_ref = stream.read_ref_id()?;
+        }
 
         for idx in 0..cluster.non_deferred_obj_count
         // normal code objects
@@ -1360,12 +1376,16 @@ IMPLEMENT_PROFILED_CLUSTER!(TypedData, TypedDataCluster, false);
 
 DECLARE_VARIABLE_LENGTH_CLUSTER!(Class, ClassCluster);
 IMPLEMENT_CUSTOM_PROFILED_CLUSTER!(
-    // no recipe for ClassCluster read_alloc, seemingly stable across snapshot versions
+    // Dart 3.13 dropped the predefined classes that the alloc section used to list first.
     Class,
     CLASS,
     ClassCluster,
     |cluster, stream, _profile, _recipe| {
-        let predefined_count = stream.read_unsigned()?;
+        let predefined_count = if cluster.scope == SnapshotScope::Unified {
+            0
+        } else {
+            stream.read_unsigned()?
+        };
         for _ in 0..predefined_count {
             cluster.objs.push(Box::new(Class {
                 id: stream.read()? as i32,
@@ -1406,6 +1426,12 @@ IMPLEMENT_PROFILED_CLUSTER!(TypeArguments, TypeArgumentsCluster, false);
 
 DECLARE_VARIABLE_LENGTH_CLUSTER!(ExceptionHandlers, ExceptionHandlersCluster);
 IMPLEMENT_PROFILED_CLUSTER!(ExceptionHandlers, ExceptionHandlersCluster, false);
+
+DECLARE_VARIABLE_LENGTH_CLUSTER!(Closure, ClosureCluster);
+IMPLEMENT_PROFILED_CLUSTER!(Closure, ClosureCluster, false);
+
+DECLARE_VARIABLE_LENGTH_CLUSTER!(LocalVarDescriptors, LocalVarDescriptorsCluster);
+IMPLEMENT_PROFILED_CLUSTER!(LocalVarDescriptors, LocalVarDescriptorsCluster, false);
 
 DECLARE_VARIABLE_LENGTH_CLUSTER!(Context, ContextCluster);
 IMPLEMENT_PROFILED_CLUSTER!(Context, ContextCluster, false);
@@ -1475,7 +1501,7 @@ IMPLEMENT_CUSTOM_PROFILED_CLUSTER!(
         }
         if cluster.is_canonical
             && _recipe.canonical_set_layout
-            && cluster.scope == SnapshotScope::Isolate
+            && cluster.scope != SnapshotScope::Vm
         {
             read_canonical_set_layout(cluster.obj_count, stream)?;
         }
@@ -1566,9 +1592,9 @@ mod tests {
         bytes
     }
 
-    fn dart_3_5_profile() -> DataProfile {
+    fn profile_for(snapshot_hash: &str) -> DataProfile {
         crate::profile_reader::select_data_profile(
-            "80a49c7111088100a233b2ae788e1f48",
+            snapshot_hash,
             &[
                 "product".into(),
                 "arm64".into(),
@@ -1576,6 +1602,30 @@ mod tests {
             ],
         )
         .unwrap()
+    }
+
+    fn dart_3_5_profile() -> DataProfile {
+        profile_for("80a49c7111088100a233b2ae788e1f48")
+    }
+
+    fn dart_3_13_profile() -> DataProfile {
+        profile_for("0451907c2eaa8467e848c0067bfe8ed4")
+    }
+
+    fn dart_3_14_profile() -> DataProfile {
+        profile_for("6b959e9909a17b8e29b0663a6d99e646")
+    }
+
+    /// Reads `bytes` as a cluster of the unified snapshot and checks that the alloc
+    /// and fill sections end exactly where they do.
+    fn read_unified<C: Cluster + Default>(profile: &DataProfile, bytes: &[u8]) -> C {
+        let mut cluster = C::default();
+        cluster.set_snapshot_scope(SnapshotScope::Unified);
+        let mut stream = Stream::new(bytes);
+        cluster.read_alloc(&mut 7, &mut stream, profile).unwrap();
+        cluster.read_fill(&mut stream, profile).unwrap();
+        assert_eq!(stream.get_current_pos(), bytes.len());
+        cluster
     }
 
     fn canonical_string_alloc_bytes(with_canonical_set_layout: bool) -> Vec<u8> {
@@ -1682,7 +1732,7 @@ mod tests {
     }
 
     #[test]
-    fn dart_3_5_profile_recipes_are_accepted_by_every_supported_cluster_kind() {
+    fn dart_3_5_profile_has_the_counts_of_its_sdk() {
         let profile = dart_3_5_profile();
         assert_eq!(profile.num_predefined_cids, 174);
         assert_eq!(profile.cid_map.len(), 174);
@@ -1696,13 +1746,36 @@ mod tests {
                 .len(),
             229
         );
+    }
 
+    #[test]
+    fn profile_recipes_are_accepted_by_every_supported_cluster_kind() {
+        accepts_every_supported_cluster_kind(&dart_3_5_profile(), SnapshotScope::Isolate);
+        accepts_every_supported_cluster_kind(&data_profile(), SnapshotScope::Isolate);
+        accepts_every_supported_cluster_kind(&dart_3_13_profile(), SnapshotScope::Unified);
+        accepts_every_supported_cluster_kind(&dart_3_14_profile(), SnapshotScope::Unified);
+    }
+
+    fn accepts_every_supported_cluster_kind(profile: &DataProfile, scope: SnapshotScope) {
+        let unified = scope == SnapshotScope::Unified;
         for (&cid, &kind) in &profile.cid_map {
+            // The serializer writes these only since Dart 3.13.
+            if !unified
+                && matches!(
+                    kind,
+                    ClassKind::ApiError | ClassKind::UnwindError | ClassKind::LocalVarDescriptors
+                )
+            {
+                continue;
+            }
             let Ok(mut cluster) = decide_cluster(kind) else {
                 continue;
             };
             cluster.set_metadata(0, cid, false, false);
+            cluster.set_snapshot_scope(scope);
             let mut bytes = match kind {
+                ClassKind::Class if unified => vec![0x80],
+                ClassKind::Code if unified => vec![0x80, 0x80, 0x81, 0x81],
                 ClassKind::Class | ClassKind::Code => vec![0x80, 0x80],
                 ClassKind::Instance
                 | ClassKind::FfiInt8
@@ -1725,15 +1798,91 @@ mod tests {
             let mut stream = Stream::new(&bytes);
             let mut next_ref = 9;
             cluster
-                .read_alloc(&mut next_ref, &mut stream, &profile)
+                .read_alloc(&mut next_ref, &mut stream, profile)
                 .unwrap_or_else(|error| panic!("{kind:?} allocation failed: {error:#}"));
             cluster
-                .read_fill(&mut stream, &profile)
+                .read_fill(&mut stream, profile)
                 .unwrap_or_else(|error| panic!("{kind:?} fill failed: {error:#}"));
             assert_eq!(next_ref, 9, "{kind:?}");
             assert_eq!(stream.get_current_pos(), expected_end, "{kind:?}");
             assert_eq!(stream.read_byte().unwrap(), 0x5a, "{kind:?}");
         }
+    }
+
+    #[test]
+    fn a_unified_closure_holds_its_type_arguments_and_variables_as_elements() {
+        let mut bytes = leb_unsigned(2);
+        bytes.extend(leb_unsigned(0));
+        bytes.extend(leb_unsigned(2));
+        for (length, refs) in [(0, 10..13), (2, 20..25)] {
+            bytes.extend(leb_unsigned(length));
+            bytes.extend(refs.flat_map(encoded_ref_id));
+        }
+
+        for profile in [dart_3_13_profile(), dart_3_14_profile()] {
+            let cluster: ClosureCluster = read_unified(&profile, &bytes);
+            let [empty, full] = &cluster.objs[..] else {
+                panic!("{} closures", cluster.objs.len());
+            };
+            assert_eq!(
+                (empty.length_and_flags, empty.hash, empty.function),
+                (10, 11, 12)
+            );
+            assert!(empty.elements.is_empty());
+            assert_eq!(
+                (full.length_and_flags, full.hash, full.function),
+                (20, 21, 22)
+            );
+            assert_eq!(full.elements, [23, 24]);
+        }
+    }
+
+    #[test]
+    fn unified_local_var_descriptors_read_their_names_before_their_ranges() {
+        let mut bytes = leb_unsigned(1);
+        bytes.extend(leb_unsigned(2));
+        bytes.extend(leb_unsigned(2));
+        bytes.extend([30, 31].into_iter().flat_map(encoded_ref_id));
+        // index_kind, declaration_pos, begin_pos, end_pos, scope_id
+        for value in [-5, 300, 301, 400, 1, 6, -1, 0, 70_000, 2] {
+            bytes.extend(leb_signed(value));
+        }
+
+        for profile in [dart_3_13_profile(), dart_3_14_profile()] {
+            let cluster: LocalVarDescriptorsCluster = read_unified(&profile, &bytes);
+            assert_eq!(cluster.objs[0].entries, [30, 31]);
+        }
+    }
+
+    #[test]
+    fn unified_error_clusters_read_their_message() {
+        let mut bytes = leb_unsigned(1);
+        bytes.extend(encoded_ref_id(40));
+        let api: ApiErrorCluster = read_unified(&dart_3_13_profile(), &bytes);
+        assert_eq!(api.objs[0].message, 40);
+
+        bytes.push(1);
+        let unwind: UnwindErrorCluster = read_unified(&dart_3_13_profile(), &bytes);
+        assert_eq!(unwind.objs[0].message, 40);
+        assert!(unwind.objs[0].is_user_initiated);
+    }
+
+    #[test]
+    fn a_unified_code_fill_starts_with_the_two_stubs_the_vm_snapshot_used_to_hold() {
+        let mut bytes = leb_unsigned(1);
+        bytes.extend(leb_signed(0));
+        bytes.extend(leb_unsigned(0));
+        bytes.extend([50, 51].into_iter().flat_map(encoded_ref_id));
+        bytes.extend(leb_unsigned(6 << 1));
+        bytes.extend((100..106).flat_map(encoded_ref_id));
+
+        let cluster: CodeCluster = read_unified(&dart_3_13_profile(), &bytes);
+        assert_eq!(
+            (cluster.lazy_compile_ref, cluster.unknown_dart_code_ref),
+            (50, 51)
+        );
+        assert_eq!(cluster.objs[0].owner, 100);
+        assert_eq!(cluster.objs[0].code_source_map, 105);
     }
 
     #[test]

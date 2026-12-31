@@ -551,6 +551,9 @@ DEFINE_CORE_FIELDS!(
         Function => function,
         Context => context,
         Hash => hash,
+        Length => length,
+        LengthAndFlags => length_and_flags,
+        Elements => elements,
     }
 );
 
@@ -666,6 +669,33 @@ DEFINE_CORE_FIELDS!(
         TokenPos => token_pos,
         ReportAfterToken => report_after_token,
         Kind => kind,
+    }
+);
+
+DEFINE_CORE_FIELDS!(
+    ApiError, ApiErrorField, API_ERROR {
+        Message => message,
+    }
+);
+
+DEFINE_CORE_FIELDS!(
+    UnwindError, UnwindErrorField, UNWIND_ERROR {
+        Message => message,
+        IsUserInitiated => is_user_initiated,
+    }
+);
+
+DEFINE_CORE_FIELDS!(
+    LocalVarDescriptors, LocalVarDescriptorsField, LOCAL_VAR_DESCRIPTORS {
+        NumEntries => num_entries,
+        Entries => entries,
+    }
+);
+
+DEFINE_CORE_FIELDS!(
+    LocalVarDescriptor, LocalVarDescriptorField, LOCAL_VAR_DESCRIPTOR {
+        Name => name,
+        StaticType => static_type,
     }
 );
 

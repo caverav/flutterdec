@@ -119,6 +119,7 @@ pub struct ProgramRoots {
     #[allow(dead_code)]
     shared_field_table: FieldTable,
     dispatch_table: DispatchTable,
+    vm_stubs: Vec<(String, u32)>,
 }
 
 impl ProgramRoots {
@@ -133,7 +134,23 @@ impl ProgramRoots {
             field_table,
             shared_field_table,
             dispatch_table,
+            vm_stubs: Vec::new(),
         }
+    }
+
+    pub(crate) fn with_vm_stubs(mut self, vm_stubs: Vec<(String, u32)>) -> Self {
+        self.vm_stubs = vm_stubs;
+        self
+    }
+
+    /// Every named root that may hold a runtime stub, with its reference ID: the
+    /// ObjectStore fields and, in a unified snapshot, the VM stub handles.
+    pub(crate) fn stub_slots(&self) -> impl Iterator<Item = (&str, u32)> {
+        self.object_store.references().chain(
+            self.vm_stubs
+                .iter()
+                .map(|(name, reference)| (name.as_str(), *reference)),
+        )
     }
 
     pub(crate) fn object_store(&self) -> &ObjectStore {

@@ -1,6 +1,6 @@
 use crate::raw_object::_String;
 use crate::raw_object::{Class, PatchClass};
-use crate::snapshot::DataSnapshot;
+use crate::snapshot::{DataSnapshot, EARLY_CLUSTER};
 use crate::utils::SnapshotObject;
 
 pub fn string_or_placeholder(snapshot: &DataSnapshot, id: u32) -> String {
@@ -22,7 +22,7 @@ pub(super) fn find_object_by_id<T: SnapshotObject>(
     let snapshot = snapshot.snapshot_for_ref_id(id).ok_or_else(no_object)?;
     let base_key = snapshot.cid_for_class_kind(T::KIND)? << 2;
 
-    for flags in 0..4u32 {
+    for flags in (0..4u32).flat_map(|flags| [flags, flags | EARLY_CLUSTER]) {
         // iterate through all cluster types for the same CID
         let Some(cluster) = snapshot.clusters.get(&(base_key | flags)) else {
             continue;

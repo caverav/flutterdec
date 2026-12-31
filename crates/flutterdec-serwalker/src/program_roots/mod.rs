@@ -5,7 +5,58 @@ mod tests;
 
 use structs::{DispatchTable, DispatchTableEntry, FieldTable, ObjectStore};
 
-use crate::{profile_reader::profile::DataProfile, stream::Stream};
+use anyhow::Context;
+use serde::Deserialize;
+
+use crate::{
+    profile_reader::{profile::DataProfile, profile_json_dictionary::UNIFIED_ROOTS},
+    stream::Stream,
+};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnifiedRootsRecipe {
+    refs_before_stubs: usize,
+    stubs: Vec<String>,
+    refs_after_stubs: usize,
+}
+
+/// The roots that `ProgramDeserializationRoots::ReadRoots` reads before the
+/// ObjectStore since Dart 3.13: one ref per entry of `Roots`, then one per
+/// predefined class. Returns the VM stub handles, named as the profile spells them.
+pub fn parse_unified_roots(
+    stream: &mut Stream,
+    profile: &DataProfile,
+    num_objects: u64,
+) -> anyhow::Result<Vec<(String, u32)>> {
+    let recipe = profile
+        .parsing_operations
+        .get(UNIFIED_ROOTS)
+        .ok_or_else(|| anyhow::anyhow!("profile has no {UNIFIED_ROOTS} recipe"))?;
+    let recipe = UnifiedRootsRecipe::deserialize(recipe)
+        .with_context(|| format!("decode the {UNIFIED_ROOTS} recipe"))?;
+    let mut read_root = || {
+        let reference = stream.read_ref_id()?;
+        anyhow::ensure!(
+            (1..=num_objects).contains(&u64::from(reference)),
+            "root reference {reference} is outside 1..={num_objects}"
+        );
+        Ok(reference)
+    };
+
+    for _ in 0..recipe.refs_before_stubs {
+        read_root()?;
+    }
+    let stubs = recipe
+        .stubs
+        .into_iter()
+        .map(|name| Ok((name, read_root()?)))
+        .collect::<anyhow::Result<_>>()?;
+    for _ in 0..recipe.refs_after_stubs {
+        read_root()?;
+    }
+    Ok(stubs)
+}
 
 pub fn parse_object_store(
     stream: &mut Stream,

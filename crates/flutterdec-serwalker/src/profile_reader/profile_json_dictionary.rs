@@ -1,6 +1,9 @@
 // Constants for the "profile_*" JSON data profile file
 
 pub(super) const CID_MAP: &str = "cid_map";
+pub(crate) const UNIFIED_ROOTS: &str = "unified_roots";
+pub(crate) const LAZY_COMPILE_STUB: &str = "lazy_compile_stub";
+pub(crate) const UNKNOWN_DART_CODE_STUB: &str = "unknown_dart_code_stub";
 pub(super) const PARSING_OPERATIONS: &str = "parsing_operations";
 pub(crate) const NUM_PREDEFINED_CIDS_KEY: &str = "num_predefined_cids";
 pub(crate) const CLASS_TAG_KIND_KEY: &str = "class_tag_kind";
@@ -43,6 +46,7 @@ pub(crate) const PC_DESCRIPTORS: &str = "pc_descriptors";
 pub(crate) const CODE_SOURCE_MAP: &str = "code_source_map";
 pub(crate) const COMPRESSED_STACK_MAPS: &str = "compressed_stack_maps";
 pub(crate) const LOCAL_VAR_DESCRIPTORS: &str = "local_var_descriptors";
+pub(crate) const LOCAL_VAR_DESCRIPTOR: &str = "local_var_descriptor";
 pub(crate) const EXCEPTION_HANDLERS: &str = "exception_handlers";
 pub(crate) const CONTEXT: &str = "context";
 pub(crate) const CONTEXT_SCOPE: &str = "context_scope";
