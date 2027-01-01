@@ -95,6 +95,9 @@ struct FuncEmitter<'a> {
     runtime_stubs: Cow<'a, HashMap<u64, RuntimeStubEffect>>,
     /// By entry address, the function being emitted included.
     register_arguments: Cow<'a, HashMap<u64, RegisterSet>>,
+    stack_use: Cow<'a, StackUse>,
+    /// The line of the last store to each outgoing slot, in this block since the last call.
+    argument_stores: BTreeMap<i64, usize>,
     locals: BTreeMap<i64, String>,
     block_by_id: HashMap<usize, &'a BasicBlock>,
     va_to_id: HashMap<u64, usize>,
@@ -167,6 +170,8 @@ impl<'a> FuncEmitter<'a> {
             pool_semantic_hints: Cow::Owned(HashMap::new()),
             runtime_stubs: Cow::Owned(HashMap::new()),
             register_arguments: Cow::Owned(HashMap::new()),
+            stack_use: Cow::Owned(StackUse::default()),
+            argument_stores: BTreeMap::new(),
             locals,
             block_by_id,
             va_to_id,
@@ -203,6 +208,10 @@ impl<'a> FuncEmitter<'a> {
             let stub = self.called_stub(before, target);
             stub.is_some_and(|stub| stub.preserves_registers)
         });
+
+        let stack_use = &self.stack_use;
+        self.locals
+            .retain(|off, _| stack_use.parameter_in_frame(*off).is_none());
 
         self.lines.push(format!("dynamic {fn_name}() {{"));
         for name in self.locals.values() {
@@ -359,7 +368,7 @@ pub fn emit_program_with_runtime_stubs(
 }
 
 /// As `emit_program_with_runtime_stubs`, plus functions that are not emitted and only
-/// show which argument registers they take.
+/// show which arguments they take.
 pub fn emit_program_with_callees(
     ir: &[FunctionIr],
     callees: &[FunctionIr],
@@ -395,6 +404,7 @@ fn emit_program_with_workers(
     let functions: Vec<&FunctionIr> = ir.iter().chain(callees).collect();
     let register_arguments =
         register_arguments(&functions, pool_semantic_hints, runtime_stubs, workers);
+    let stack_arguments = stack_arguments(&functions, pool_semantic_hints, runtime_stubs, workers);
     // Every function reads the same tables, so they are borrowed rather than
     // deep-copied into each emitter.
     parallel_map(
@@ -407,6 +417,7 @@ fn emit_program_with_workers(
             emitter.pool_semantic_hints = Cow::Borrowed(pool_semantic_hints);
             emitter.runtime_stubs = Cow::Borrowed(runtime_stubs);
             emitter.register_arguments = Cow::Borrowed(&register_arguments);
+            emitter.stack_use = Cow::Borrowed(&stack_arguments[&f.entry_va]);
             emitter.emit()
         },
     )

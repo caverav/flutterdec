@@ -431,8 +431,7 @@ impl<'a> FuncEmitter<'a> {
         // show. Interior seeds are kept, because a later defined argument proves
         // the positions before it are part of the list.
         //
-        // A lower bound: a pass-through argument forwarded unchanged is missed, and
-        // stack-passed arguments are not modelled at all.
+        // A lower bound: a pass-through argument forwarded unchanged is missed.
         let mut prefix: Vec<(bool, String)> = DART_ARGUMENT_REGISTERS
             .iter()
             .map(|reg| match self.capped_reg_value(reg).as_ref() {
@@ -453,11 +452,11 @@ impl<'a> FuncEmitter<'a> {
         while prefix.last().is_some_and(|(informative, _)| !informative) {
             prefix.pop();
         }
-        let raw_arg_values = self
+        let register_values: Vec<String> = self
             .passed_registers(&block.instrs[..at], &block.instrs[at].target)
             .map(|passed| self.passed_values(passed))
             .unwrap_or_else(|| prefix.into_iter().map(|(_, v)| v).collect());
-        let selector_context_values = raw_arg_values
+        let selector_context_values = register_values
             .iter()
             .map(|a| self.selector_context_expr(a))
             .collect::<Vec<_>>();
@@ -470,9 +469,15 @@ impl<'a> FuncEmitter<'a> {
         // Upgrade path: name from x5 once a backend reports that target_name and
         // the full switchable-call shape matched; until then arguments only feed
         // the unverified candidate below.
-        let arg_values = raw_arg_values
-            .iter()
-            .map(|a| self.annotate_pool_refs(a))
+        let call_va = block.instrs[at].va;
+        let passed_slots = self.stack_use.passed.get(&call_va).copied();
+        let in_slots = (0..passed_slots.map_or(0, |passed| passed.count)).rev();
+        let slot_values = in_slots.map(|slot| self.argument_expr(Argument::Slot(8 * slot)));
+        let arg_values = register_values
+            .into_iter()
+            .filter(|_| !passed_slots.is_some_and(|passed| passed.all_arguments))
+            .chain(slot_values)
+            .map(|a| self.annotate_pool_refs(&a))
             .collect::<Vec<_>>();
         let args = arg_values.join(", ");
 
@@ -484,7 +489,7 @@ impl<'a> FuncEmitter<'a> {
             // A dispatch-table call names its selector in the instruction
             // stream. That is recovered, not guessed, so it takes precedence
             // over every heuristic below.
-            if let Some(dispatch) = self.dispatch_calls.get(&block.instrs[at].va) {
+            if let Some(dispatch) = self.dispatch_calls.get(&call_va).cloned() {
                 let selector = dispatch_selector_name(dispatch.selector_offset);
                 // A receiver the recogniser could not find is reported as unrecovered
                 // rather than given a name: any word in the receiver position reads as
@@ -496,6 +501,11 @@ impl<'a> FuncEmitter<'a> {
                     .map(|at| self.annotate_pool_refs(&self.argument_expr(*at)))
                     .collect::<Vec<_>>()
                     .join(", ");
+                let is_shown = |slot| {
+                    let slot = Argument::Slot(slot);
+                    dispatch.receiver == Some(slot) || arguments.contains(&slot)
+                };
+                self.drop_argument_stores(is_shown, call_va);
                 self.dispatch_table_calls += 1;
                 // An empty list that may be missing arguments must not read as a
                 // recovered zero-arity method.
@@ -524,6 +534,7 @@ impl<'a> FuncEmitter<'a> {
                 self.bind_call_result(tname);
                 return;
             }
+            self.drop_argument_stores(|_| true, call_va);
             let named_target = named_indirect_target(&target);
             let target_value = self
                 .capped_reg_value(&target)
@@ -700,6 +711,7 @@ impl<'a> FuncEmitter<'a> {
             self.emit_runtime_stub_call(stub_va, &tname, indent);
             return;
         } else {
+            self.drop_argument_stores(|_| true, call_va);
             let call_name = if let Some(hex) = target.strip_prefix("0x") {
                 if let Ok(va) = u64::from_str_radix(hex, 16) {
                     if let Some(name) = self.symbol_names.get(&va) {
@@ -778,6 +790,20 @@ impl<'a> FuncEmitter<'a> {
         }
     }
 
+    /// Take back the lines of the stores that only pass the arguments in `shown`, since
+    /// the call prints those.
+    fn drop_argument_stores(&mut self, shown: impl Fn(i64) -> bool, call_va: u64) {
+        let passed = self.stack_use.passed.get(&call_va);
+        if passed.is_none_or(|passed| passed.read_back) {
+            return;
+        }
+        let mut stores = std::mem::take(&mut self.argument_stores);
+        stores.retain(|slot, _| shown(*slot) && self.state.outgoing.contains_key(slot));
+        for line in stores.into_values().collect::<BTreeSet<_>>().iter().rev() {
+            self.lines.remove(*line);
+        }
+    }
+
     fn argument_expr(&self, at: Argument) -> String {
         match at {
             Argument::Register(reg) => self.lookup_reg(reg),
@@ -820,5 +846,6 @@ impl<'a> FuncEmitter<'a> {
         self.state.last_cmp = None;
         self.state.selector_hints.clear();
         self.state.outgoing.clear();
+        self.argument_stores.clear();
     }
 }

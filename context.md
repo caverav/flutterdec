@@ -258,7 +258,7 @@ Current scope:
 - stack-pointer-derived base expressions now collapse into indexed stack slots (for example `sp[-0x30]`) instead of synthetic field forms
 - selector naming no longer has a table of known method names: a name alone never says which class declares it, so only pool metadata on the target slot that names an owner class names a call, and a standard-table hit, a `dispatch.<selector>` fallback, and an invented `<library>.invoke` name are gone
 - standalone stack-pointer offset arguments now print as addresses (`(sp - 0x10)`) instead of slot notation (`sp[-0x10]`), so an address and the value loaded from it cannot be confused
-- repeated read-only stack slots now hoist into named locals (for example `stackSlot8`), but only slots at or above the entry stack pointer, which hold an incoming argument; a slot below it holds nothing until this function writes it, and the hoist cannot see a write that does not print as `sp[N] =`
+- arguments passed on the stack are printed by the call and declared by the function (`stackN`, `paramN`, `typeArguments`, and named ones in braces); a store that only passes one is not printed
 - noisy wrapped field-access chains are now simplified (`((((obj.f7)).f23)).f7` -> `obj.f7.f23.f7`)
 - optional ELF engine fingerprinting to estimate build identity from build-id and marker strings
 - decompile now exposes engine-level analysis profiles (`balanced` and `light`) plus per-feature `--with-*`/`--no-*` toggles for canonical model symbols, pool hints, semantic reporting, and bootflow category seeding to trade throughput vs readability

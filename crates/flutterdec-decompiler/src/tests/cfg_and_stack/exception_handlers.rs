@@ -66,12 +66,10 @@ fn a_handler_is_listed_after_the_structured_body() {
         "{with}"
     );
     assert!(lines[1].ends_with("= exception;"), "{with}");
-    // The frame is 0x10 below the entry stack pointer and x15 0x20 below that.
-    assert_eq!(lines[2], "sp[-0x30] = stackTrace;", "{with}");
-    // An argument the function was entered with is not what x3 holds here.
-    assert_eq!(lines[3], "sp[-0x28] = reg3;", "{with}");
-    // Nothing wrote x1 since the handler started, so it is not an argument.
-    assert!(lines[4].contains("fn_0x9000();"), "{with}");
+    // The two stores into the outgoing slots. An argument the function was entered with is
+    // not what x3 holds here. Nothing wrote x1 since the handler started, so it is not an
+    // argument of its own.
+    assert!(lines[2].contains("fn_0x9000(reg3, stackTrace);"), "{with}");
     assert_eq!(lines.last(), Some(&"}"), "{with}");
     assert!(!body.contains("exception"), "{with}");
     assert!(body.trim_end().ends_with("return resultTmp3;"), "{with}");

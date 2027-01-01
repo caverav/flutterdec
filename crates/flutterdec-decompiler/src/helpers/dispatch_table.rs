@@ -4,6 +4,7 @@
 /// selector it dispatches on is encoded in the instruction stream. Calls of one
 /// selector share an offset across the whole binary. The converse does not hold: two
 /// selectors implemented by different classes can have the same one.
+#[derive(Clone)]
 pub(super) struct DispatchCall {
     /// `DispatchTable` selector offset, canonical: the same integer the Dart
     /// compiler assigned the selector, so a recovered selector table can be
@@ -456,10 +457,17 @@ fn reloads_from_frame(mnemonic: &str, ops: &[String]) -> bool {
 
 /// The slot of the outgoing argument area an instruction stores to, the first of a pair.
 ///
-/// A store that moves `x15` pushes a value to pop later, which is no argument.
+/// A store that moves `x15` pushes a value to pop later, which is no argument, and neither
+/// is a pair of anything but whole slots. A single narrow store is: FFI calls pass a 32-bit
+/// argument so.
 pub(super) fn outgoing_slot(mnemonic: &str, ops: &[String]) -> Option<i64> {
     let place = ops.last()?;
+    let fits = match pair_stride(&ops[0]) {
+        4 => mnemonic != "stp",
+        size => size == 8,
+    };
     let stores = matches!(mnemonic, "str" | "stur" | "stp")
+        && fits
         && index_writeback(ops).is_none()
         && parse_indexed_operand(place).is_none();
     let (base, offset) = parse_mem_operand(place).filter(|_| stores)?;
