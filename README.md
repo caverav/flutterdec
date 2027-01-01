@@ -101,7 +101,7 @@ nix run github:caverav/flutterdec -- decompile app.apk -o out
 Without Nix, use a prebuilt binary. On Linux x86_64, set `PLATFORM=Linux-X64` instead of the macOS value:
 
 ```bash
-VERSION=v0.1.0-alpha.7
+VERSION=v0.1.0-beta.1
 PLATFORM=macOS-ARM64
 curl -fLO "https://github.com/caverav/flutterdec/releases/download/$VERSION/flutterdec-$VERSION-$PLATFORM.tar.gz" &&
   mkdir "flutterdec-$VERSION" &&
@@ -196,7 +196,7 @@ Debug builds, iOS, x86 and 32-bit ARM are not supported.
 
 ## Limits
 
-flutterdec is alpha software, and its output is pseudocode to read, not source to compile.
+flutterdec is beta software, and its output is pseudocode to read, not source to compile.
 
 - Most values are `dynamic`, and some calls have no name (`fn_0x...`, `sel...()`).
 - A signature lists the parameters inferred from the code: one can be missing, and rarely there is one too many.
