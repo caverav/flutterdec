@@ -66,7 +66,7 @@ nix profile upgrade flutterdec
 
 ### Install From A Release Binary
 
-Current prerelease: [`v0.1.0-alpha.7`](https://github.com/caverav/flutterdec/releases/tag/v0.1.0-alpha.7)
+Current prerelease: [`v0.1.0-beta.1`](https://github.com/caverav/flutterdec/releases/tag/v0.1.0-beta.1)
 
 The archive is a prefix, not a lone binary: it holds `bin/flutterdec` plus the compatibility
 registry, the runtime profiles and the packaged producer under `share/flutterdec`. The CLI finds
@@ -76,20 +76,20 @@ them together. A binary moved out on its own reports which directories it looked
 Linux x64:
 
 ```bash
-curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-alpha.7/flutterdec-v0.1.0-alpha.7-Linux-X64.tar.gz &&
-  mkdir flutterdec-v0.1.0-alpha.7 &&
-  tar -xzf flutterdec-v0.1.0-alpha.7-Linux-X64.tar.gz -C flutterdec-v0.1.0-alpha.7 &&
-  sudo cp -R flutterdec-v0.1.0-alpha.7/bin flutterdec-v0.1.0-alpha.7/share /usr/local/
+curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-beta.1/flutterdec-v0.1.0-beta.1-Linux-X64.tar.gz &&
+  mkdir flutterdec-v0.1.0-beta.1 &&
+  tar -xzf flutterdec-v0.1.0-beta.1-Linux-X64.tar.gz -C flutterdec-v0.1.0-beta.1 &&
+  sudo cp -R flutterdec-v0.1.0-beta.1/bin flutterdec-v0.1.0-beta.1/share /usr/local/
 flutterdec --help
 ```
 
 macOS arm64:
 
 ```bash
-curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-alpha.7/flutterdec-v0.1.0-alpha.7-macOS-ARM64.tar.gz &&
-  mkdir flutterdec-v0.1.0-alpha.7 &&
-  tar -xzf flutterdec-v0.1.0-alpha.7-macOS-ARM64.tar.gz -C flutterdec-v0.1.0-alpha.7 &&
-  sudo cp -R flutterdec-v0.1.0-alpha.7/bin flutterdec-v0.1.0-alpha.7/share /usr/local/
+curl -fLO https://github.com/caverav/flutterdec/releases/download/v0.1.0-beta.1/flutterdec-v0.1.0-beta.1-macOS-ARM64.tar.gz &&
+  mkdir flutterdec-v0.1.0-beta.1 &&
+  tar -xzf flutterdec-v0.1.0-beta.1-macOS-ARM64.tar.gz -C flutterdec-v0.1.0-beta.1 &&
+  sudo cp -R flutterdec-v0.1.0-beta.1/bin flutterdec-v0.1.0-beta.1/share /usr/local/
 flutterdec --help
 ```
 
