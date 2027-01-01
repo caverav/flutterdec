@@ -5,72 +5,6 @@ static REGISTER_ALIASES: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
 });
 
 impl<'a> FuncEmitter<'a> {
-    fn alias_repeated_stack_slots(&mut self) {
-        if self.lines.len() < 3 {
-            return;
-        }
-
-        let mut counts: HashMap<String, usize> = HashMap::new();
-        for line in &self.lines {
-            for slot in Self::stack_slot_refs(line) {
-                *counts.entry(slot).or_insert(0) += 1;
-            }
-        }
-
-        let mut candidates: Vec<String> = counts
-            .into_iter()
-            .filter_map(|(slot, count)| if count >= 3 { Some(slot) } else { None })
-            .collect();
-        candidates.sort();
-        if candidates.is_empty() {
-            return;
-        }
-
-        let insert_idx = Self::prelude_insert_index(&self.lines);
-        let mut inserts = Vec::new();
-        for slot in candidates {
-            // Below the entry stack pointer a slot holds nothing until this
-            // function writes it, so its read cannot move to the prelude. The
-            // written check below misses writes that do not print as `sp[N] =`,
-            // such as a skipped frame record push.
-            if slot.starts_with('-') || Self::stack_slot_is_written(&self.lines, &slot) {
-                continue;
-            }
-            let needle = format!("sp[{slot}]");
-            if !self.lines.iter().any(|l| l.contains(&needle)) {
-                continue;
-            }
-
-            let base = Self::stack_slot_alias_base(&slot);
-            let mut alias = base.clone();
-            let mut n = 2usize;
-            while Self::name_taken(&self.lines, &alias)
-                || inserts
-                    .iter()
-                    .any(|l: &String| l.contains(&format!(" {alias} = ")))
-            {
-                alias = format!("{base}{n}");
-                n += 1;
-            }
-
-            let mut replaced = false;
-            for line in &mut self.lines {
-                let renamed = Self::replace_identifier_token(line, &needle, &alias);
-                if renamed != *line {
-                    *line = renamed;
-                    replaced = true;
-                }
-            }
-            if replaced {
-                inserts.push(format!("  final {alias} = sp[{slot}];"));
-            }
-        }
-
-        if !inserts.is_empty() {
-            self.lines.splice(insert_idx..insert_idx, inserts);
-        }
-    }
-
     fn alias_repeated_pool_literals(&mut self) {
         if self.lines.len() < 4 {
             return;
@@ -126,50 +60,6 @@ impl<'a> FuncEmitter<'a> {
         if !inserts.is_empty() {
             self.lines.splice(insert_idx..insert_idx, inserts);
         }
-    }
-
-    fn stack_slot_refs(line: &str) -> Vec<String> {
-        Self::code_identifiers(line)
-            .filter(|&(start, end)| &line[start..end] == "sp")
-            .filter_map(|(_, end)| {
-                let token = line[end..].strip_prefix('[')?.split_once(']')?.0.trim();
-                Self::is_simple_stack_slot_token(token).then(|| token.to_string())
-            })
-            .collect()
-    }
-
-    fn stack_slot_is_written(lines: &[String], slot: &str) -> bool {
-        let spaced = format!("sp[{slot}] =");
-        let compact = format!("sp[{slot}]=");
-        let plus = format!("sp[{slot}] +=");
-        let minus = format!("sp[{slot}] -=");
-        let mul = format!("sp[{slot}] *=");
-        let div = format!("sp[{slot}] /=");
-        lines.iter().any(|line| {
-            line.contains(&spaced)
-                || line.contains(&compact)
-                || line.contains(&plus)
-                || line.contains(&minus)
-                || line.contains(&mul)
-                || line.contains(&div)
-        })
-    }
-
-    fn is_simple_stack_slot_token(token: &str) -> bool {
-        let trimmed = token.trim();
-        if trimmed.is_empty() {
-            return false;
-        }
-        let rest = trimmed.strip_prefix('-').unwrap_or(trimmed);
-        if let Some(hex) = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X")) {
-            !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit())
-        } else {
-            rest.chars().all(|c| c.is_ascii_digit())
-        }
-    }
-
-    fn stack_slot_alias_base(slot: &str) -> String {
-        format!("stackSlot{}", slot.trim().to_ascii_lowercase())
     }
 
     fn pool_mapped_literals(line: &str) -> Vec<String> {
@@ -258,15 +148,38 @@ impl<'a> FuncEmitter<'a> {
         }
     }
 
+    /// Give each named parameter the name the arguments descriptor is searched for.
+    fn name_named_parameters(&mut self, parameters: &[StackParameter], mut used: HashSet<String>) {
+        let taken = self.lines.iter().flat_map(|line| {
+            let identifiers = Self::code_identifiers(line);
+            identifiers.map(|(start, end)| line[start..end].to_string())
+        });
+        used.extend(taken);
+        let mut renames = HashMap::new();
+        for parameter in parameters {
+            let StackParameter::Named(pool_index) = parameter else {
+                continue;
+            };
+            let Some(hint) = self.pool_value_hints.get(pool_index) else {
+                continue;
+            };
+            let name = sanitize_name(hint);
+            renames.insert(parameter.id(), Self::unique_name(&name, &mut used));
+        }
+        self.rename_in_body(&renames);
+    }
+
     pub(super) fn apply_name_and_type_hints(&mut self, fn_name: &str) {
         if self.lines.is_empty() {
             return;
         }
 
+        let on_stack = self.stack_use.parameters();
         let arg_ids: Vec<String> = DART_ARGUMENT_REGISTERS
             .iter()
             .chain(&DART_DOUBLE_ARGUMENT_REGISTERS)
             .map(|reg| parameter_id(reg))
+            .chain(on_stack.iter().map(|parameter| parameter.id()))
             .collect();
         let mut local_ids: Vec<String> = self.locals.values().cloned().collect();
         local_ids.extend(self.merge_variable_names.iter().cloned());
@@ -366,22 +279,33 @@ impl<'a> FuncEmitter<'a> {
         }
 
         self.rename_in_body(&renames);
-        let args_sig = self
-            .arguments_of(self.ir.entry_va)
-            .names()
-            .map(|reg| {
-                let arg = parameter_id(&reg);
-                let name = renames.get(&arg).unwrap_or(&arg);
-                let ty = if DART_DOUBLE_ARGUMENT_REGISTERS.contains(&reg.as_str()) {
-                    "double"
-                } else {
-                    arg_types.get(&arg).map_or("dynamic", String::as_str)
-                };
-                format!("{ty} {name}")
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        self.lines[0] = format!("dynamic {}({}) {{", fn_name, args_sig);
+        let declaration = |arg: String, is_double: bool| {
+            let name = renames.get(&arg).unwrap_or(&arg);
+            let ty = if is_double {
+                "double"
+            } else {
+                arg_types.get(&arg).map_or("dynamic", String::as_str)
+            };
+            format!("{ty} {name}")
+        };
+        let in_registers = self.arguments_of(self.ir.entry_va).names().map(|reg| {
+            let is_double = DART_DOUBLE_ARGUMENT_REGISTERS.contains(&reg.as_str());
+            declaration(parameter_id(&reg), is_double)
+        });
+        let (named, positional): (Vec<StackParameter>, _) = on_stack
+            .into_iter()
+            .partition(|parameter| matches!(parameter, StackParameter::Named(_)));
+        let declare = |parameters: Vec<StackParameter>| {
+            parameters
+                .into_iter()
+                .map(|parameter| declaration(parameter.id(), self.stack_use.is_double(parameter)))
+        };
+        let mut args_sig: Vec<String> = in_registers.chain(declare(positional)).collect();
+        if !named.is_empty() {
+            let declared: Vec<String> = declare(named.clone()).collect();
+            args_sig.push(format!("{{{}}}", declared.join(", ")));
+        }
+        self.lines[0] = format!("dynamic {}({}) {{", fn_name, args_sig.join(", "));
 
         let mut local_type_by_name: HashMap<String, String> = HashMap::new();
         for local in &local_ids {
@@ -405,8 +329,9 @@ impl<'a> FuncEmitter<'a> {
         }
 
         self.rename_in_body(&REGISTER_ALIASES);
+        // After the registers, since a parameter may be called `x1`.
+        self.name_named_parameters(&named, used);
 
-        self.alias_repeated_stack_slots();
         self.alias_repeated_pool_literals();
     }
 }

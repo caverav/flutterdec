@@ -556,6 +556,7 @@ impl<'a> FuncEmitter<'a> {
             return Flow::Ends;
         };
 
+        self.argument_stores.clear();
         for (at, ins) in block.instrs.iter().enumerate() {
             match ins.op {
                 IROp::Call => self.emit_call(block, at, indent),
@@ -795,7 +796,7 @@ impl<'a> FuncEmitter<'a> {
 
     /// Places one store writes, without the base a path-independent answer cannot
     /// name: any `.fN` may be the field another path reached through its own base.
-    fn stored_places(src: &str) -> Vec<String> {
+    fn stored_places(&self, src: &str) -> Vec<String> {
         let (mnemonic, ops) = split_instruction(src);
         let (mem, second) = match mnemonic.as_str() {
             "stur" | "str" | "strb" | "sturb" | "strh" | "sturh" if ops.len() >= 2 => {
@@ -813,7 +814,7 @@ impl<'a> FuncEmitter<'a> {
             return Vec::new();
         };
         let place = |off: i64| match base.as_str() {
-            "x29" => local_name(off),
+            "x29" => self.frame_slot_name(off),
             "x15" => "sp[".to_string(),
             _ => Self::field_expr("", off),
         };
@@ -847,7 +848,7 @@ impl<'a> FuncEmitter<'a> {
             .into_iter()
             .flat_map(|block| &block.instrs)
             .filter(|ins| matches!(ins.op, IROp::Other))
-            .flat_map(|ins| Self::stored_places(&ins.src))
+            .flat_map(|ins| self.stored_places(&ins.src))
             .collect()
     }
 

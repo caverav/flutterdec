@@ -77,15 +77,7 @@ impl<'a> FuncEmitter<'a> {
         }
 
         if let Some((base, off)) = parse_mem_operand(token) {
-            if base == "x29" {
-                if let Some(name) = self.locals.get(&off) {
-                    return name.clone();
-                }
-                return local_name(off);
-            }
-
-            let base_expr = self.capped_reg_value(&base).unwrap_or(base);
-            return Self::clean_expr(Self::field_expr(&base_expr, off));
+            return self.loaded_expr(base, off);
         }
 
         Self::clean_expr(token.trim().trim_start_matches('#').to_string())
@@ -278,6 +270,25 @@ impl<'a> FuncEmitter<'a> {
         self.state.reg_values.insert(base, value);
     }
 
+    /// What a load from `off` past the register `base` reads.
+    fn loaded_expr(&self, base: String, off: i64) -> String {
+        if base == "x29" {
+            return self.frame_slot_name(off);
+        }
+        let outgoing = self.state.outgoing.get(&off).filter(|_| base == "x15");
+        outgoing.cloned().unwrap_or_else(|| {
+            let base_expr = self.capped_reg_value(&base).unwrap_or(base);
+            Self::clean_expr(Self::field_expr(&base_expr, off))
+        })
+    }
+
+    /// What the slot at `off` from `x29` is called.
+    pub(crate) fn frame_slot_name(&self, off: i64) -> String {
+        self.stack_use
+            .parameter_in_frame(off)
+            .map_or_else(|| local_name(off), StackParameter::id)
+    }
+
     /// One store line, shared by `str` and by each half of `stp`.
     ///
     /// `extra_offset` is the displacement past the one the operand carries: a
@@ -292,6 +303,7 @@ impl<'a> FuncEmitter<'a> {
         indent: usize,
     ) {
         let mut frame_slot = false;
+        let mut outgoing = None;
         let target = if let Some(target) = self.indexed_expr(mem) {
             target
         } else {
@@ -300,16 +312,22 @@ impl<'a> FuncEmitter<'a> {
             };
             let off = off + extra_offset;
             frame_slot = base == "x29";
+            outgoing = (base == "x15").then_some(off);
             if frame_slot {
-                self.locals
-                    .get(&off)
-                    .cloned()
-                    .unwrap_or_else(|| local_name(off))
+                self.frame_slot_name(off)
             } else {
                 let base_expr = self.capped_reg_value(&base).unwrap_or(base);
-                Self::field_expr(&base_expr, off)
+                // `sp` is where the slot of the last argument starts.
+                let parameter = parse_stack_base_offset(&base_expr)
+                    .and_then(|(_, sp)| self.stack_use.parameter_in_frame(sp + off + 0x10));
+                parameter.map_or_else(|| Self::field_expr(&base_expr, off), StackParameter::id)
             }
         };
+        if let Some(from) = outgoing {
+            let to = from + pair_stride(src);
+            let apart = |slot: &i64| to <= *slot || slot + 8 <= from;
+            self.state.outgoing.retain(|slot, _| apart(slot));
+        }
         let rhs = self.operand_expr(src);
         // The stored register holds exactly what the slot now does, so naming the
         // slot needs no saved value. Not for a field, which a later store may
@@ -330,6 +348,8 @@ impl<'a> FuncEmitter<'a> {
         self.save_values_read_from(&target, site, indent);
         self.update_selector_binding_from_assignment(&target, &rhs);
         self.push_line(indent, &format!("{} = {};", target, rhs));
+        self.argument_stores
+            .extend(outgoing.map(|slot| (slot, self.lines.len() - 1)));
         if let Some(reg) = in_slot {
             self.state.reg_values.insert(reg, target);
         }
@@ -491,10 +511,19 @@ impl<'a> FuncEmitter<'a> {
     }
 
     pub(super) fn apply_other_lift(&mut self, block: &BasicBlock, at: usize, indent: usize) {
-        let ins_src = &block.instrs[at].src;
+        let (mnemonic, ops) = split_instruction(&block.instrs[at].src);
+        // The upper half of a slot that a narrow store leaves is the older value's.
+        let passed = outgoing_slot(&mnemonic, &ops)
+            .filter(|slot| pair_stride(&ops[0]) == 8 || !self.state.outgoing.contains_key(slot));
         self.apply_other_lift_body(block, at, indent);
-        let (mnemonic, ops) = split_instruction(ins_src);
-        if let Some(slot) = outgoing_slot(&mnemonic, &ops) {
+        for (position, op) in ops.iter().enumerate() {
+            let load = (block.instrs[at].va, position);
+            let parameter = self.stack_use.loads.get(&load).map(|found| found.id());
+            self.state
+                .reg_values
+                .extend(canonical_reg(op).zip(parameter));
+        }
+        if let Some(slot) = passed {
             for (at, stored) in ops[..ops.len() - 1].iter().enumerate() {
                 let value = self.operand_expr(stored);
                 self.state.outgoing.insert(slot + 8 * at as i64, value);
@@ -503,6 +532,7 @@ impl<'a> FuncEmitter<'a> {
         let written = written_registers(&mnemonic, &ops);
         if written.iter().any(|reg| reg == "x15") {
             self.state.outgoing.clear();
+            self.argument_stores.clear();
         }
         self.forget_values_naming(|reg| written.iter().any(|w| w == reg));
         let site = StoreSite {
@@ -1024,17 +1054,8 @@ impl<'a> FuncEmitter<'a> {
                 if let Some(dst) = canonical_reg(&ops[0]) {
                     self.state.reg_values.insert(dst, first);
                 }
-                let second = parse_mem_operand(&ops[2]).map(|(base, off)| {
-                    if base == "x29" {
-                        self.locals
-                            .get(&(off + stride))
-                            .cloned()
-                            .unwrap_or_else(|| local_name(off + stride))
-                    } else {
-                        let base_expr = self.capped_reg_value(&base).unwrap_or(base);
-                        Self::clean_expr(Self::field_expr(&base_expr, off + stride))
-                    }
-                });
+                let second = parse_mem_operand(&ops[2])
+                    .map(|(base, off)| self.loaded_expr(base, off + stride));
                 if let Some(dst) = canonical_reg(&ops[1]) {
                     match second {
                         Some(value) => self.state.reg_values.insert(dst, value),

@@ -126,7 +126,6 @@ sequenceDiagram
 - noisy dispatch slot target expressions like `reg21.f0` are normalized behind a readable alias (`dispatchTargetFn`) before unresolved callable calls
 - unresolved generic indirect aliases (for example `indirectTarget9`) now render as callable fallback `<target>(...)` before resorting to raw `dynamicCall(...)`
 - stack-pointer offset arguments print as addresses (`(sp - 0x10)`), while `sp[-0x10]` is the value that slot holds, so a loaded value is never folded back as an address
-- repeated read-only stack slots can be hoisted into named locals (for example `stackSlot8`) to reduce repeated stack-offset noise; the hoist covers only slots at or above the entry stack pointer (incoming arguments), since a slot below it has no contents until this function writes it
 - wrapped member-access chains are normalized to cleaner dotted form when safe (for example `((((obj.f7)).f23)).f7` -> `obj.f7.f23.f7`)
 - canonical names derived from adapter class/library ownership can deterministically label Flutter framework calls (`framework:flutter.*`), Dart stdlib calls (`stdlib:dart.*`), and package-owned calls (`package:*`)
 - argument/local declaration typing uses deterministic context from semantic call ownership and literal assignments, allowing concrete types like `flutter.widgets.State`, `dart.async.Future`, `String`, and `bool` instead of defaulting to `dynamic`; a `dslotN` is a `double`, the only thing Dart passes in a `d` register
@@ -797,12 +796,17 @@ The decompiler has two layers:
   - when the callee is known (a direct call, a tail call, or an indirect call through a pool object that names an address), they are the registers that callee takes, read from its own code: the ones it reads before writing them, and the ones it hands on untouched to another function that reads them
   - a Dart call fills `x1`, `x2`, `x3`, `x5`, `x6` and `x7` in that order, so the ones below the last that a Dart function reads are arguments too. A parameter its body ignores leaves no read; it is printed when every call sets that register just before
   - a runtime stub picks its own registers, and only those are printed: `throw_stub(t7)` passes `x0`
+  - a call to a closure, or through a switchable call site, passes everything on the stack, so no register is printed
   - for a call to any other callee they are the argument registers up to the last one the caller has written, which can be too few or too many; a tail call to one prints none
   - the whole program is read for this, so `--function-scope` and `--max-functions` choose the functions to print and do not change what their calls pass
-  - arguments passed on the stack are not in the list yet; the stores that pass them are printed before the call, as `sp[-0x38] = ...;`
+  - the arguments passed on the stack come after the registers, the last one from the lowest outgoing slot (`[x15]`). They are printed when, on every path since the last call, the slots from that one up were all stored
+  - a store that only served the call is not printed. It stays, as `sp[-0x38] = ...;`, when the slot is read after the call, when a later store to the slot replaced it, or when it is in an earlier block
+  - a call that is given the address of its slots, as a native call is, prints no stack arguments and keeps the stores
 - the signature: a function declares the registers it is inferred to take, the same ones that a call to it passes:
   - `slotN` came in the register at position N of `x1`, `x2`, `x3`, `x5`, `x6` and `x7`, and `dslotN` in `dN`; a stub that takes another register declares it by name, as in `throw_stub(dynamic reg0)`
-  - parameters on the stack are not declared yet
+  - `stackN` came on the stack, N slots above the last argument. The body shows it by reading the slot from the frame, or from the stack pointer in a function without one; a slot the body does not read is declared when every direct call stores it
+  - a function whose calls can pass different numbers of arguments finds them through the arguments descriptor in `x4`. Their places are followed through that arithmetic: the count less a constant is the argument at position N (`paramN`), the count less the position of a name is a named argument, declared in braces with the name from the object pool, and the number of slots gives `typeArguments`
+  - such a function declares only what its body reads, and a parameter it finds in any other way stays an address in the body (`((sp - 0x10) + ...)`)
   - a register that the body ignores, or only hands on to a callee that is not known, is missing unless the body reads a later one or every direct call sets it
 
 2. post processing passes:

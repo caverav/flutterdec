@@ -434,6 +434,7 @@ impl<'a> FuncEmitter<'a> {
                 );
             }
             let mut terminated = false;
+            self.argument_stores.clear();
             for (at, ins) in block.instrs.iter().enumerate() {
                 match ins.op {
                     IROp::Call => self.emit_call(block, at, 1),

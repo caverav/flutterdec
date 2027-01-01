@@ -14,3 +14,5 @@ include!("helpers/call_intent.rs");
 
 mod register_arguments;
 pub(super) use register_arguments::{callee, register_arguments};
+mod stack_arguments;
+pub(super) use stack_arguments::{stack_arguments, StackParameter, StackUse};

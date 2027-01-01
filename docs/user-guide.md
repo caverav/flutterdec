@@ -523,10 +523,22 @@ class id for one offset therefore contains wrong targets.
 `slotN` is the argument passed in the register at position N of `x1`, `x2`, `x3`, `x5`, `x6` and `x7`, and
 `double dslotN` the one passed in `dN`. In a method that takes registers, `slot0` is the object it is called on.
 
-They come from the code, not from the declaration in the source. Arguments passed on the stack are not listed, and
-closures take all of theirs there, so `()` does not mean that a function takes nothing. A parameter that the
-function ignores, or only hands on to a virtual call, can be missing too. Rarely, one is listed that the function does
-not take, because every call happens to leave a value in its register.
+Arguments passed on the stack come after those:
+
+| parameter | meaning |
+|---|---|
+| `stackN` | `stack0` is the last argument, `stack1` the one before it. |
+| `paramN` | An optional argument, or one before it, at position N. The object the method is called on is at position 0. |
+| `{name}` | A named argument, with its name from the source. |
+| `typeArguments` | The type arguments of a generic function. |
+
+Closures take everything on the stack. Their first parameter is the closure itself, which holds the variables it
+captured.
+
+They come from the code, not from the declaration in the source. A parameter that the function ignores, or only hands
+on to a virtual call, can be missing, so `()` does not prove that a function takes nothing. A required named parameter
+can be missing too: the code does not check its name. Rarely, one is listed that the function does not take, because
+every call happens to leave a value in its register.
 
 ## Reading The Arguments Of A Virtual Call
 

@@ -75,13 +75,7 @@ pub(crate) fn register_arguments(
     runtime_stubs: &HashMap<u64, RuntimeStubEffect>,
     workers: usize,
 ) -> HashMap<u64, RegisterSet> {
-    let mut by_entry: HashMap<u64, usize> = HashMap::new();
-    for (index, ir) in functions.iter().enumerate() {
-        by_entry.insert(ir.entry_va, index);
-        let instrs = ir.blocks.first().map_or(&[][..], |block| &block.instrs);
-        let after_check = instrs.iter().find(|ins| ins.op != IROp::RuntimeCheck);
-        by_entry.extend(after_check.map(|ins| (ins.va, index)));
-    }
+    let by_entry = bodies_by_entry(functions);
     let mut uses = parallel_map(
         functions,
         workers,
@@ -164,6 +158,19 @@ pub(crate) fn register_arguments(
         .into_iter()
         .map(|(va, index)| (va, passed[index]))
         .collect()
+}
+
+/// The index of each function by the addresses its callers use: its entry, and the one
+/// after its monomorphic entry check.
+pub(super) fn bodies_by_entry(functions: &[&FunctionIr]) -> HashMap<u64, usize> {
+    let mut by_entry = HashMap::new();
+    for (index, ir) in functions.iter().enumerate() {
+        by_entry.insert(ir.entry_va, index);
+        let instrs = ir.blocks.first().map_or(&[][..], |block| &block.instrs);
+        let after_check = instrs.iter().find(|ins| ins.op != IROp::RuntimeCheck);
+        by_entry.extend(after_check.map(|ins| (ins.va, index)));
+    }
+    by_entry
 }
 
 fn register_use(

@@ -132,12 +132,14 @@ fn renders_stack_access_as_indexed_slot() {
 
     let artifact = emit_pseudocode(&ir, &HashMap::new());
     assert!(
-        artifact.source.contains("sp[8]"),
-        "positive stack slots should use index notation:\n{}",
+        artifact
+            .source
+            .contains("stackSlots(dynamic stack1, dynamic stack0)"),
+        "slots above the entry stack pointer are parameters:\n{}",
         artifact.source
     );
     assert!(
-        artifact.source.contains("sp[-8]"),
+        artifact.source.contains("sp[-8] = stack1;"),
         "negative stack slots should use index notation:\n{}",
         artifact.source
     );
