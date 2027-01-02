@@ -11,11 +11,11 @@ If you believe you have identified a security vulnerability, please follow the p
 
 ## Supported Versions
 
-There are no formally supported versions.
+There are no formally supported versions and no patch timelines. Security issues are fixed on a best-effort basis.
 
 Security reports are welcome for:
-- The latest commit on the default branch, and/or
-- The latest tagged release (if applicable)
+- The latest release
+- The latest commit on the default branch
 
 If reporting against an older revision, please indicate:
 - The exact commit or version tested
@@ -25,7 +25,7 @@ If reporting against an older revision, please indicate:
 
 **Please do not open a public GitHub Issue or disclose the vulnerability publicly.**
 
-Instead, report security issues privately via private reporting or email:
+Instead, report security issues privately via [private reporting](https://github.com/caverav/flutterdec/security/advisories/new) or email:
 
 **flutterdec-security@caverav.cl**
 
@@ -95,7 +95,7 @@ If unsure, report it anyway.
 
 - Run the tool in a sandbox (VM/container) when analyzing untrusted inputs
 - Avoid running with unnecessary privileges
-- Keep dependencies updated
+- Use the latest release, and keep r2flutter or Blutter updated if you use them
 - Treat output artifacts as untrusted until validated
 
 ## Acknowledgments
