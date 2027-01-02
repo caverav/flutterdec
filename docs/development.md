@@ -145,7 +145,7 @@ Workflow checks:
 
 See: `.github/workflows/ci.yml`
 See also: `.github/workflows/test-suite.yml` (full test suite and the Real Snapshot job)
-Tag pushes matching `v*` run `.github/workflows/release.yml`: it runs the full test suite and the Real Snapshot job, builds the Linux and macOS archives, and publishes them with a `SHA256SUMS` file in a GitHub release only if all of that passes. On pull requests the same workflow builds and checks the static Linux archive and publishes nothing.
+Tag pushes matching `v*` run `.github/workflows/release.yml`: it runs the full test suite and the Real Snapshot job, builds the Linux and macOS archives, and publishes them with a `SHA256SUMS` file in a GitHub release only if all of that passes. On pull requests the same workflow builds and checks the static Linux archive and publishes nothing. Before tagging a stable release, replace `(unreleased)` with the date in its `CHANGELOG.md` section. The workflow publishes only the generated list of changes, so afterwards add that section above it by hand with `gh release edit <tag> --notes-file <file>`, making its links absolute.
 
 Issue and PR templates live under `.github/` and should be used for all external contributions.
 Repository defaults also include `.github/CODEOWNERS` for review routing and `.github/dependabot.yml` for weekly Cargo/Actions update PRs.

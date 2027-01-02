@@ -81,7 +81,7 @@ Examples:
 ## PR Expectations
 
 - include tests for behavior changes
-- keep user docs and development docs updated
+- keep user docs and development docs updated, and add changes that users will notice to `CHANGELOG.md`
 - avoid mixing unrelated refactors with feature changes
 - use the repository PR template checklist
 - use issue templates for bug reports and feature requests

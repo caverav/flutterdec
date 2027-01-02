@@ -221,6 +221,7 @@ pseudocode. [How flutterdec works](docs/how-it-works.md) explains each stage.
 - [CLI reference](docs/cli-reference.md): commands, flags, exit statuses, error categories
 - [How flutterdec works](docs/how-it-works.md) and [architecture](docs/architecture.md)
 - [Development guide](docs/development.md) and [research decisions](docs/research-decisions.md)
+- [Changelog](CHANGELOG.md): what changes in each release and how to upgrade
 
 ## Contributing
 
